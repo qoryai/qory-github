@@ -198,7 +198,7 @@ Qory Apiary has a list of paths for each purpose and access:
 | Purpose and access | Host | Paths, per repository |
 |---|---|---|
 | `work`, `write` | `github.com` | `/owner/name.git/info/refs`, `/owner/name.git/git-receive-pack` |
-| `work`, `read` | `github.com`, `api.github.com` | the paths of the table in What the token reaches |
+| `work`, `read` | `github.com` | the `github.com` paths of the table in What the token reaches |
 | `harness` | `github.com` | the `github.com` paths of the table in What the token reaches |
 
 - The `write` credential has one item, for `github.com`, and none for `api.github.com`.
@@ -206,23 +206,25 @@ Qory Apiary has a list of paths for each purpose and access:
   `/graphql`, `/owner/name.git/git-upload-pack` or `/repos/owner/name/pulls`, gets no
   token. A query string is not part of a path, so `/owner/name.git/info/refs` is covered
   for both services, `git-receive-pack` and `git-upload-pack`.
+- The `read` credential and the credential for a harness have one item, for
+  `github.com`, and none for `api.github.com`. No request to a REST path or to
+  `/graphql`, such as the calls of `gh pr create`, gets the token.
 - GitHub mints the `write` token with `contents: write` and no other permission, so it
   cannot open, edit or comment on a pull request: it has no pull request permission.
-  The `read` token has `contents`, `metadata` and `pull_requests` `read`, and the token
-  for a harness has `contents` `read`.
+  The `read` token and the token for a harness have `contents: read` and no other
+  permission.
 - A run with the access `write-no-push` (a checkout that is writable but cannot push)
   gets the `read` credential: Qory Apiary sends the call with access `read` for it.
 - A call for `work` with access `read` may list several repositories of one connection
-  in `resources`. Qory-github mints one token with `contents`, `metadata` and
-  `pull_requests` `read` for those repositories, and answers one credential with the paths
-  of each repository. A call with access `write` lists one repository. If a repository is
-  not a live repository of the installation that the call's connection is linked to, the
-  call fails with `403 resource_not_covered`.
+  in `resources`. Qory-github mints one token with `contents: read` for those
+  repositories, and answers one credential with the paths of each repository. A call
+  with access `write` lists one repository. If a repository is not a live repository of
+  the installation that the call's connection is linked to, the call fails with
+  `403 resource_not_covered`.
 - The answer has at most 16 items of 1 to 32 paths each, so at most 512 paths together.
-  A `read` call adds 4 paths for each repository, and `/graphql` once, so one call covers
-  127 repositories. A call for more fails with `403 resource_not_covered`, and nothing is
-  minted. A host that has more than 32 paths has several items of at most 32 paths, and
-  no path is in two items.
+  A `read` call adds 2 paths for each repository, so the 250 repositories that one call
+  may list fit. A host that has more than 32 paths has several items of at most 32
+  paths, and no path is in two items.
 
 ### What the agent sees
 
@@ -230,7 +232,8 @@ Qory Apiary has a list of paths for each purpose and access:
   placeholder so `gh` starts.
 - The gateway terminates TLS for `github.com` and `api.github.com` with a
   certificate the container trusts, and sets the token on requests to the paths in the
-  table in What the token reaches.
+  table in What the token reaches, or for a Qory Apiary run in the table in
+  [The token of a Qory Apiary run](#the-token-of-a-qory-apiary-run).
 - Under `enforce`, a request to another path gets `403` and a line such as:
 
   ```text

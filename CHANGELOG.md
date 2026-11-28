@@ -11,15 +11,14 @@ change what the program does, and notes it under Upgrading.
 
 - A run credential call for `work` with access `read` may list several repositories in
   `resources`, all of one connection and one installation. `qory-github-server serve`
-  mints one token for them, with `contents`, `metadata` and `pull_requests` `read`, and
-  answers one credential with the paths of each repository. A call with access `write`
-  still lists one repository. A call fails with `403 resource_not_covered` when a
-  repository belongs to another installation, and with `400 invalid_request` when it
-  lists a resource twice. The answer has at most 16 items of 1 to 32 paths, so at most
-  512 paths together, and a host with more than 32 paths has several items. A `read`
-  call adds 4 paths for each repository, and `/graphql` once, so one call covers 127
-  repositories; a call for more gets `403 resource_not_covered`, and nothing is minted.
-  Before, a call for `work` with other than one resource got `400 invalid_request`.
+  mints one token for them, with `contents: read`, and answers one credential with the
+  paths of each repository. A call with access `write` still lists one repository. A
+  call fails with `403 resource_not_covered` when a repository belongs to another
+  installation, and with `400 invalid_request` when it lists a resource twice. The
+  answer has at most 16 items of 1 to 32 paths, so at most 512 paths together, and a
+  host with more than 32 paths has several items. A `read` call adds 2 paths for each
+  repository, so the 250 repositories that one call may list fit. Before, a call for
+  `work` with other than one resource got `400 invalid_request`.
 - A run credential call for a harness with more than 16 repositories answers in
   several items of at most 32 paths. Before, it answered one item with all paths, which
   was more than Forager takes in one item.
@@ -158,8 +157,17 @@ change what the program does, and notes it under Upgrading.
   `/graphql`, gets no token under it. A query string is not part of a path, so
   `/owner/name.git/info/refs` is covered for both services, `git-receive-pack` and
   `git-upload-pack`. The token minted for it has the permission `contents: write` alone;
-  before, it also had `pull_requests: write`. The run credential for work with access
-  `read` and the one for a harness are unchanged, and so are the App's permissions.
+  before, it also had `pull_requests: write`. The run credential for a harness and the
+  App's permissions are unchanged.
+- The run credential for work with access `read` reaches only git on `github.com`:
+  `/owner/name.git/*` and `/owner/name/*`, the paths of the run credential for a
+  harness. It has no item for `api.github.com`, so no token reaches a REST path or
+  `/graphql`, and the requests that `gh pr create` sends get no token. Before, it also
+  reached `/repos/owner/name`, `/repos/owner/name/*` and `/graphql` on `api.github.com`.
+  The token minted for it has the permission `contents: read` alone; before, it also had
+  `metadata` and `pull_requests` `read`. GitHub adds `metadata: read` to every token. A
+  `read` call has 2 paths for each repository, so the 250 repositories that one call may
+  list fit; before, a call for more than 127 got `403 resource_not_covered`.
 - The adapter applies the entries of Qory Apiary's change feed that come after a failing
   entry while it retries that entry. The adapter applies an entry for the same issue
   only after it. A collection entry and the entries of its repository apply in the

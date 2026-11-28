@@ -478,12 +478,12 @@ func reachRepositories(t *testing.T, st *store.Store, installation int64, n int)
 }
 
 // TestARunCredentialForWorkMapsTheAccess pins a run credential for work: access read
-// mints contents, metadata and pull_requests read, access write contents write alone,
-// never pull_requests or workflows, for the one repository alone, by id. The answer
-// for read is [github.Uses] for that repository: the token on github.com with basic and
-// x-access-token on its git paths, and on api.github.com with bearer on its API paths.
-// The answer for write is [github.PushUses]: one apply item, github.com with the
-// git-receive-pack paths, and none for api.github.com. Both have GitHub's expiry.
+// mints contents read alone, access write contents write alone, never pull_requests
+// or workflows, for the one repository alone, by id. The answer for read is the
+// github.com item of [github.Uses] for that repository: the token with basic and
+// x-access-token on its git paths, and none for api.github.com. The answer for write
+// is [github.PushUses]: one apply item, github.com with the git-receive-pack paths,
+// and none for api.github.com. Both have GitHub's expiry.
 func TestARunCredentialForWorkMapsTheAccess(t *testing.T) {
 	for _, tc := range []struct {
 		access string
@@ -491,10 +491,9 @@ func TestARunCredentialForWorkMapsTheAccess(t *testing.T) {
 		apply  []contracts.CredentialApply
 		uses   func([]github.Repository) []github.Apply
 	}{
-		{"read", `{"contents":"read","metadata":"read","pull_requests":"read"}`, []contracts.CredentialApply{
+		{"read", `{"contents":"read"}`, []contracts.CredentialApply{
 			{Hosts: []string{"github.com"}, Scheme: "basic", Username: "x-access-token", Paths: []string{"/acme/widgets.git/*", "/acme/widgets/*"}},
-			{Hosts: []string{"api.github.com"}, Scheme: "bearer", Paths: []string{"/repos/acme/widgets", "/repos/acme/widgets/*", "/graphql"}},
-		}, github.Uses},
+		}, func(r []github.Repository) []github.Apply { return github.Uses(r)[:1] }},
 		{"write", `{"contents":"write"}`, []contracts.CredentialApply{
 			{Hosts: []string{"github.com"}, Scheme: "basic", Username: "x-access-token", Paths: []string{"/acme/widgets.git/info/refs", "/acme/widgets.git/git-receive-pack"}},
 		}, github.PushUses},
@@ -538,8 +537,9 @@ func TestARunCredentialForWorkMapsTheAccess(t *testing.T) {
 // TestTheRunCredentialUsesFollowThePurposeAndTheAccess pins runCredentialUses with
 // literal paths for several repositories: work with write has the one github.com item
 // with the git-receive-pack paths of every repository, in the order of the
-// repositories, and no api.github.com item; work with read and a harness keep the
-// paths of [github.Uses]; the same repositories give the same list every time.
+// repositories, and no api.github.com item; work with read and a harness have the
+// github.com item of [github.Uses] alone; the same repositories give the same list
+// every time.
 func TestTheRunCredentialUsesFollowThePurposeAndTheAccess(t *testing.T) {
 	repos := []github.Repository{{Owner: "acme", Name: "shop"}, {Owner: "acme", Name: "lib"}}
 	paths := func(as []github.Apply) string {
@@ -553,8 +553,7 @@ func TestTheRunCredentialUsesFollowThePurposeAndTheAccess(t *testing.T) {
 		purpose, access, want string
 	}{
 		{"work", "write", "github.com basic x-access-token: /acme/shop.git/info/refs /acme/lib.git/info/refs /acme/shop.git/git-receive-pack /acme/lib.git/git-receive-pack\n"},
-		{"work", "read", "github.com basic x-access-token: /acme/shop.git/* /acme/lib.git/* /acme/shop/* /acme/lib/*\n" +
-			"api.github.com bearer : /repos/acme/shop /repos/acme/lib /repos/acme/shop/* /repos/acme/lib/* /graphql\n"},
+		{"work", "read", "github.com basic x-access-token: /acme/shop.git/* /acme/lib.git/* /acme/shop/* /acme/lib/*\n"},
 		{"harness", "read", "github.com basic x-access-token: /acme/shop.git/* /acme/lib.git/* /acme/shop/* /acme/lib/*\n"},
 	} {
 		got := paths(runCredentialUses(tc.purpose, tc.access, repos))
@@ -578,9 +577,38 @@ func TestTheRunCredentialUsesFollowThePurposeAndTheAccess(t *testing.T) {
 	}
 }
 
+// TestAWorkReadCredentialReachesGitAlone runs the gateway's path rule, Forager's
+// policy.MatchPath, over the answer for work with access read: no request to
+// api.github.com gets the token, neither a pull request by REST or by GraphQL nor a
+// read, and git's fetch on github.com does.
+func TestAWorkReadCredentialReachesGitAlone(t *testing.T) {
+	uses := runCredentialUses("work", "read", []github.Repository{{Owner: "o", Name: "n"}})
+	for _, tc := range []struct {
+		host, path string
+		want       bool
+	}{
+		{"api.github.com", "/repos/o/n/pulls", false},
+		{"api.github.com", "/graphql", false},
+		{"api.github.com", "/repos/o/n/issues", false},
+		{"api.github.com", "/repos/o/n", false},
+		{"github.com", "/o/n.git/info/refs", true},
+		{"github.com", "/o/n.git/git-upload-pack", true},
+	} {
+		got := false
+		for _, u := range uses {
+			if _, ok := policy.MatchPath(u.Paths, tc.path); ok && slices.Contains(u.Hosts, tc.host) {
+				got = true
+			}
+		}
+		if got != tc.want {
+			t.Errorf("a request to %s%s gets the token: %v, want %v", tc.host, tc.path, got, tc.want)
+		}
+	}
+}
+
 // TestTheRunCredentialUsesAreCutIntoItemsOf32Paths pins runCredentialUses for 20
 // repositories: a read call's git paths, 40 of them, are two items of 32 and 8 paths in
-// order, its API paths, 41 with /graphql, two items of 32 and 9.
+// order, and it has no API paths.
 func TestTheRunCredentialUsesAreCutIntoItemsOf32Paths(t *testing.T) {
 	repos := make([]github.Repository, 20)
 	for i := range repos {
@@ -590,7 +618,7 @@ func TestTheRunCredentialUsesAreCutIntoItemsOf32Paths(t *testing.T) {
 	for _, u := range runCredentialUses("work", "read", repos) {
 		got = append(got, fmt.Sprintf("%s %s %s %d", u.Hosts, u.Scheme, u.Username, len(u.Paths)))
 	}
-	want := []string{"[github.com] basic x-access-token 32", "[github.com] basic x-access-token 8", "[api.github.com] bearer  32", "[api.github.com] bearer  9"}
+	want := []string{"[github.com] basic x-access-token 32", "[github.com] basic x-access-token 8"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the items are %q, want %q", got, want)
 	}
@@ -600,14 +628,14 @@ func TestTheRunCredentialUsesAreCutIntoItemsOf32Paths(t *testing.T) {
 }
 
 // TestTheRunPermissionsFollowThePurposeAndTheAccess pins runPermissions: work with write
-// has contents write and nothing else, work with read keeps contents, metadata and
-// pull_requests read, and a harness has contents read, whatever the access.
+// has contents write and nothing else, and work with read and a harness, whatever the
+// access, have contents read and nothing else.
 func TestTheRunPermissionsFollowThePurposeAndTheAccess(t *testing.T) {
 	for _, tc := range []struct {
 		purpose, access, want string
 	}{
 		{"work", "write", `{"contents":"write"}`},
-		{"work", "read", `{"contents":"read","metadata":"read","pull_requests":"read"}`},
+		{"work", "read", `{"contents":"read"}`},
 		{"harness", "read", `{"contents":"read"}`},
 		{"harness", "write", `{"contents":"read"}`},
 	} {
@@ -1075,9 +1103,9 @@ func TestRunReadsPublicRepositoriesFromThePublicHosts(t *testing.T) {
 }
 
 // TestAReadCallForSeveralRepositoriesMintsOneToken pins a work call with access read for
-// three repositories of the installation 42: one mint, contents, metadata and
-// pull_requests read, with the three repositories' ids in the order of the call, and one
-// answer with the paths of each repository.
+// three repositories of the installation 42: one mint, contents read alone, with the
+// three repositories' ids in the order of the call, and one answer with the git paths
+// of each repository.
 func TestAReadCallForSeveralRepositoriesMintsOneToken(t *testing.T) {
 	rig := newCallsRig(t)
 	if err := setReach(rig.st, refOf("acme/old"), 42); err != nil {
@@ -1086,14 +1114,14 @@ func TestAReadCallForSeveralRepositoriesMintsOneToken(t *testing.T) {
 	refs := []string{widgetsRef, gadgetsRef, refOf("acme/old")}
 	got := rig.send(t, signedCall{path: contracts.RunCredentialPath}, rig.callBody(workCalls(testConnection, refs, "read")))
 	checkAnswer(t, got, 200, "run-credential-answer.schema.json", "")
-	want := `{"permissions":{"contents":"read","metadata":"read","pull_requests":"read"},"repository_ids":[` + strings.Join(refs, ",") + `]}`
+	want := `{"permissions":{"contents":"read"},"repository_ids":[` + strings.Join(refs, ",") + `]}`
 	if mints := rig.gh.mintsSoFar(); len(mints) != 1 || mints[0] != want {
 		t.Errorf("minted %q, want %s", mints, want)
 	}
 	var ans contracts.RunCredentialAnswer
 	json.Unmarshal(got.body, &ans)
-	if len(ans.Credential.Apply) != 2 || len(ans.Credential.Apply[0].Paths) != 6 || len(ans.Credential.Apply[1].Paths) != 7 {
-		t.Errorf("answered %s, want 6 git paths and 7 API paths", shown(got.body))
+	if len(ans.Credential.Apply) != 1 || len(ans.Credential.Apply[0].Paths) != 6 {
+		t.Errorf("answered %s, want one item of 6 git paths", shown(got.body))
 	}
 }
 
@@ -1114,14 +1142,13 @@ func TestAWriteCallForSeveralRepositoriesGets400(t *testing.T) {
 }
 
 // TestTheAnswerForManyRepositoriesFitsTheContractsLimits pins the answer to a read call
-// for 40 repositories and for 127, the most one call covers: a read call writes 4 paths
-// for each repository, and /graphql once, so 127 repositories have 509 paths in 16 items
-// and 128 have 513 paths in 17. The answer has at most 16 items of 1 to 32 paths, no
-// path twice, no two paths of one host that overlap, and passes the answer's Check.
-// A call for 128 or for 250, the most the contract allows, gets 403 resource_not_covered
-// and mints nothing.
+// for 40 repositories and for 250, the most the contract allows: a read call writes 2
+// paths for each repository, so 250 repositories have 500 paths in 16 items. The answer
+// has at most 16 items of 1 to 32 paths, no path twice, no two paths of one host that
+// overlap, and passes the answer's Check. Past the schema, a call for 257 repositories,
+// 514 paths in 17 items, gets 403 resource_not_covered and mints nothing.
 func TestTheAnswerForManyRepositoriesFitsTheContractsLimits(t *testing.T) {
-	for _, n := range []int{40, 127} {
+	for _, n := range []int{40, 250} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			rig := newCallsRig(t)
 			refs := reachRepositories(t, rig.st, 42, n)
@@ -1164,25 +1191,25 @@ func TestTheAnswerForManyRepositoriesFitsTheContractsLimits(t *testing.T) {
 					}
 				}
 			}
-			if len(apply) > 16 || total != 4*n+1 {
-				t.Errorf("%d items with %d paths, want at most 16 items and %d paths", len(apply), total, 4*n+1)
+			if len(apply) > 16 || total != 2*n {
+				t.Errorf("%d items with %d paths, want at most 16 items and %d paths", len(apply), total, 2*n)
 			}
 		})
 	}
-	// The contract allows 1 to 250 resources in a read call, so a call over the limit of
-	// the paths is valid and gets 403, never 400, and its log line says how many fit.
-	for _, n := range []int{128, 250} {
-		rig := newCallsRig(t)
-		refs := reachRepositories(t, rig.st, 42, n)
-		got := rig.send(t, signedCall{path: contracts.RunCredentialPath}, rig.callBody(workCalls(testConnection, refs, "read")))
-		checkAnswer(t, got, http.StatusForbidden, "refusal.schema.json", codeResourceNotCovered)
-		if mints := rig.gh.mintsSoFar(); len(mints) != 0 {
-			t.Errorf("%d resources: minted %q for a call over the limit", n, mints)
-		}
-		line := fmt.Sprintf("Send at most 127 repositories in one call. This call has %d and needs over 16 items.", n)
-		if len(line) > 100 || !strings.Contains(rig.log.String(), `"msg":"`+line+`"`) {
-			t.Errorf("%d resources: no line has the message %q: %s", n, line, rig.log.String())
-		}
+	// The contract allows 1 to 250 resources in a read call, and they fit. A call past the
+	// schema over the limit of the paths gets 403, and its log line says how many fit.
+	rig := newCallsRig(t)
+	refs := reachRepositories(t, rig.st, 42, 257)
+	status, answer := rig.calls.runCredentialFor(context.Background(), contracts.RunCredential{Version: 1, ConnectionID: testConnection, Resources: refs, Access: "read", Purpose: "work"}, time.Now())
+	if refusal, _ := answer.(contracts.Refusal); status != http.StatusForbidden || refusal.Error != codeResourceNotCovered {
+		t.Errorf("257 resources: answered %d %v", status, answer)
+	}
+	if mints := rig.gh.mintsSoFar(); len(mints) != 0 {
+		t.Errorf("257 resources: minted %q for a call over the limit", mints)
+	}
+	line := "Send at most 256 repositories in one call. This call has 257 and needs over 16 items."
+	if len(line) > 100 || !strings.Contains(rig.log.String(), `"msg":"`+line+`"`) {
+		t.Errorf("257 resources: no line has the message %q: %s", line, rig.log.String())
 	}
 }
 

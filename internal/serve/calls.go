@@ -505,18 +505,15 @@ func installationOf(ref string) (int64, bool) {
 func repositoryOf(ref string) (int64, bool) { return installationOf(ref) }
 
 // runPermissions are the permissions of a run's token for purpose and access. A token
-// for work reads the repositories' contents and pull requests with access read, and
-// writes the contents alone with access write, since the token reaches only git's push;
-// GitHub adds metadata read to every token. A token for a harness reads the contents
-// alone, whatever the access. No token has workflows.
+// for work with access write writes the contents alone, since the token reaches only
+// git's push. Every other token, for work with access read or for a harness, reads the
+// contents alone, since it reaches only git on github.com. GitHub adds metadata read to
+// every token. No token has pull_requests or workflows.
 func runPermissions(purpose, access string) map[string]string {
-	switch {
-	case purpose == "harness":
-		return map[string]string{"contents": "read"}
-	case access == "write":
+	if purpose == "work" && access == "write" {
 		return map[string]string{"contents": "write"}
 	}
-	return map[string]string{"contents": "read", "metadata": "read", "pull_requests": "read"}
+	return map[string]string{"contents": "read"}
 }
 
 // runCredential serves the call run-credential, run-credential.schema.json, made at at:
@@ -567,9 +564,9 @@ func (c *Calls) runCredentialFor(ctx context.Context, req contracts.RunCredentia
 		return status, refusal
 	}
 	// The paths of a repository do not depend on its name, so a list of empty ones counts
-	// the items of the answer before the mint. A read call covers at most 127
-	// repositories: 4 paths for each, and /graphql once. A harness call has 2 paths for
-	// each, so its 64 repositories fit.
+	// the items of the answer before the mint. A read call and a harness call have 2 paths
+	// for each repository, so up to 256 repositories fit, more than the 250 that the
+	// contract allows in one call.
 	if len(runCredentialUses(req.Purpose, req.Access, make([]github.Repository, len(ids)))) > maxApplyItems {
 		most := len(ids) - 1
 		for len(runCredentialUses(req.Purpose, req.Access, make([]github.Repository, most))) > maxApplyItems {
@@ -633,22 +630,18 @@ const (
 //     nothing on api.github.com, so the token that can write reaches GitHub only for
 //     git's push;
 //   - for work with access read, which includes a run whose documents have the access
-//     write-no-push, [github.Uses];
-//   - for a harness, the github.com item of [github.Uses] alone.
+//     write-no-push, and for a harness, the github.com item of [github.Uses] alone:
+//     git on github.com and nothing on api.github.com, so the token reaches no REST
+//     path and not /graphql.
 //
 // Each item that has more than [maxItemPaths] paths is cut into items of that many
 // paths, in order, with the host, scheme and username of the item, since the answer
 // takes no more in one item. No path is in two items, so the items of one host do not
 // overlap.
 func runCredentialUses(purpose, access string, repos []github.Repository) []github.Apply {
-	var uses []github.Apply
-	switch {
-	case purpose == "harness":
-		uses = github.Uses(repos)[:1]
-	case access == "write":
+	uses := github.Uses(repos)[:1]
+	if purpose == "work" && access == "write" {
 		uses = github.PushUses(repos)
-	default:
-		uses = github.Uses(repos)
 	}
 	var items []github.Apply
 	for _, u := range uses {
