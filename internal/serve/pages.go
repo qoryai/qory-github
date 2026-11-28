@@ -181,24 +181,30 @@ func writePage(w http.ResponseWriter, status int, csp string, t *template.Templa
 	t.ExecuteTemplate(w, "page", data)
 }
 
-// refusalPageHTML is the page that refuses a request: a line, whose web address, when
-// it has one, is a link, and a link back to Qory Apiary.
-var refusalPageHTML = pageTemplate(`{{define "main"}}<p>{{.Before}}{{if .Link}}<a class="q-link" href="{{.Link}}">{{.Link}}</a>{{end}}{{.After}}</p>
+// refusalPageHTML is the page that refuses a request: a line, whose link text, when it
+// has one, links to a web address, and a link back to Qory Apiary.
+var refusalPageHTML = pageTemplate(`{{define "main"}}<p>{{.Before}}{{if .Link}}<a class="q-link" href="{{.Link}}">{{.Label}}</a>{{end}}{{.After}}</p>
 <div class="q-su-acts"><a class="btn btn-md btn-primary" href="{{.Apiary}}">Back to Qory Apiary</a></div>{{end}}`)
 
-// refusalView is what [refusalPageHTML] shows: the line Before, Link and After make.
+// refusalView is what [refusalPageHTML] shows: the line Before, Label and After make,
+// with Label a link to Link.
 type refusalView struct {
 	pageFrame
-	Before, Link, After string
+	Before, Link, Label, After string
 }
 
 // refusalPage answers the page of the refusal rf, inside frame, with rf's line, whose
-// web address rf.link, when set, is a link.
+// text rf.label, or the web address rf.link when rf.label is not set, links to rf.link,
+// when set.
 func refusalPage(w http.ResponseWriter, frame pageFrame, rf refusal) {
 	frame.Title = frame.Heading
 	v := refusalView{pageFrame: frame, Before: rf.page}
-	if before, after, ok := strings.Cut(rf.page, rf.link); ok && rf.link != "" {
-		v.Before, v.Link, v.After = before, rf.link, after
+	label := rf.link
+	if rf.label != "" {
+		label = rf.label
+	}
+	if before, after, ok := strings.Cut(rf.page, label); ok && rf.link != "" {
+		v.Before, v.Link, v.Label, v.After = before, rf.link, label, after
 	}
 	writePage(w, rf.status, pageCSP(""), refusalPageHTML, v)
 }
