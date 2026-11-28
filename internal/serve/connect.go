@@ -236,8 +236,8 @@ type refusal struct {
 // forged or malformed, taken already, or another adapter's; a store that fails, or a
 // connect return that fails to be made; no session; a connection that holds another
 // installation; or a pass no newer than one a linked return was made under,
-// refuseOlder. Each says what to do, and nothing the request carries. refuseHeld links
-// to the App's page on GitHub, see [Connect.held].
+// refuseOlder. Each says nothing the request carries, and most say what to do.
+// refuseHeld links to the App's page on GitHub, see [Connect.held].
 var (
 	refuseMethod    = refusal{status: http.StatusMethodNotAllowed, page: "This address answers GET requests alone.", why: "the request is not GET"}
 	refuseQuery     = refusal{status: http.StatusBadRequest, page: `This link is not one this server reads. Press "Install" in Qory Apiary again.`, why: "the query is too long, or not one this server reads", name: "query"}
