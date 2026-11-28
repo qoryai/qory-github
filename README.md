@@ -230,9 +230,10 @@ Qory Apiary has a list of paths for each purpose and access:
 
 - `GH_TOKEN` and `GITHUB_TOKEN` hold `qory-sets-the-credential-outside-the-enclosure`, a
   placeholder so `gh` starts.
-- The gateway terminates TLS for `github.com` and `api.github.com` with a
-  certificate the container trusts, and sets the token on requests to the paths in the
-  table in What the token reaches, or for a Qory Apiary run in the table in
+- The gateway terminates TLS for the hosts of the credential with a certificate the
+  container trusts: `github.com` and `api.github.com` for `qory-github credential`, and
+  `github.com` alone for a Qory Apiary run. It sets the token on requests to the paths in
+  the table in What the token reaches, or for a Qory Apiary run in the table in
   [The token of a Qory Apiary run](#the-token-of-a-qory-apiary-run).
 - Under `enforce`, a request to another path gets `403` and a line such as:
 
