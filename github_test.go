@@ -562,15 +562,15 @@ func TestNoHostIsInTwoItemsOfTheSourceApply(t *testing.T) {
 			seen[h] = i
 		}
 	}
-	if len(seen) != 2 {
-		t.Errorf("the source role's apply has the hosts %v, want github.com and api.github.com", seen)
+	if _, ok := seen[GitHost]; len(seen) != 1 || !ok {
+		t.Errorf("the source role's apply has the hosts %v, want github.com alone", seen)
 	}
 }
 
-// TestTheSourceApplyIsUsesForTheTarget pins the source role's apply to [Uses]: filled
-// with a run's target, owner/name, it is what Uses returns for that one repository, so
-// the credential of a run-credential call for work on the target fits inside it.
-func TestTheSourceApplyIsUsesForTheTarget(t *testing.T) {
+// TestTheSourceApplyIsTheGitItemOfUsesForTheTarget pins the source role's apply to the
+// github.com item of [Uses]: filled with a run's target, owner/name, it is that item
+// for that one repository, and it has no api.github.com item.
+func TestTheSourceApplyIsTheGitItemOfUsesForTheTarget(t *testing.T) {
 	repos, err := ParseRepositories("acme/widgets")
 	if err != nil {
 		t.Fatal(err)
@@ -585,9 +585,9 @@ func TestTheSourceApplyIsUsesForTheTarget(t *testing.T) {
 		filled = append(filled, a)
 	}
 	got, _ := json.Marshal(filled)
-	want, _ := json.Marshal(Uses(repos))
+	want, _ := json.Marshal(Uses(repos)[:1])
 	if string(got) != string(want) {
-		t.Errorf("the source role's apply, filled with acme/widgets, is\n%s\nwant Uses for acme/widgets\n%s", got, want)
+		t.Errorf("the source role's apply, filled with acme/widgets, is\n%s\nwant the github.com item of Uses for acme/widgets\n%s", got, want)
 	}
 }
 
@@ -670,12 +670,14 @@ func coveredBySource(source []Apply, a Apply, path string) bool {
 	return false
 }
 
-// TestPushUsesAreInsideTheSourceApply pins that each path of PushUses, for one
-// repository and for several, is covered by the source role's apply filled with that
-// repository, so the control plane accepts the answer as narrower than the description.
-func TestPushUsesAreInsideTheSourceApply(t *testing.T) {
-	for _, target := range []string{"acme/widgets", "a-b/c_d.e", "ACME/.github"} {
-		repos, err := ParseRepositories(target)
+// TestRunAnswersAreInsideTheSourceApply pins that each path of a run credential's
+// answer, for one repository and for several, is covered by the source role's apply
+// filled with those repositories: the github.com item of [Uses], which work with access
+// read and a harness answer, and [PushUses], which work with access write answers. So
+// Qory Apiary accepts the answer as narrower than the description.
+func TestRunAnswersAreInsideTheSourceApply(t *testing.T) {
+	for _, targets := range []string{"acme/widgets", "a-b/c_d.e", "ACME/.github", "acme/shop,acme/lib"} {
+		repos, err := ParseRepositories(targets)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -683,15 +685,26 @@ func TestPushUsesAreInsideTheSourceApply(t *testing.T) {
 		for _, a := range Describe("").Roles.Source.Apply {
 			var paths []string
 			for _, p := range a.Paths {
-				paths = append(paths, strings.Replace(p, "{target.path}", target, 1))
+				for _, r := range repos {
+					paths = append(paths, strings.Replace(p, "{target.path}", r.String(), 1))
+				}
 			}
 			a.Paths = paths
 			source = append(source, a)
 		}
-		for _, a := range PushUses(repos) {
+		for name, answer := range map[string][]Apply{"read": Uses(repos)[:1], "write": PushUses(repos)} {
+			for _, a := range answer {
+				for _, p := range a.Paths {
+					if !coveredBySource(source, a, p) {
+						t.Errorf("%s: the path %q of %v is not inside the source apply for %s", name, p, a.Hosts, targets)
+					}
+				}
+			}
+		}
+		for _, a := range Uses(repos)[1:] {
 			for _, p := range a.Paths {
-				if !coveredBySource(source, a, p) {
-					t.Errorf("the path %q of %v is not inside the source apply for %s", p, a.Hosts, target)
+				if coveredBySource(source, a, p) {
+					t.Errorf("the API path %q of %v is inside the source apply for %s", p, a.Hosts, targets)
 				}
 			}
 		}

@@ -167,7 +167,9 @@ change what the program does, and notes it under Upgrading.
   The token minted for it has the permission `contents: read` alone; before, it also had
   `metadata` and `pull_requests` `read`. GitHub adds `metadata: read` to every token. A
   `read` call has 2 paths for each repository, so the 250 repositories that one call may
-  list fit; before, a call for more than 127 got `403 resource_not_covered`.
+  list fit; before, a call for more than 127 got `403 resource_not_covered`. The source
+  role's `apply` in the description no longer lists `api.github.com`, so runs that Qory
+  Apiary starts no longer gain that host.
 - The adapter applies the entries of Qory Apiary's change feed that come after a failing
   entry while it retries that entry. The adapter applies an entry for the same issue
   only after it. A collection entry and the entries of its repository apply in the

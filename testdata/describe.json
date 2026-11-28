@@ -165,17 +165,6 @@
             "/{target.path}.git/*",
             "/{target.path}/*"
           ]
-        },
-        {
-          "hosts": [
-            "api.github.com"
-          ],
-          "scheme": "bearer",
-          "paths": [
-            "/repos/{target.path}",
-            "/repos/{target.path}/*",
-            "/graphql"
-          ]
         }
       ]
     }

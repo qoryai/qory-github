@@ -107,7 +107,10 @@ type Apply struct {
 // every time, since the gateway refuses an answer whose hosts, schemes or paths change
 // under a run. An item fills one template at a time, each for every repository in the
 // order of repos, then the next template, as the control plane fills the templates of
-// the source role's apply for a call with several resources:
+// the source role's apply for a call with several resources. The source role's apply
+// has the github.com item alone, as the run credential for work with access read and
+// for a harness does; only the answer of qory-github credential has the api.github.com
+// item:
 //
 //   - github.com, with basic and the username x-access-token: /owner/name.git/* for each
 //     repository, then /owner/name/* for each: git over HTTPS with and without the
@@ -142,7 +145,8 @@ func Uses(repos []Repository) []Apply {
 //
 // It has no api.github.com item: no REST path and no /graphql. No path ends in *.
 //
-// Each path is inside a path of the source role's apply, in the description.
+// Each path is inside /{target.path}.git/*, a path of the source role's apply in the
+// description.
 func PushUses(repos []Repository) []Apply {
 	var git []string
 	for _, end := range []string{"/info/refs", "/git-receive-pack"} {
