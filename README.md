@@ -206,13 +206,13 @@ Qory Apiary has a list of paths for each purpose and access:
   `/graphql`, `/owner/name.git/git-upload-pack` or `/repos/owner/name/pulls`, gets no
   token. A query string is not part of a path, so `/owner/name.git/info/refs` is covered
   for both services, `git-receive-pack` and `git-upload-pack`.
-- The `read` credential and the credential for a harness have one item, for
-  `github.com`, and none for `api.github.com`. No request to a REST path or to
-  `/graphql`, such as the calls of `gh pr create`, gets the token.
-- GitHub mints the `write` token with `contents: write` and no other permission, so it
+- The `read` credential and the credential for a harness have items for `github.com`
+  alone, and none for `api.github.com`. No request to a REST path or to `/graphql`,
+  such as the calls of `gh pr create`, gets the token.
+- Qory-github asks GitHub for the `write` token with `contents: write` alone, so it
   cannot open, edit or comment on a pull request: it has no pull request permission.
-  The `read` token and the token for a harness have `contents: read` and no other
-  permission.
+  It asks for the `read` token and the token for a harness with `contents: read` alone.
+  GitHub adds `metadata: read` to every token.
 - A run with the access `write-no-push` (a checkout that is writable but cannot push)
   gets the `read` credential: Qory Apiary sends the call with access `read` for it.
 - A call for `work` with access `read` may list several repositories of one connection
