@@ -176,9 +176,9 @@ change what the program does, and notes it under Upgrading.
   write, such as opening a pull request. `gh pr create`, `gh pr edit`, `gh pr comment`
   and `gh pr view` call `/graphql` and get no token. Before, the answer had `/graphql`.
 - The `api.github.com` item of the answer of `qory-github credential` has the methods
-  `GET` and `HEAD`, and lists `/methods` in `must_understand`. A `POST`, `PUT`, `PATCH`
-  or `DELETE` under `/repos/owner/name/*`, such as one that opens a pull request, gets
-  no token, whatever `permissions` is set to. A gateway that does not define `methods`
+  `GET` and `HEAD`, and lists `/methods` in `must_understand`. Any method other than
+  `GET` and `HEAD` under `/repos/owner/name/*`, such as a `POST` that opens a pull
+  request, gets no token, whatever `permissions` is set to. A gateway that does not define `methods`
   refuses the answer. The `github.com` item has no methods, since git's fetch sends a
   `POST`. The run credential that `qory-github-server` returns to Qory Apiary has no
   methods. Before, every method under those paths got the token.
@@ -308,10 +308,9 @@ change what the program does, and notes it under Upgrading.
   `modules/github` does. `gh pr create`, `gh pr edit`, `gh pr comment` and
   `gh pr view` no longer work in a run. To read pull requests through the REST API in a
   run, set `permissions` with `"pull_requests": "read"`.
-- Run `qory-github credential` with a Forager gateway that defines `methods` in an apply
-  item. An earlier gateway refuses the answer: Forager v0.7.0 refuses an item member it
-  does not define, and a later gateway without `methods` refuses the item because it
-  lists `/methods` in `must_understand`.
+- Use `qory-github credential` with a gateway built from Forager 01c87c4 or later, such
+  as a `qory` that pins it. An earlier gateway refuses the answer, and the run does not
+  start.
 - Replace `qory-github` when no run is under way. A run that started with the earlier
   program keeps its token only until it expires: the gateway refuses a renewed token
   whose paths or methods differ from those the run started with.

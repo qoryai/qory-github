@@ -96,8 +96,9 @@ type Answer struct {
 // Apply is one entry of an [Answer]: hosts, how the token is set on them, the paths of
 // theirs the run may request, and the HTTP methods the token is set on, absent for every
 // method. In [SourceRole.Apply], each path that contains owner/name has {target.path} in
-// its place. MustUnderstand lists /methods when Methods is set, so a gateway that does
-// not define methods refuses the answer instead of setting the token on every method.
+// its place. In the answer of qory-github credential, MustUnderstand lists /methods when
+// Methods is set, so a gateway that does not define methods refuses the answer instead
+// of setting the token on every method.
 type Apply struct {
 	Hosts          []string `json:"hosts"`
 	Scheme         string   `json:"scheme"`

@@ -604,6 +604,7 @@ func (c *Calls) runCredentialFor(ctx context.Context, req contracts.RunCredentia
 	}
 	uses := runCredentialUses(req.Purpose, req.Access, repos)
 	apply := make([]contracts.CredentialApply, len(uses))
+	// The run credential answer of the integrations contract has no must_understand.
 	for i, u := range uses {
 		apply[i] = contracts.CredentialApply{Hosts: u.Hosts, Scheme: u.Scheme, Username: u.Username, Paths: u.Paths, Methods: u.Methods}
 	}

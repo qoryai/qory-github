@@ -164,6 +164,9 @@ Refused: `administration`, `secrets`, `environments`, `repository_hooks`, every
 `organization_*` permission, `members`, the level `admin`, and an empty `permissions`
 (GitHub reads it as "all").
 
+On `api.github.com` the token is set on `GET` and `HEAD` only, so a `write` level other
+than `contents` and `workflows` gives a run nothing more than `read`.
+
 A token never gets more than the App has. The App `setup` creates has contents and pull
 requests `write` and metadata `read`. For more, for example `issues`, change the App's
 permissions on GitHub and accept the change on the installation.
@@ -187,9 +190,11 @@ the token of a Qory Apiary run, see
   `observe` it goes out without the token. A GraphQL read and a GraphQL write are both a
   `POST` to `/graphql`, so a path rule cannot let a read through and stop a write, such
   as opening a pull request.
-- On `api.github.com`, a `GET` or `HEAD` under `/repos/owner/name` gets the token. A
-  `POST`, `PUT`, `PATCH` or `DELETE` gets no token, whatever `permissions` is set to,
-  so a run cannot open, edit or comment on a pull request or an issue with the token.
+- On `api.github.com`, a `GET` or `HEAD` under `/repos/owner/name` gets the token. Any
+  other method, such as a `POST` to `/repos/owner/name/pulls`, gets no token: under
+  `enforce` it is refused unless the policy's paths list it, and under `observe` it goes
+  out without the token. So a run cannot open, edit or comment on a pull request or an
+  issue with the token, whatever `permissions` is set to.
 - To allow fetch but not push, use `"permissions": {"contents": "read"}`, or limit the
   host to the fetch paths in the policy
   ([Forager contract](https://github.com/qoryai/forager/tree/v0.7.0/contracts/forager/v1#the-policy)).
@@ -266,9 +271,9 @@ The Calls column is from git 2.39 and gh 2.100:
 - The remote must be HTTPS. A remote over SSH gets no token.
 - A REST read under `/repos/owner/name/*`, a `GET` or `HEAD`, gets the token; to read
   the pull requests of a private repository, set `permissions` with
-  `"pull_requests": "read"`. A `POST`, `PUT`, `PATCH` or `DELETE` to `api.github.com`,
-  such as a `POST` to `/repos/owner/name/pulls`, gets no token whatever `permissions`
-  is set to. Open the pull request on your machine with your `gh` login, outside the
+  `"pull_requests": "read"`. Any method other than `GET` and `HEAD` to
+  `api.github.com`, such as a `POST` to `/repos/owner/name/pulls`, gets no token
+  whatever `permissions` is set to. Open the pull request on your machine with your `gh` login, outside the
   run, as `bin/open-draft` does.
 
 The harness module in [`modules/github`](modules/github/README.md) contains
