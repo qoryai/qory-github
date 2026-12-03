@@ -179,9 +179,9 @@ change what the program does, and notes it under Upgrading.
   `GET` and `HEAD`, and lists `/methods` in `must_understand`. Any method other than
   `GET` and `HEAD` under `/repos/owner/name/*`, such as a `POST` that opens a pull
   request, gets no token, whatever `permissions` is set to. A gateway that does not
-  define `methods` refuses the answer. The `github.com` item has no methods, since git's fetch sends a
-  `POST`. The run credential that `qory-github-server` returns to Qory Apiary has no
-  methods. Before, every method under those paths got the token.
+  define `methods` refuses the answer. The `github.com` item has no methods, since
+  git's fetch sends a `POST`. The run credential that `qory-github-server` returns to
+  Qory Apiary has no methods. Before, every method under those paths got the token.
 - The default `permissions` of `qory-github credential` is `{"contents": "write"}`, so
   a run's token cannot read a pull request of a private repository. Before, it also had
   `pull_requests: write`. A `permissions` setting with `pull_requests: read` still
