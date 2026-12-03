@@ -308,7 +308,7 @@ change what the program does, and notes it under Upgrading.
   `modules/github` does. `gh pr create`, `gh pr edit`, `gh pr comment` and
   `gh pr view` no longer work in a run. To read pull requests through the REST API in a
   run, set `permissions` with `"pull_requests": "read"`.
-- Use `qory-github credential` with a gateway built from Forager 01c87c4 or later, such
+- Use `qory-github credential` with a gateway built from Forager 42f0a41 or later, such
   as a `qory` that pins it. An earlier gateway refuses the answer, and the run does not
   start.
 - Replace `qory-github` when no run is under way. A run that started with the earlier
