@@ -177,7 +177,7 @@ the token of a Qory Apiary run, see
 | Host | Auth | Paths, per repository |
 |---|---|---|
 | `github.com` | basic, username `x-access-token` | `/owner/name.git/*`, `/owner/name/*` (clone, fetch, push, Git LFS batch) |
-| `api.github.com` | bearer | `/repos/owner/name`, `/repos/owner/name/*` |
+| `api.github.com` | bearer, on `GET` and `HEAD` only | `/repos/owner/name`, `/repos/owner/name/*` |
 
 - Under `enforce`, these paths are the run's only access to the two hosts. Every other
   path, for example `/user`, `/search` or another repository, is refused before the
@@ -187,6 +187,9 @@ the token of a Qory Apiary run, see
   `observe` it goes out without the token. A GraphQL read and a GraphQL write are both a
   `POST` to `/graphql`, so a path rule cannot let a read through and stop a write, such
   as opening a pull request.
+- On `api.github.com`, a `GET` or `HEAD` under `/repos/owner/name` gets the token. A
+  `POST`, `PUT`, `PATCH` or `DELETE` gets no token, whatever `permissions` is set to,
+  so a run cannot open, edit or comment on a pull request or an issue with the token.
 - To allow fetch but not push, use `"permissions": {"contents": "read"}`, or limit the
   host to the fetch paths in the policy
   ([Forager contract](https://github.com/qoryai/forager/tree/v0.7.0/contracts/forager/v1#the-policy)).
@@ -261,12 +264,12 @@ The Calls column is from git 2.39 and gh 2.100:
 | `gh pr create`, `gh pr edit`, `gh pr comment`, `gh pr view` | `/graphql` on `api.github.com` | not available: `/graphql` gets no token |
 
 - The remote must be HTTPS. A remote over SSH gets no token.
-- A REST call under `/repos/owner/name/*`, such as a `POST` to `/repos/owner/name/pulls`,
-  gets the token. To create or change a pull request that way, set `permissions` with
-  `"pull_requests": "write"`; the default has no pull request permission. Otherwise open
-  the pull request on your machine with your `gh` login, as `bin/open-draft` does.
-- The pull request must be in a repository the policy lists. A pull request from a fork
-  into another owner's repository needs two owners; a run has one.
+- A REST read under `/repos/owner/name/*`, a `GET` or `HEAD`, gets the token; to read
+  the pull requests of a private repository, set `permissions` with
+  `"pull_requests": "read"`. A `POST`, `PUT`, `PATCH` or `DELETE` to `api.github.com`,
+  such as a `POST` to `/repos/owner/name/pulls`, gets no token whatever `permissions`
+  is set to. Open the pull request on your machine with your `gh` login, outside the
+  run, as `bin/open-draft` does.
 
 The harness module in [`modules/github`](modules/github/README.md) contains
 `bin/open-draft`, a POSIX `sh` program that uses `gh`. After `qory run` pushed the branch

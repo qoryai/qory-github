@@ -175,12 +175,18 @@ change what the program does, and notes it under Upgrading.
   both a `POST` to `/graphql`, so a path rule cannot let a read through and stop a
   write, such as opening a pull request. `gh pr create`, `gh pr edit`, `gh pr comment`
   and `gh pr view` call `/graphql` and get no token. Before, the answer had `/graphql`.
+- The `api.github.com` item of the answer of `qory-github credential` has the methods
+  `GET` and `HEAD`, and lists `/methods` in `must_understand`. A `POST`, `PUT`, `PATCH`
+  or `DELETE` under `/repos/owner/name/*`, such as one that opens a pull request, gets
+  no token, whatever `permissions` is set to. A gateway that does not define `methods`
+  refuses the answer. The `github.com` item has no methods, since git's fetch sends a
+  `POST`. The run credential that `qory-github-server` returns to Qory Apiary has no
+  methods. Before, every method under those paths got the token.
 - The default `permissions` of `qory-github credential` is `{"contents": "write"}`, so
-  a run's token cannot read a pull request of a private repository, or create or change
-  one. Before, it also had
-  `pull_requests: write`. A `permissions` setting with `pull_requests: write` still
-  grants it. The App's permissions are unchanged: `qory-github-server` opens the pull
-  request of a change request with an installation token of the App.
+  a run's token cannot read a pull request of a private repository. Before, it also had
+  `pull_requests: write`. A `permissions` setting with `pull_requests: read` still
+  grants the reads. The App's permissions are unchanged: `qory-github-server` opens the
+  pull request of a change request with an installation token of the App.
 - The adapter applies the entries of Qory Apiary's change feed that come after a failing
   entry while it retries that entry. The adapter applies an entry for the same issue
   only after it. A collection entry and the entries of its repository apply in the
@@ -297,14 +303,18 @@ change what the program does, and notes it under Upgrading.
 - Deploy this `qory-github-server` together with, or before, a Qory Apiary that sends
   `organisation_slug` in its set-up pass. An earlier `qory-github-server` refuses such a
   pass as a link that is not valid.
-- If your runs use the token of `qory-github credential` for pull requests, open them on
-  your machine with your `gh` login, as `bin/open-draft` of `modules/github` does.
-  `gh pr create`, `gh pr edit`, `gh pr comment` and `gh pr view` no longer work in a
-  run. To read or write pull requests through the REST API in a run, set `permissions`
-  with `"pull_requests": "read"` or `"write"`.
+- If your runs use the token of `qory-github credential` for pull requests, open them
+  with your `gh` login, on your machine and outside the run, as `bin/open-draft` of
+  `modules/github` does. `gh pr create`, `gh pr edit`, `gh pr comment` and
+  `gh pr view` no longer work in a run. To read pull requests through the REST API in a
+  run, set `permissions` with `"pull_requests": "read"`.
+- Run `qory-github credential` with a Forager gateway that defines `methods` in an apply
+  item. An earlier gateway refuses the answer: Forager v0.7.0 refuses an item member it
+  does not define, and a later gateway without `methods` refuses the item because it
+  lists `/methods` in `must_understand`.
 - Replace `qory-github` when no run is under way. A run that started with the earlier
   program keeps its token only until it expires: the gateway refuses a renewed token
-  whose paths differ from the paths the run started with.
+  whose paths or methods differ from those the run started with.
 
 ## [0.2.1] - 2026-10-24
 

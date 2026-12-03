@@ -3,7 +3,7 @@ module github.com/qoryai/qory-github
 go 1.27.4
 
 require (
-	github.com/qoryai/forager v0.7.1-0.20261125202356-4a71540b1118
+	github.com/qoryai/forager v0.7.1-0.20261203031337-01c87c47e3d5
 	github.com/qoryai/integrations v0.3.1-0.20261203022546-0c9e2f4a0b79
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	go.etcd.io/bbolt v1.5.0

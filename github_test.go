@@ -515,7 +515,7 @@ func TestTheAnswerIsTheGatewaysCredentialDocument(t *testing.T) {
 	}
 	want := `{"version":1,"token":"` + fakeToken + `","expires_at":"2026-09-25T21:00:00Z","apply":[` +
 		`{"hosts":["github.com"],"scheme":"basic","username":"x-access-token","paths":["/acme/shop.git/*","/acme/lib.git/*","/acme/shop/*","/acme/lib/*"]},` +
-		`{"hosts":["api.github.com"],"scheme":"bearer","paths":["/repos/acme/shop","/repos/acme/lib","/repos/acme/shop/*","/repos/acme/lib/*"]}],` +
+		`{"hosts":["api.github.com"],"scheme":"bearer","paths":["/repos/acme/shop","/repos/acme/lib","/repos/acme/shop/*","/repos/acme/lib/*"],"methods":["GET","HEAD"],"must_understand":["/methods"]}],` +
 		`"placeholders":["GH_TOKEN","GITHUB_TOKEN"]}`
 	if string(b) != want {
 		t.Errorf("answer\n%s\nwant\n%s", b, want)
@@ -551,6 +551,28 @@ func TestUsesFillOneTemplateAtATimeForEveryRepository(t *testing.T) {
 		for i, a := range tc.got {
 			if !slices.Equal(a.Paths, tc.want[i]) {
 				t.Errorf("%s item %d has the paths %q, want %q", name, i, a.Paths, tc.want[i])
+			}
+		}
+	}
+}
+
+// TestOnlyTheAPIItemOfUsesHasMethods pins the methods of [Uses] and [PushUses] for one
+// repository and for three: the api.github.com item of Uses has GET and HEAD and lists
+// /methods in must_understand, and no github.com item has methods, since git's fetch
+// sends a POST to git-upload-pack.
+func TestOnlyTheAPIItemOfUsesHasMethods(t *testing.T) {
+	for _, arg := range []string{"acme/a", "acme/a,acme/b,acme/c"} {
+		repos, err := ParseRepositories(arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range append(Uses(repos), PushUses(repos)...) {
+			methods, must := []string(nil), []string(nil)
+			if slices.Equal(a.Hosts, []string{APIHost}) {
+				methods, must = []string{"GET", "HEAD"}, []string{"/methods"}
+			}
+			if !slices.Equal(a.Methods, methods) || !slices.Equal(a.MustUnderstand, must) {
+				t.Errorf("%s: the item for %v has the methods %q and must_understand %q, want %q and %q", arg, a.Hosts, a.Methods, a.MustUnderstand, methods, must)
 			}
 		}
 	}

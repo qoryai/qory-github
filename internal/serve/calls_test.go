@@ -616,9 +616,9 @@ func TestTheRunCredentialUsesAreCutIntoItemsOf32Paths(t *testing.T) {
 	}
 	var got []string
 	for _, u := range runCredentialUses("work", "read", repos) {
-		got = append(got, fmt.Sprintf("%s %s %s %d", u.Hosts, u.Scheme, u.Username, len(u.Paths)))
+		got = append(got, fmt.Sprintf("%s %s %s %d %q", u.Hosts, u.Scheme, u.Username, len(u.Paths), u.Methods))
 	}
-	want := []string{"[github.com] basic x-access-token 32", "[github.com] basic x-access-token 8"}
+	want := []string{"[github.com] basic x-access-token 32 []", "[github.com] basic x-access-token 8 []"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the items are %q, want %q", got, want)
 	}
@@ -667,8 +667,8 @@ func TestARunCredentialForAHarnessReadsContentsOnGitHubAlone(t *testing.T) {
 	if len(ans.Credential.Apply) != 1 || fmt.Sprint(ans.Credential.Apply[0]) != fmt.Sprint(contracts.CredentialApply{Hosts: []string{"github.com"}, Scheme: "basic", Username: "x-access-token", Paths: []string{"/acme/widgets.git/*", "/acme/widgets/*"}}) {
 		t.Errorf("answered %s", shown(got.body))
 	}
-	if strings.Contains(string(got.body), "api.github.com") || strings.Contains(string(got.body), "graphql") {
-		t.Errorf("a harness's credential reaches the API: %s", shown(got.body))
+	if strings.Contains(string(got.body), "api.github.com") || strings.Contains(string(got.body), "graphql") || strings.Contains(string(got.body), "methods") {
+		t.Errorf("a harness's credential reaches the API or has methods: %s", shown(got.body))
 	}
 	rig = newCallsRig(t)
 	got = rig.send(t, signedCall{path: contracts.RunCredentialPath}, rig.callBody(harnessCall("42", []string{widgetsRef, gadgetsRef}, "read")))

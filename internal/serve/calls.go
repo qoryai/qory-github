@@ -605,7 +605,7 @@ func (c *Calls) runCredentialFor(ctx context.Context, req contracts.RunCredentia
 	uses := runCredentialUses(req.Purpose, req.Access, repos)
 	apply := make([]contracts.CredentialApply, len(uses))
 	for i, u := range uses {
-		apply[i] = contracts.CredentialApply{Hosts: u.Hosts, Scheme: u.Scheme, Username: u.Username, Paths: u.Paths}
+		apply[i] = contracts.CredentialApply{Hosts: u.Hosts, Scheme: u.Scheme, Username: u.Username, Paths: u.Paths, Methods: u.Methods}
 	}
 	answer := contracts.RunCredentialAnswer{Version: contracts.Version, Revision: contracts.Revision, Credential: contracts.Credential{
 		Version: 1, Token: t.Token, ExpiresAt: contracts.FormatTime(t.ExpiresAt), Apply: apply,
@@ -635,9 +635,9 @@ const (
 //     path and not /graphql.
 //
 // Each item that has more than [maxItemPaths] paths is cut into items of that many
-// paths, in order, with the host, scheme and username of the item, since the answer
-// takes no more in one item. No path is in two items, so the items of one host do not
-// overlap.
+// paths, in order, with the host, scheme, username and methods of the item, since the
+// answer takes no more in one item. No path is in two items, so the items of one host
+// do not overlap.
 func runCredentialUses(purpose, access string, repos []github.Repository) []github.Apply {
 	uses := github.Uses(repos)[:1]
 	if purpose == "work" && access == "write" {
