@@ -1505,6 +1505,9 @@ func TestAConnectionHoldsOneInstallation(t *testing.T) {
 				want = refuseOlder
 			}
 			refused(t, rec, want)
+			if !tc.minted {
+				heldLink(t, rec, rig.gh.srv.URL)
+			}
 			if b.cookie != nil {
 				t.Errorf("%s: the cookie is kept", name)
 			}
@@ -1825,7 +1828,7 @@ func TestThePagesSayTheUsersWords(t *testing.T) {
 		&refuseUsed:      `This link was used already. Press "Install" in Qory Apiary again.`,
 		&refuseFailed:    `Something failed on this server. Press "Install" in Qory Apiary again.`,
 		&refuseNoSession: `No installation is under way in this browser, or it took too long. Press "Install" in Qory Apiary again.`,
-		&refuseHeld:      `Disconnect the account that is connected now, on the integration's page in Qory Apiary, then press "Install" again. An organisation connects one GitHub account.`,
+		&refuseHeld:      `Disconnect the account that is connected now, on the integration's page in Qory Apiary, then press "Install" again. An organisation connects one GitHub account. The App is still installed on the account you just picked: open "Configure" for that account on GitHub and press "Uninstall" if you do not need it. Open the App on GitHub.`,
 		&refuseOlder:     `A newer link for this connection was used already. Press "Install" in Qory Apiary again.`,
 		&refuseAdapter:   `This connect link is for another integration. Press "Install" on this integration's page in Qory Apiary.`,
 		&refuseMethod:    "This address answers GET requests alone.",
@@ -1839,6 +1842,23 @@ func TestThePagesSayTheUsersWords(t *testing.T) {
 	refused(t, rec, refuseNoSession)
 	if !shows(rec.Body.String(), `Press "Install" in`) {
 		t.Errorf("the page %q", rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	rig.c.refusalPage(rec, *rig.c.held())
+	if body := rec.Body.String(); !shows(body, refuseHeld.page) || !strings.Contains(body, `press &#34;Uninstall&#34; if`) || strings.Contains(body, `"Uninstall"`) {
+		t.Errorf("the page %q", body)
+	}
+	heldLink(t, rec, rig.gh.srv.URL)
+}
+
+// heldLink checks rec, the page refuseHeld refuses with, links once, from its last
+// sentence, to the App's page on GitHub at web: an address of the App's slug alone,
+// with nothing the request carries, no installation, state, pass or query.
+func heldLink(t *testing.T, rec *httptest.ResponseRecorder, web string) {
+	t.Helper()
+	want := `if you do not need it. <a class="q-link" href="` + web + "/apps/" + testSlug + `/installations/new">Open the App on GitHub</a>.</p>`
+	if body := rec.Body.String(); !strings.Contains(body, want) || strings.Count(body, `class="q-link"`) != 1 {
+		t.Errorf("the page %q, want the link %q", body, want)
 	}
 }
 

@@ -252,8 +252,15 @@ func TestMintWithAnInstallationLooksNothingUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := json.Marshal(f.mint)
-	if len(f.lookups) != 0 || strings.Join(f.checks, " ") != "/app/installations/7" || f.mintPath != "/app/installations/7/access_tokens" || string(got) != `{"permissions":{"contents":"write","pull_requests":"write"},"repositories":["shop"]}` {
+	if len(f.lookups) != 0 || strings.Join(f.checks, " ") != "/app/installations/7" || f.mintPath != "/app/installations/7/access_tokens" || string(got) != `{"permissions":{"contents":"write"},"repositories":["shop"]}` {
 		t.Errorf("lookups %v, checks %v, mint %s %s", f.lookups, f.checks, f.mintPath, got)
+	}
+	// The default has no pull request permission; a setting that grants it is minted with it.
+	if _, err := c.Mint(context.Background(), Request{AppID: appID, Key: key(t), InstallationID: 7, Repositories: repos, Permissions: map[string]string{"contents": "write", "pull_requests": "write"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := json.Marshal(f.mint); string(got) != `{"permissions":{"contents":"write","pull_requests":"write"},"repositories":["shop"]}` {
+		t.Errorf("with pull_requests write set, the mint requested %s", got)
 	}
 }
 
@@ -508,7 +515,7 @@ func TestTheAnswerIsTheGatewaysCredentialDocument(t *testing.T) {
 	}
 	want := `{"version":1,"token":"` + fakeToken + `","expires_at":"2026-09-25T21:00:00Z","apply":[` +
 		`{"hosts":["github.com"],"scheme":"basic","username":"x-access-token","paths":["/acme/shop.git/*","/acme/lib.git/*","/acme/shop/*","/acme/lib/*"]},` +
-		`{"hosts":["api.github.com"],"scheme":"bearer","paths":["/repos/acme/shop","/repos/acme/lib","/repos/acme/shop/*","/repos/acme/lib/*","/graphql"]}],` +
+		`{"hosts":["api.github.com"],"scheme":"bearer","paths":["/repos/acme/shop","/repos/acme/lib","/repos/acme/shop/*","/repos/acme/lib/*"],"methods":["GET","HEAD"],"must_understand":["/methods"]}],` +
 		`"placeholders":["GH_TOKEN","GITHUB_TOKEN"]}`
 	if string(b) != want {
 		t.Errorf("answer\n%s\nwant\n%s", b, want)
@@ -517,8 +524,9 @@ func TestTheAnswerIsTheGatewaysCredentialDocument(t *testing.T) {
 
 // TestUsesFillOneTemplateAtATimeForEveryRepository pins the order of [Uses] and
 // [PushUses] for three repositories: each template of an item for every repository in the
-// order of the call, then the next template, and /graphql once at the end, as the
-// control plane fills the templates of the source role's apply for a call with several
+// order of the call, then the next template. This is the order of the answer of
+// `qory-github credential`. The github.com item is in the order in which
+// the control plane fills the templates of the source role's apply for a call with several
 // resources ($defs.apply of description.schema.json in the integrations contract).
 func TestUsesFillOneTemplateAtATimeForEveryRepository(t *testing.T) {
 	repos, err := ParseRepositories("acme/a,acme/b,acme/c")
@@ -531,7 +539,7 @@ func TestUsesFillOneTemplateAtATimeForEveryRepository(t *testing.T) {
 	}{
 		"Uses": {Uses(repos), [][]string{
 			{"/acme/a.git/*", "/acme/b.git/*", "/acme/c.git/*", "/acme/a/*", "/acme/b/*", "/acme/c/*"},
-			{"/repos/acme/a", "/repos/acme/b", "/repos/acme/c", "/repos/acme/a/*", "/repos/acme/b/*", "/repos/acme/c/*", "/graphql"},
+			{"/repos/acme/a", "/repos/acme/b", "/repos/acme/c", "/repos/acme/a/*", "/repos/acme/b/*", "/repos/acme/c/*"},
 		}},
 		"PushUses": {PushUses(repos), [][]string{
 			{"/acme/a.git/info/refs", "/acme/b.git/info/refs", "/acme/c.git/info/refs", "/acme/a.git/git-receive-pack", "/acme/b.git/git-receive-pack", "/acme/c.git/git-receive-pack"},
@@ -543,6 +551,28 @@ func TestUsesFillOneTemplateAtATimeForEveryRepository(t *testing.T) {
 		for i, a := range tc.got {
 			if !slices.Equal(a.Paths, tc.want[i]) {
 				t.Errorf("%s item %d has the paths %q, want %q", name, i, a.Paths, tc.want[i])
+			}
+		}
+	}
+}
+
+// TestOnlyTheAPIItemOfUsesHasMethods pins the methods of [Uses] and [PushUses] for one
+// repository and for three: the api.github.com item of Uses has GET and HEAD and lists
+// /methods in must_understand, and no github.com item has methods, since git's fetch
+// sends a POST to git-upload-pack.
+func TestOnlyTheAPIItemOfUsesHasMethods(t *testing.T) {
+	for _, arg := range []string{"acme/a", "acme/a,acme/b,acme/c"} {
+		repos, err := ParseRepositories(arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range append(Uses(repos), PushUses(repos)...) {
+			methods, must := []string(nil), []string(nil)
+			if slices.Equal(a.Hosts, []string{APIHost}) {
+				methods, must = []string{"GET", "HEAD"}, []string{"/methods"}
+			}
+			if !slices.Equal(a.Methods, methods) || !slices.Equal(a.MustUnderstand, must) {
+				t.Errorf("%s: the item for %v has the methods %q and must_understand %q, want %q and %q", arg, a.Hosts, a.Methods, a.MustUnderstand, methods, must)
 			}
 		}
 	}
@@ -562,15 +592,15 @@ func TestNoHostIsInTwoItemsOfTheSourceApply(t *testing.T) {
 			seen[h] = i
 		}
 	}
-	if len(seen) != 2 {
-		t.Errorf("the source role's apply has the hosts %v, want github.com and api.github.com", seen)
+	if _, ok := seen[GitHost]; len(seen) != 1 || !ok {
+		t.Errorf("the source role's apply has the hosts %v, want github.com alone", seen)
 	}
 }
 
-// TestTheSourceApplyIsUsesForTheTarget pins the source role's apply to [Uses]: filled
-// with a run's target, owner/name, it is what Uses returns for that one repository, so
-// the credential of a run-credential call for work on the target fits inside it.
-func TestTheSourceApplyIsUsesForTheTarget(t *testing.T) {
+// TestTheSourceApplyIsTheGitItemOfUsesForTheTarget pins the source role's apply to the
+// github.com item of [Uses]: filled with a run's target, owner/name, it is that item
+// for that one repository, and it has no api.github.com item.
+func TestTheSourceApplyIsTheGitItemOfUsesForTheTarget(t *testing.T) {
 	repos, err := ParseRepositories("acme/widgets")
 	if err != nil {
 		t.Fatal(err)
@@ -585,9 +615,9 @@ func TestTheSourceApplyIsUsesForTheTarget(t *testing.T) {
 		filled = append(filled, a)
 	}
 	got, _ := json.Marshal(filled)
-	want, _ := json.Marshal(Uses(repos))
+	want, _ := json.Marshal(Uses(repos)[:1])
 	if string(got) != string(want) {
-		t.Errorf("the source role's apply, filled with acme/widgets, is\n%s\nwant Uses for acme/widgets\n%s", got, want)
+		t.Errorf("the source role's apply, filled with acme/widgets, is\n%s\nwant the github.com item of Uses for acme/widgets\n%s", got, want)
 	}
 }
 
@@ -670,12 +700,14 @@ func coveredBySource(source []Apply, a Apply, path string) bool {
 	return false
 }
 
-// TestPushUsesAreInsideTheSourceApply pins that each path of PushUses, for one
-// repository and for several, is covered by the source role's apply filled with that
-// repository, so the control plane accepts the answer as narrower than the description.
-func TestPushUsesAreInsideTheSourceApply(t *testing.T) {
-	for _, target := range []string{"acme/widgets", "a-b/c_d.e", "ACME/.github"} {
-		repos, err := ParseRepositories(target)
+// TestRunAnswersAreInsideTheSourceApply pins that each path of a run credential's
+// answer, for one repository and for several, is covered by the source role's apply
+// filled with those repositories: the github.com item of [Uses], which work with access
+// read and a harness answer, and [PushUses], which work with access write answers. So
+// Qory Apiary accepts the answer as narrower than the description.
+func TestRunAnswersAreInsideTheSourceApply(t *testing.T) {
+	for _, targets := range []string{"acme/widgets", "a-b/c_d.e", "ACME/.github", "acme/shop,acme/lib"} {
+		repos, err := ParseRepositories(targets)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -683,15 +715,26 @@ func TestPushUsesAreInsideTheSourceApply(t *testing.T) {
 		for _, a := range Describe("").Roles.Source.Apply {
 			var paths []string
 			for _, p := range a.Paths {
-				paths = append(paths, strings.Replace(p, "{target.path}", target, 1))
+				for _, r := range repos {
+					paths = append(paths, strings.Replace(p, "{target.path}", r.String(), 1))
+				}
 			}
 			a.Paths = paths
 			source = append(source, a)
 		}
-		for _, a := range PushUses(repos) {
+		for name, answer := range map[string][]Apply{"read": Uses(repos)[:1], "write": PushUses(repos)} {
+			for _, a := range answer {
+				for _, p := range a.Paths {
+					if !coveredBySource(source, a, p) {
+						t.Errorf("%s: the path %q of %v is not inside the source apply for %s", name, p, a.Hosts, targets)
+					}
+				}
+			}
+		}
+		for _, a := range Uses(repos)[1:] {
 			for _, p := range a.Paths {
-				if !coveredBySource(source, a, p) {
-					t.Errorf("the path %q of %v is not inside the source apply for %s", p, a.Hosts, target)
+				if coveredBySource(source, a, p) {
+					t.Errorf("the API path %q of %v is inside the source apply for %s", p, a.Hosts, targets)
 				}
 			}
 		}
@@ -1088,7 +1131,7 @@ func TestTheDescriptionSaysWhatThePackageDoes(t *testing.T) {
 			t.Errorf("%s writeOnly is %v", name, p.WriteOnly)
 		}
 	}
-	if got, _ := json.Marshal(s.Properties["permissions"].Default); string(got) != `{"contents":"write","pull_requests":"write"}` || len(DefaultPermissions) != 2 {
+	if got, _ := json.Marshal(s.Properties["permissions"].Default); string(got) != `{"contents":"write"}` || len(DefaultPermissions) != 1 || DefaultPermissions["contents"] != "write" {
 		t.Errorf("the schema's default permissions are %s", got)
 	}
 	if got := s.Properties["permissions"].PropertyNames.Enum; !slices.Equal(got, RunPermissions) {

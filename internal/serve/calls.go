@@ -505,18 +505,15 @@ func installationOf(ref string) (int64, bool) {
 func repositoryOf(ref string) (int64, bool) { return installationOf(ref) }
 
 // runPermissions are the permissions of a run's token for purpose and access. A token
-// for work reads the repositories' contents and pull requests with access read, and
-// writes the contents alone with access write, since the token reaches only git's push;
-// GitHub adds metadata read to every token. A token for a harness reads the contents
-// alone, whatever the access. No token has workflows.
+// for work with access write writes the contents alone, since the token reaches only
+// git's push. Every other token, for work with access read or for a harness, reads the
+// contents alone, since it reaches only git on github.com. GitHub adds metadata read to
+// every token. No token has pull_requests or workflows.
 func runPermissions(purpose, access string) map[string]string {
-	switch {
-	case purpose == "harness":
-		return map[string]string{"contents": "read"}
-	case access == "write":
+	if purpose == "work" && access == "write" {
 		return map[string]string{"contents": "write"}
 	}
-	return map[string]string{"contents": "read", "metadata": "read", "pull_requests": "read"}
+	return map[string]string{"contents": "read"}
 }
 
 // runCredential serves the call run-credential, run-credential.schema.json, made at at:
@@ -567,9 +564,9 @@ func (c *Calls) runCredentialFor(ctx context.Context, req contracts.RunCredentia
 		return status, refusal
 	}
 	// The paths of a repository do not depend on its name, so a list of empty ones counts
-	// the items of the answer before the mint. A read call covers at most 127
-	// repositories: 4 paths for each, and /graphql once. A harness call has 2 paths for
-	// each, so its 64 repositories fit.
+	// the items of the answer before the mint. A read call and a harness call have 2 paths
+	// for each repository, so up to 256 repositories fit, more than the 250 that the
+	// contract allows in one call.
 	if len(runCredentialUses(req.Purpose, req.Access, make([]github.Repository, len(ids)))) > maxApplyItems {
 		most := len(ids) - 1
 		for len(runCredentialUses(req.Purpose, req.Access, make([]github.Repository, most))) > maxApplyItems {
@@ -607,8 +604,9 @@ func (c *Calls) runCredentialFor(ctx context.Context, req contracts.RunCredentia
 	}
 	uses := runCredentialUses(req.Purpose, req.Access, repos)
 	apply := make([]contracts.CredentialApply, len(uses))
+	// The run credential answer of the integrations contract has no must_understand.
 	for i, u := range uses {
-		apply[i] = contracts.CredentialApply{Hosts: u.Hosts, Scheme: u.Scheme, Username: u.Username, Paths: u.Paths}
+		apply[i] = contracts.CredentialApply{Hosts: u.Hosts, Scheme: u.Scheme, Username: u.Username, Paths: u.Paths, Methods: u.Methods}
 	}
 	answer := contracts.RunCredentialAnswer{Version: contracts.Version, Revision: contracts.Revision, Credential: contracts.Credential{
 		Version: 1, Token: t.Token, ExpiresAt: contracts.FormatTime(t.ExpiresAt), Apply: apply,
@@ -633,22 +631,18 @@ const (
 //     nothing on api.github.com, so the token that can write reaches GitHub only for
 //     git's push;
 //   - for work with access read, which includes a run whose documents have the access
-//     write-no-push, [github.Uses];
-//   - for a harness, the github.com item of [github.Uses] alone.
+//     write-no-push, and for a harness, the github.com item of [github.Uses] alone:
+//     git on github.com and nothing on api.github.com, so the token reaches no REST
+//     path and not /graphql.
 //
 // Each item that has more than [maxItemPaths] paths is cut into items of that many
-// paths, in order, with the host, scheme and username of the item, since the answer
-// takes no more in one item. No path is in two items, so the items of one host do not
-// overlap.
+// paths, in order, with the host, scheme, username and methods of the item, since the
+// answer takes no more in one item. No path is in two items, so the items of one host
+// do not overlap.
 func runCredentialUses(purpose, access string, repos []github.Repository) []github.Apply {
-	var uses []github.Apply
-	switch {
-	case purpose == "harness":
-		uses = github.Uses(repos)[:1]
-	case access == "write":
+	uses := github.Uses(repos)[:1]
+	if purpose == "work" && access == "write" {
 		uses = github.PushUses(repos)
-	default:
-		uses = github.Uses(repos)
 	}
 	var items []github.Apply
 	for _, u := range uses {
@@ -796,12 +790,13 @@ func githubAddress(address string) (github.Repository, bool) {
 }
 
 // resolveOne is the result for one address: the covered result, see
-// [Calls.coveredOne], with public: true and the public_ref [github.PublicRef] added
-// when the repository is public, see [Calls.isPublic]. An address no grant covers is
-// public: true with [github.PublicRef] as both resource_ref and public_ref when the
-// repository is public, and covered: false otherwise. When
-// the anonymous check fails, as for a network error, a 5xx or a rate limit, the result
-// is the covered result alone, without public, and a line says why.
+// [Calls.coveredOne], with the covered result's path, and with public: true and the
+// public_ref [github.PublicRef] added when the repository is public, see
+// [Calls.isPublic]. An address no grant covers is public: true with [github.PublicRef]
+// as both resource_ref and public_ref, and no path, when the repository is public, and
+// covered: false otherwise. When the anonymous check fails, as for a network error, a
+// 5xx or a rate limit, the result is the covered result alone, without public, and a
+// line says why.
 func (c *Calls) resolveOne(ctx context.Context, address string) contracts.Resolved {
 	result := c.coveredOne(ctx, address)
 	repo, ok := githubAddress(address)
@@ -827,8 +822,10 @@ func (c *Calls) resolveOne(ctx context.Context, address string) contracts.Resolv
 // coveredOne is the result for one address under a grant: the installation of the App
 // on the repository's owner, as GitHub returns it, whose account's login is the owner's
 // without regard to case, that is linked to Qory Apiary, and that reaches the
-// repository, read by its name with the installation's listing token. Any other
-// address, one GitHub returns no installation for among them, is covered: false.
+// repository, read by its name with the installation's listing token. The result's path
+// is the repository's owner/name as that read returns it, so its case is GitHub's, not
+// the address's. Any other address, one GitHub returns no installation for among them,
+// is covered: false, with no path.
 func (c *Calls) coveredOne(ctx context.Context, address string) contracts.Resolved {
 	covered := false
 	notCovered := contracts.Resolved{Address: address, Covered: &covered}
@@ -855,7 +852,7 @@ func (c *Calls) coveredOne(ctx context.Context, address string) contracts.Resolv
 		c.log().Warn("minting a token to resolve a repository", slog.Int64("installation", installation), slog.String("error", err.Error()))
 		return notCovered
 	}
-	id, _, err := c.GitHub.RepositoryID(ctx, token, repo)
+	id, current, err := c.GitHub.RepositoryID(ctx, token, repo)
 	if err != nil {
 		if !errors.Is(err, github.ErrRepositoryGone) {
 			c.log().Warn("reading a repository to resolve", slog.Int64("installation", installation), slog.String("error", err.Error()))
@@ -865,7 +862,7 @@ func (c *Calls) coveredOne(ctx context.Context, address string) contracts.Resolv
 	if reaches, err := c.Grants.reaches(installation, id); err != nil || !reaches {
 		return notCovered
 	}
-	return contracts.Resolved{Address: address, GrantRef: strconv.FormatInt(installation, 10), ResourceRef: github.CollectionRef(id)}
+	return contracts.Resolved{Address: address, GrantRef: strconv.FormatInt(installation, 10), ResourceRef: github.CollectionRef(id), Path: current.String()}
 }
 
 // read serves the call read, read.schema.json: the file at path in the repository of

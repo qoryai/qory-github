@@ -139,7 +139,7 @@ Passed as one JSON document in `--settings`, or under `settings:` in `forager.ya
 | `app_id` | yes | The App's numeric id, or its client id as a string |
 | `private_key_file` | yes | Path to the App's private key. Must be a regular file owned by the user running the program, with no permission for group or others, and not a symbolic link. |
 | `installation_id` | no | The App's installation on the repositories' owner. Checked with GitHub before a token is minted: an installation on another account is refused. Looked up from the repositories when absent. |
-| `permissions` | no | Permissions for the token, each `read` or `write`. Default: `{"contents": "write", "pull_requests": "write"}` |
+| `permissions` | no | Permissions for the token, each `read` or `write`. Default: `{"contents": "write"}`, with no pull request permission |
 | `api_url` | no | GitHub's API, where qory-github sends the App's token, which can mint a token for any installation of the App. Only `https://api.github.com`, the default, with or without a trailing `/` or `:443`, or for tests `http` or `https` on a loopback host (`127.0.0.0/8`, `[::1]`, `localhost`), any port. No other host, path, user, query or fragment. GitHub Enterprise Server is not supported. |
 
 The private key itself (`private_key`) is refused on the command line; use
@@ -164,6 +164,9 @@ Refused: `administration`, `secrets`, `environments`, `repository_hooks`, every
 `organization_*` permission, `members`, the level `admin`, and an empty `permissions`
 (GitHub reads it as "all").
 
+On `api.github.com` the token is set on `GET` and `HEAD` only, so a `write` level other
+than `contents` and `workflows` gives a run nothing more than `read`.
+
 A token never gets more than the App has. The App `setup` creates has contents and pull
 requests `write` and metadata `read`. For more, for example `issues`, change the App's
 permissions on GitHub and accept the change on the installation.
@@ -177,14 +180,21 @@ the token of a Qory Apiary run, see
 | Host | Auth | Paths, per repository |
 |---|---|---|
 | `github.com` | basic, username `x-access-token` | `/owner/name.git/*`, `/owner/name/*` (clone, fetch, push, Git LFS batch) |
-| `api.github.com` | bearer | `/repos/owner/name`, `/repos/owner/name/*`, `/graphql` |
+| `api.github.com` | bearer, on `GET` and `HEAD` only | `/repos/owner/name`, `/repos/owner/name/*` |
 
 - Under `enforce`, these paths are the run's only access to the two hosts. Every other
   path, for example `/user`, `/search` or another repository, is refused before the
   request leaves the machine. Under `observe`, such a request goes out without the token
   and is recorded.
-- `/graphql` has no repository in its path. The token limits it: GitHub answers only for
-  the repositories the token covers.
+- `/graphql` is not in the list: under `enforce` a request to it is refused, under
+  `observe` it goes out without the token. A GraphQL read and a GraphQL write are both a
+  `POST` to `/graphql`, so a path rule cannot let a read through and stop a write, such
+  as opening a pull request.
+- On `api.github.com`, a `GET` or `HEAD` under `/repos/owner/name` gets the token. Any
+  other method, such as a `POST` to `/repos/owner/name/pulls`, gets no token: under
+  `enforce` it is refused unless the policy's paths list it, and under `observe` it goes
+  out without the token. So a run cannot open, edit or comment on a pull request or an
+  issue with the token, whatever `permissions` is set to.
 - To allow fetch but not push, use `"permissions": {"contents": "read"}`, or limit the
   host to the fetch paths in the policy
   ([Forager contract](https://github.com/qoryai/forager/tree/v0.7.0/contracts/forager/v1#the-policy)).
@@ -198,7 +208,7 @@ Qory Apiary has a list of paths for each purpose and access:
 | Purpose and access | Host | Paths, per repository |
 |---|---|---|
 | `work`, `write` | `github.com` | `/owner/name.git/info/refs`, `/owner/name.git/git-receive-pack` |
-| `work`, `read` | `github.com`, `api.github.com` | the paths of the table in What the token reaches |
+| `work`, `read` | `github.com` | the `github.com` paths of the table in What the token reaches |
 | `harness` | `github.com` | the `github.com` paths of the table in What the token reaches |
 
 - The `write` credential has one item, for `github.com`, and none for `api.github.com`.
@@ -206,31 +216,35 @@ Qory Apiary has a list of paths for each purpose and access:
   `/graphql`, `/owner/name.git/git-upload-pack` or `/repos/owner/name/pulls`, gets no
   token. A query string is not part of a path, so `/owner/name.git/info/refs` is covered
   for both services, `git-receive-pack` and `git-upload-pack`.
-- GitHub mints the `write` token with `contents: write` and no other permission, so it
+- The `read` credential and the credential for a harness have items for `github.com`
+  alone, and none for `api.github.com`. No request to a REST path or to `/graphql`,
+  such as the calls of `gh pr create`, gets the token.
+- Qory-github asks GitHub for the `write` token with `contents: write` alone, so it
   cannot open, edit or comment on a pull request: it has no pull request permission.
-  The `read` token has `contents`, `metadata` and `pull_requests` `read`, and the token
-  for a harness has `contents` `read`.
+  It asks for the `read` token and the token for a harness with `contents: read` alone.
+  GitHub adds `metadata: read` to every token.
 - A run with the access `write-no-push` (a checkout that is writable but cannot push)
   gets the `read` credential: Qory Apiary sends the call with access `read` for it.
 - A call for `work` with access `read` may list several repositories of one connection
-  in `resources`. Qory-github mints one token with `contents`, `metadata` and
-  `pull_requests` `read` for those repositories, and answers one credential with the paths
-  of each repository. A call with access `write` lists one repository. If a repository is
-  not a live repository of the installation that the call's connection is linked to, the
-  call fails with `403 resource_not_covered`.
+  in `resources`. Qory-github mints one token with `contents: read` for those
+  repositories, and answers one credential with the paths of each repository. A call
+  with access `write` lists one repository. If a repository is not a live repository of
+  the installation that the call's connection is linked to, the call fails with
+  `403 resource_not_covered`.
 - The answer has at most 16 items of 1 to 32 paths each, so at most 512 paths together.
-  A `read` call adds 4 paths for each repository, and `/graphql` once, so one call covers
-  127 repositories. A call for more fails with `403 resource_not_covered`, and nothing is
-  minted. A host that has more than 32 paths has several items of at most 32 paths, and
-  no path is in two items.
+  A `read` call adds 2 paths for each repository, so the 250 repositories that one call
+  may list fit. A host that has more than 32 paths has several items of at most 32
+  paths, and no path is in two items.
 
 ### What the agent sees
 
 - `GH_TOKEN` and `GITHUB_TOKEN` hold `qory-sets-the-credential-outside-the-enclosure`, a
   placeholder so `gh` starts.
-- The gateway terminates TLS for `github.com` and `api.github.com` with a
-  certificate the container trusts, and sets the token on requests to the paths in the
-  table in What the token reaches.
+- The gateway terminates TLS for the hosts of the credential with a certificate the
+  container trusts: `github.com` and `api.github.com` for `qory-github credential`, and
+  `github.com` alone for a Qory Apiary run. It sets the token on requests to the paths in
+  the table in What the token reaches, or for a Qory Apiary run in the table in
+  [The token of a Qory Apiary run](#the-token-of-a-qory-apiary-run).
 - Under `enforce`, a request to another path gets `403` and a line such as:
 
   ```text
@@ -242,20 +256,25 @@ Qory Apiary has a list of paths for each purpose and access:
 qory pushes the commits a run leaves, in its push step after the session: it runs `git
 push` over HTTPS through the run's host proxy and the gateway behind it, which sets the
 token on `github.com`. Inside the container, `git` and `gh` reach GitHub through the
-gateway, which sets the token on the calls below; the default permissions allow them.
+gateway, which sets the token on the `git` calls below and on none of the `gh pr`
+commands in the table.
 The table is for the token of `qory-github credential`; the token of a Qory Apiary run has
 the paths in [The token of a Qory Apiary run](#the-token-of-a-qory-apiary-run).
-Tested with git 2.39 and gh 2.100:
+The Calls column is from git 2.39 and gh 2.100:
 
 | Command | Calls | Needs |
 |---|---|---|
 | `git clone`, `git fetch` | `info/refs`, `git-upload-pack` on `github.com` | `contents: read` |
 | `git push` | `info/refs`, `git-receive-pack` on `github.com` | `contents: write` |
-| `gh pr create`, `gh pr edit`, `gh pr comment`, `gh pr view` | `/graphql` on `api.github.com` | `pull_requests: write` to create or change |
+| `gh pr create`, `gh pr edit`, `gh pr comment`, `gh pr view` | `/graphql` on `api.github.com` | not available: `/graphql` gets no token |
 
 - The remote must be HTTPS. A remote over SSH gets no token.
-- The pull request must be in a repository the policy lists. A pull request from a fork
-  into another owner's repository needs two owners; a run has one.
+- A REST read under `/repos/owner/name/*`, a `GET` or `HEAD`, gets the token; to read
+  the pull requests of a private repository, set `permissions` with
+  `"pull_requests": "read"`. Any method other than `GET` and `HEAD` to
+  `api.github.com`, such as a `POST` to `/repos/owner/name/pulls`, gets no token
+  whatever `permissions` is set to. Open the pull request on your machine with your `gh` login, outside the
+  run, as `bin/open-draft` does.
 
 The harness module in [`modules/github`](modules/github/README.md) contains
 `bin/open-draft`, a POSIX `sh` program that uses `gh`. After `qory run` pushed the branch

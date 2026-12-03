@@ -32,9 +32,9 @@ const (
 var Placeholders = []string{"GH_TOKEN", "GITHUB_TOKEN"}
 
 // DefaultPermissions are what a run's token gets when the settings define none: it
-// reads and writes the repositories' contents and their pull requests. GitHub adds
-// metadata read to every token.
-var DefaultPermissions = map[string]string{"contents": "write", "pull_requests": "write"}
+// reads and writes the repositories' contents, and has no pull request permission, so a
+// run cannot open a pull request with it. GitHub adds metadata read to every token.
+var DefaultPermissions = map[string]string{"contents": "write"}
 
 // RunPermissions are the permissions a run's token may be granted, by GitHub's name: the
 // repositories' code, their pull requests and issues, and what their checks and
@@ -93,29 +93,42 @@ type Answer struct {
 	Placeholders []string `json:"placeholders,omitempty"`
 }
 
-// Apply is one entry of an [Answer]: hosts, how the token is set on them, and the
-// paths of theirs the run may request. In [SourceRole.Apply], each path that contains
-// owner/name has {target.path} in its place.
+// Apply is one entry of an [Answer]: hosts, how the token is set on them, the paths of
+// theirs the run may request, and the HTTP methods the token is set on, absent for every
+// method. In [SourceRole.Apply], each path that contains owner/name has {target.path} in
+// its place. In the answer of qory-github credential, MustUnderstand lists /methods when
+// Methods is set, so a gateway that does not define methods refuses the answer instead
+// of setting the token on every method.
 type Apply struct {
-	Hosts    []string `json:"hosts"`
-	Scheme   string   `json:"scheme"`
-	Username string   `json:"username,omitempty"`
-	Paths    []string `json:"paths"`
+	Hosts          []string `json:"hosts"`
+	Scheme         string   `json:"scheme"`
+	Username       string   `json:"username,omitempty"`
+	Paths          []string `json:"paths"`
+	Methods        []string `json:"methods,omitempty"`
+	MustUnderstand []string `json:"must_understand,omitempty"`
 }
 
 // Uses are where a token for the repositories goes, the same for the same repositories
-// every time, since the gateway refuses an answer whose hosts, schemes or paths change
-// under a run. An item fills one template at a time, each for every repository in the
+// every time, since the gateway refuses an answer whose hosts, schemes, paths or methods
+// change under a run. An item fills one template at a time, each for every repository in the
 // order of repos, then the next template, as the control plane fills the templates of
-// the source role's apply for a call with several resources:
+// the source role's apply for a call with several resources. The source role's apply
+// has the github.com item alone, as the run credential for work with access read and
+// for a harness does; only the answer of qory-github credential has the api.github.com
+// item:
 //
 //   - github.com, with basic and the username x-access-token: /owner/name.git/* for each
 //     repository, then /owner/name/* for each: git over HTTPS with and without the
 //     suffix, which is info/refs, git-upload-pack for a fetch, git-receive-pack for a
 //     push, and Git LFS's batch endpoint under info/lfs;
-//   - api.github.com, with bearer: /repos/owner/name for each repository, then
-//     /repos/owner/name/* for each, which is what is under it, and /graphql once, which
-//     has no repository in its path: the token's scope limits it to these.
+//   - api.github.com, with bearer and the methods GET and HEAD: /repos/owner/name for
+//     each repository, then /repos/owner/name/* for each, which is what is under it. A
+//     POST, PUT, PATCH or DELETE under /repos/owner/name/*, such as one that opens a
+//     pull request, gets no token. It has no /graphql: a GraphQL read and a GraphQL
+//     write are both POST to that one path, so a path rule cannot let a read through
+//     and stop a write.
+//
+// The github.com item has no methods: git's fetch sends a POST to git-upload-pack.
 func Uses(repos []Repository) []Apply {
 	var git, api []string
 	for _, end := range []string{".git/*", "/*"} {
@@ -128,8 +141,7 @@ func Uses(repos []Repository) []Apply {
 			api = append(api, "/repos/"+r.String()+end)
 		}
 	}
-	api = append(api, "/graphql")
-	return []Apply{gitItem(git), {Hosts: []string{APIHost}, Scheme: "bearer", Paths: api}}
+	return []Apply{gitItem(git), {Hosts: []string{APIHost}, Scheme: "bearer", Paths: api, Methods: []string{http.MethodGet, http.MethodHead}, MustUnderstand: []string{"/methods"}}}
 }
 
 // PushUses are where the token of a run that may push goes: git's push and no other
@@ -142,7 +154,8 @@ func Uses(repos []Repository) []Apply {
 //
 // It has no api.github.com item: no REST path and no /graphql. No path ends in *.
 //
-// Each path is inside a path of the source role's apply, in the description.
+// Each path is inside /{target.path}.git/*, a path of the source role's apply in the
+// description.
 func PushUses(repos []Repository) []Apply {
 	var git []string
 	for _, end := range []string{"/info/refs", "/git-receive-pack"} {

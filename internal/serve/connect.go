@@ -218,14 +218,15 @@ var (
 	installationShape = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
 )
 
-// refusal is a page that refuses a request: its status, the one sentence the browser
-// shows, and why, for the log. name, when set, is how [pageCookie] names the page.
-// heading, for a setup's page, is the page's heading, and link, when set, is the web
-// address in the sentence, which the page shows as a link.
+// refusal is a page that refuses a request: its status, the line the browser shows,
+// and why, for the log. name, when set, is how [pageCookie] names the page. heading,
+// for a setup's page, is the page's heading. link, when set, is a web address the page
+// links to: from label, link text in the line, when set, or else from the address
+// itself, in the line.
 type refusal struct {
-	status          int
-	page, why, name string
-	heading, link   string
+	status               int
+	page, why, name      string
+	heading, link, label string
 	// endSession ends the session the request carries, and dropCookie has the browser
 	// drop the cookie, which endSession does too.
 	endSession, dropCookie bool
@@ -235,7 +236,8 @@ type refusal struct {
 // forged or malformed, taken already, or another adapter's; a store that fails, or a
 // connect return that fails to be made; no session; a connection that holds another
 // installation; or a pass no newer than one a linked return was made under,
-// refuseOlder. Each says one sentence, and nothing the request carries.
+// refuseOlder. Each says nothing the request carries, and most say what to do.
+// refuseHeld links to the App's page on GitHub, see [Connect.held].
 var (
 	refuseMethod    = refusal{status: http.StatusMethodNotAllowed, page: "This address answers GET requests alone.", why: "the request is not GET"}
 	refuseQuery     = refusal{status: http.StatusBadRequest, page: `This link is not one this server reads. Press "Install" in Qory Apiary again.`, why: "the query is too long, or not one this server reads", name: "query"}
@@ -248,8 +250,9 @@ var (
 	refuseNoSession = refusal{status: http.StatusBadRequest, page: `No installation is under way in this browser, or it took too long. Press "Install" in Qory Apiary again.`, why: "no session", dropCookie: true}
 	refuseHeld      = refusal{
 		status:     http.StatusConflict,
-		page:       `Disconnect the account that is connected now, on the integration's page in Qory Apiary, then press "Install" again. An organisation connects one GitHub account.`,
+		page:       `Disconnect the account that is connected now, on the integration's page in Qory Apiary, then press "Install" again. An organisation connects one GitHub account. The App is still installed on the account you just picked: open "Configure" for that account on GitHub and press "Uninstall" if you do not need it. Open the App on GitHub.`,
 		why:        "the connection holds another installation, live, or pending under a pass as new as this one",
+		label:      "Open the App on GitHub",
 		endSession: true,
 	}
 	refuseOlder = refusal{
@@ -1114,9 +1117,17 @@ func (c *Connect) heldBy(other int64, s session) (bool, *refusal, error) {
 	case !ok || l.Connection != s.Connection:
 		return true, nil, nil
 	case l.State == linkLive, s.Pass <= l.Pass:
-		return false, &refuseHeld, nil
+		return false, c.held(), nil
 	}
 	return true, nil, nil
+}
+
+// held is [refuseHeld] with its link: the App's page on GitHub, made of the App's slug
+// alone, where the person removes the App from the account they picked.
+func (c *Connect) held() *refusal {
+	rf := refuseHeld
+	rf.link = github.App{Slug: c.Adapter.Slug}.InstallURL(c.Adapter.GitHub.Web())
+	return &rf
 }
 
 // listFailed logs a listing that failed, when it did.

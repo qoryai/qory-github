@@ -4,12 +4,12 @@
 // It plays one role, the gateway's credential adapter
 // (https://github.com/qoryai/forager/tree/v0.7.0/contracts/forager/v1#credentials): it mints a
 // GitHub App installation token for the repositories a run works on, and answers with
-// the token, when it expires, and how it is used, the hosts, the schemes and the paths.
+// the token, when it expires, and how it is used: the hosts, the schemes, the paths and
+// the methods.
 // [Mint] does that; [Answer] is the document the gateway reads.
 //
 // A token is one account's and covers the repositories listed and no other, with the
-// permissions requested and no more: that scope, not a path rule, is what bounds a
-// request whose body refers to a repository, such as a GraphQL query.
+// permissions requested and no more.
 //
 // [Describe] is the integration's description, the integration contract
 // (https://github.com/qoryai/integrations/tree/v0.3.0/contracts/integration/v1): its name,

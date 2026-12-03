@@ -11,15 +11,14 @@ change what the program does, and notes it under Upgrading.
 
 - A run credential call for `work` with access `read` may list several repositories in
   `resources`, all of one connection and one installation. `qory-github-server serve`
-  mints one token for them, with `contents`, `metadata` and `pull_requests` `read`, and
-  answers one credential with the paths of each repository. A call with access `write`
-  still lists one repository. A call fails with `403 resource_not_covered` when a
-  repository belongs to another installation, and with `400 invalid_request` when it
-  lists a resource twice. The answer has at most 16 items of 1 to 32 paths, so at most
-  512 paths together, and a host with more than 32 paths has several items. A `read`
-  call adds 4 paths for each repository, and `/graphql` once, so one call covers 127
-  repositories; a call for more gets `403 resource_not_covered`, and nothing is minted.
-  Before, a call for `work` with other than one resource got `400 invalid_request`.
+  mints one token for them, with `contents: read`, and answers one credential with the
+  paths of each repository. A call with access `write` still lists one repository. A
+  call fails with `403 resource_not_covered` when a repository belongs to another
+  installation, and with `400 invalid_request` when it lists a resource twice. The
+  answer has at most 16 items of 1 to 32 paths, so at most 512 paths together, and a
+  host with more than 32 paths has several items. A `read` call adds 2 paths for each
+  repository, so the 250 repositories that one call may list fit. Before, a call for
+  `work` with other than one resource got `400 invalid_request`.
 - A run credential call for a harness with more than 16 repositories answers in
   several items of at most 32 paths. Before, it answered one item with all paths, which
   was more than Forager takes in one item.
@@ -133,6 +132,8 @@ change what the program does, and notes it under Upgrading.
   past the comment.
 - The adapter drops each change feed entry of kind `watch`, which changes nothing. The
   adapter moves its cursor past the entry and applies the entries after it.
+- A `resolve` result that a grant covers contains `path`, the repository's
+  `owner/name` in the letter case that GitHub returns.
 
 ### Changed
 
@@ -143,8 +144,11 @@ change what the program does, and notes it under Upgrading.
 - The page that the setup shows when the connection is linked to another installation of
   the App has this text: "Disconnect the account that is connected now, on the
   integration's page in Qory Apiary, then press "Install" again. An organisation
-  connects one GitHub account." Before, the text was: "This connection already holds
-  another installation of the App, and it holds only one."
+  connects one GitHub account. The App is still installed on the account you just
+  picked: open "Configure" for that account on GitHub and press "Uninstall" if you do
+  not need it. Open the App on GitHub." The last sentence links to the App's page on
+  GitHub. Before, the text was: "This connection already holds another installation of
+  the App, and it holds only one."
 - The run credential for work with access `write` reaches only git's push: on
   `github.com`, `/owner/name.git/info/refs` and `/owner/name.git/git-receive-pack`. It
   has no item for `api.github.com`, so it reaches no REST path and not `/graphql`. Before,
@@ -153,8 +157,36 @@ change what the program does, and notes it under Upgrading.
   `/graphql`, gets no token under it. A query string is not part of a path, so
   `/owner/name.git/info/refs` is covered for both services, `git-receive-pack` and
   `git-upload-pack`. The token minted for it has the permission `contents: write` alone;
-  before, it also had `pull_requests: write`. The run credential for work with access
-  `read` and the one for a harness are unchanged, and so are the App's permissions.
+  before, it also had `pull_requests: write`. The run credential for a harness and the
+  App's permissions are unchanged.
+- The run credential for work with access `read` reaches only git on `github.com`:
+  `/owner/name.git/*` and `/owner/name/*`, the paths of the run credential for a
+  harness. It has no item for `api.github.com`, so no token reaches a REST path or
+  `/graphql`, and the requests that `gh pr create` sends get no token. Before, it also
+  reached `/repos/owner/name`, `/repos/owner/name/*` and `/graphql` on `api.github.com`.
+  The token minted for it has the permission `contents: read` alone; before, it also had
+  `metadata` and `pull_requests` `read`. GitHub adds `metadata: read` to every token. A
+  `read` call has 2 paths for each repository, so the 250 repositories that one call may
+  list fit; before, a call for more than 127 got `403 resource_not_covered`. The source
+  role's `apply` in the description no longer lists `api.github.com`, so runs that Qory
+  Apiary starts no longer gain that host.
+- The answer of `qory-github credential` has no `/graphql` on `api.github.com`; it keeps
+  `/repos/owner/name` and `/repos/owner/name/*`. A GraphQL read and a GraphQL write are
+  both a `POST` to `/graphql`, so a path rule cannot let a read through and stop a
+  write, such as opening a pull request. `gh pr create`, `gh pr edit`, `gh pr comment`
+  and `gh pr view` call `/graphql` and get no token. Before, the answer had `/graphql`.
+- The `api.github.com` item of the answer of `qory-github credential` has the methods
+  `GET` and `HEAD`, and lists `/methods` in `must_understand`. Any method other than
+  `GET` and `HEAD` under `/repos/owner/name/*`, such as a `POST` that opens a pull
+  request, gets no token, whatever `permissions` is set to. A gateway that does not
+  define `methods` refuses the answer. The `github.com` item has no methods, since
+  git's fetch sends a `POST`. The run credential that `qory-github-server` returns to
+  Qory Apiary has no methods. Before, every method under those paths got the token.
+- The default `permissions` of `qory-github credential` is `{"contents": "write"}`, so
+  a run's token cannot read a pull request of a private repository. Before, it also had
+  `pull_requests: write`. A `permissions` setting with `pull_requests: read` still
+  grants the reads. The App's permissions are unchanged: `qory-github-server` opens the
+  pull request of a change request with an installation token of the App.
 - The adapter applies the entries of Qory Apiary's change feed that come after a failing
   entry while it retries that entry. The adapter applies an entry for the same issue
   only after it. A collection entry and the entries of its repository apply in the
@@ -271,6 +303,17 @@ change what the program does, and notes it under Upgrading.
 - Deploy this `qory-github-server` together with, or before, a Qory Apiary that sends
   `organisation_slug` in its set-up pass. An earlier `qory-github-server` refuses such a
   pass as a link that is not valid.
+- If your runs use the token of `qory-github credential` for pull requests, open them
+  with your `gh` login, on your machine and outside the run, as `bin/open-draft` of
+  `modules/github` does. `gh pr create`, `gh pr edit`, `gh pr comment` and
+  `gh pr view` no longer work in a run. To read pull requests through the REST API in a
+  run, set `permissions` with `"pull_requests": "read"`.
+- Use `qory-github credential` with a gateway built from Forager 42f0a41 or later, such
+  as a `qory` that pins it. An earlier gateway refuses the answer, and the run does not
+  start.
+- Replace `qory-github` when no run is under way. A run that started with the earlier
+  program keeps its token only until it expires: the gateway refuses a renewed token
+  whose paths or methods differ from those the run started with.
 
 ## [0.2.1] - 2026-10-24
 
