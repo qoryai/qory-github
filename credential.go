@@ -118,7 +118,12 @@ type Apply struct {
 //     push, and Git LFS's batch endpoint under info/lfs;
 //   - api.github.com, with bearer: /repos/owner/name for each repository, then
 //     /repos/owner/name/* for each, which is what is under it. It has no /graphql: a
-//     GraphQL read and a GraphQL write are both POST to that one path.
+//     GraphQL read and a GraphQL write are both POST to that one path, so a path rule
+//     cannot let a read through and stop a write, such as opening a pull request.
+//
+// shortcut: a REST write under /repos/owner/name/* gets the token, and only the token's
+// permissions refuse it; put the methods GET and HEAD on the api.github.com item when
+// Forager's credential schema takes methods.
 func Uses(repos []Repository) []Apply {
 	var git, api []string
 	for _, end := range []string{".git/*", "/*"} {

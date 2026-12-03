@@ -172,11 +172,12 @@ change what the program does, and notes it under Upgrading.
   Apiary starts no longer gain that host.
 - The answer of `qory-github credential` has no `/graphql` on `api.github.com`; it keeps
   `/repos/owner/name` and `/repos/owner/name/*`. A GraphQL read and a GraphQL write are
-  both a `POST` to `/graphql`, so the path and the method are the same for both.
-  `gh pr create`, `gh pr edit`, `gh pr comment` and `gh pr view` call `/graphql`
-  and get no token. Before, the answer had `/graphql`.
+  both a `POST` to `/graphql`, so a path rule cannot let a read through and stop a
+  write, such as opening a pull request. `gh pr create`, `gh pr edit`, `gh pr comment`
+  and `gh pr view` call `/graphql` and get no token. Before, the answer had `/graphql`.
 - The default `permissions` of `qory-github credential` is `{"contents": "write"}`, so
-  a run's token cannot create or change a pull request. Before, it also had
+  a run's token cannot read a pull request of a private repository, or create or change
+  one. Before, it also had
   `pull_requests: write`. A `permissions` setting with `pull_requests: write` still
   grants it. The App's permissions are unchanged: `qory-github-server` opens the pull
   request of a change request with an installation token of the App.
@@ -296,10 +297,14 @@ change what the program does, and notes it under Upgrading.
 - Deploy this `qory-github-server` together with, or before, a Qory Apiary that sends
   `organisation_slug` in its set-up pass. An earlier `qory-github-server` refuses such a
   pass as a link that is not valid.
-- If runs of `qory-github credential` open pull requests, open them on your machine with
-  your `gh` login, as `bin/open-draft` of the harness module `modules/github` does. A
-  REST call such as a `POST` to `/repos/owner/name/pulls` needs `permissions` with
-  `"pull_requests": "write"`.
+- If your runs use the token of `qory-github credential` for pull requests, open them on
+  your machine with your `gh` login, as `bin/open-draft` of `modules/github` does.
+  `gh pr create`, `gh pr edit`, `gh pr comment` and `gh pr view` no longer work in a
+  run. To read or write pull requests through the REST API in a run, set `permissions`
+  with `"pull_requests": "read"` or `"write"`.
+- Replace `qory-github` when no run is under way. A run that started with the earlier
+  program keeps its token only until it expires: the gateway refuses a renewed token
+  whose paths differ from the paths the run started with.
 
 ## [0.2.1] - 2026-10-24
 

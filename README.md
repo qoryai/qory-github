@@ -183,8 +183,10 @@ the token of a Qory Apiary run, see
   path, for example `/user`, `/search` or another repository, is refused before the
   request leaves the machine. Under `observe`, such a request goes out without the token
   and is recorded.
-- `/graphql` gets no token. A GraphQL read and a GraphQL write are both a `POST` to
-  `/graphql`, so the path and the method are the same for both.
+- `/graphql` is not in the list: under `enforce` a request to it is refused, under
+  `observe` it goes out without the token. A GraphQL read and a GraphQL write are both a
+  `POST` to `/graphql`, so a path rule cannot let a read through and stop a write, such
+  as opening a pull request.
 - To allow fetch but not push, use `"permissions": {"contents": "read"}`, or limit the
   host to the fetch paths in the policy
   ([Forager contract](https://github.com/qoryai/forager/tree/v0.7.0/contracts/forager/v1#the-policy)).
@@ -246,10 +248,11 @@ Qory Apiary has a list of paths for each purpose and access:
 qory pushes the commits a run leaves, in its push step after the session: it runs `git
 push` over HTTPS through the run's host proxy and the gateway behind it, which sets the
 token on `github.com`. Inside the container, `git` and `gh` reach GitHub through the
-gateway, which sets the token on the `git` calls below and on none of the `gh pr` calls.
+gateway, which sets the token on the `git` calls below and on none of the `gh pr`
+commands in the table.
 The table is for the token of `qory-github credential`; the token of a Qory Apiary run has
 the paths in [The token of a Qory Apiary run](#the-token-of-a-qory-apiary-run).
-Tested with git 2.39 and gh 2.100:
+The Calls column is from git 2.39 and gh 2.100:
 
 | Command | Calls | Needs |
 |---|---|---|

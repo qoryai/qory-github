@@ -524,8 +524,8 @@ func TestTheAnswerIsTheGatewaysCredentialDocument(t *testing.T) {
 
 // TestUsesFillOneTemplateAtATimeForEveryRepository pins the order of [Uses] and
 // [PushUses] for three repositories: each template of an item for every repository in the
-// order of the call, then the next template, the order of the answer of
-// `qory-github credential`, which has no /graphql. The github.com item is in the order in which
+// order of the call, then the next template. This is the order of the answer of
+// `qory-github credential`. The github.com item is in the order in which
 // the control plane fills the templates of the source role's apply for a call with several
 // resources ($defs.apply of description.schema.json in the integrations contract).
 func TestUsesFillOneTemplateAtATimeForEveryRepository(t *testing.T) {
