@@ -252,8 +252,15 @@ func TestMintWithAnInstallationLooksNothingUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := json.Marshal(f.mint)
-	if len(f.lookups) != 0 || strings.Join(f.checks, " ") != "/app/installations/7" || f.mintPath != "/app/installations/7/access_tokens" || string(got) != `{"permissions":{"contents":"write","pull_requests":"write"},"repositories":["shop"]}` {
+	if len(f.lookups) != 0 || strings.Join(f.checks, " ") != "/app/installations/7" || f.mintPath != "/app/installations/7/access_tokens" || string(got) != `{"permissions":{"contents":"write"},"repositories":["shop"]}` {
 		t.Errorf("lookups %v, checks %v, mint %s %s", f.lookups, f.checks, f.mintPath, got)
+	}
+	// The default has no pull request permission; a setting that grants it is minted with it.
+	if _, err := c.Mint(context.Background(), Request{AppID: appID, Key: key(t), InstallationID: 7, Repositories: repos, Permissions: map[string]string{"contents": "write", "pull_requests": "write"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := json.Marshal(f.mint); string(got) != `{"permissions":{"contents":"write","pull_requests":"write"},"repositories":["shop"]}` {
+		t.Errorf("with pull_requests write set, the mint requested %s", got)
 	}
 }
 
@@ -508,7 +515,7 @@ func TestTheAnswerIsTheGatewaysCredentialDocument(t *testing.T) {
 	}
 	want := `{"version":1,"token":"` + fakeToken + `","expires_at":"2026-09-25T21:00:00Z","apply":[` +
 		`{"hosts":["github.com"],"scheme":"basic","username":"x-access-token","paths":["/acme/shop.git/*","/acme/lib.git/*","/acme/shop/*","/acme/lib/*"]},` +
-		`{"hosts":["api.github.com"],"scheme":"bearer","paths":["/repos/acme/shop","/repos/acme/lib","/repos/acme/shop/*","/repos/acme/lib/*","/graphql"]}],` +
+		`{"hosts":["api.github.com"],"scheme":"bearer","paths":["/repos/acme/shop","/repos/acme/lib","/repos/acme/shop/*","/repos/acme/lib/*"]}],` +
 		`"placeholders":["GH_TOKEN","GITHUB_TOKEN"]}`
 	if string(b) != want {
 		t.Errorf("answer\n%s\nwant\n%s", b, want)
@@ -517,8 +524,8 @@ func TestTheAnswerIsTheGatewaysCredentialDocument(t *testing.T) {
 
 // TestUsesFillOneTemplateAtATimeForEveryRepository pins the order of [Uses] and
 // [PushUses] for three repositories: each template of an item for every repository in the
-// order of the call, then the next template, and /graphql once at the end, the order of
-// the answer of `qory-github credential`. The github.com item is in the order in which
+// order of the call, then the next template, the order of the answer of
+// `qory-github credential`, which has no /graphql. The github.com item is in the order in which
 // the control plane fills the templates of the source role's apply for a call with several
 // resources ($defs.apply of description.schema.json in the integrations contract).
 func TestUsesFillOneTemplateAtATimeForEveryRepository(t *testing.T) {
@@ -532,7 +539,7 @@ func TestUsesFillOneTemplateAtATimeForEveryRepository(t *testing.T) {
 	}{
 		"Uses": {Uses(repos), [][]string{
 			{"/acme/a.git/*", "/acme/b.git/*", "/acme/c.git/*", "/acme/a/*", "/acme/b/*", "/acme/c/*"},
-			{"/repos/acme/a", "/repos/acme/b", "/repos/acme/c", "/repos/acme/a/*", "/repos/acme/b/*", "/repos/acme/c/*", "/graphql"},
+			{"/repos/acme/a", "/repos/acme/b", "/repos/acme/c", "/repos/acme/a/*", "/repos/acme/b/*", "/repos/acme/c/*"},
 		}},
 		"PushUses": {PushUses(repos), [][]string{
 			{"/acme/a.git/info/refs", "/acme/b.git/info/refs", "/acme/c.git/info/refs", "/acme/a.git/git-receive-pack", "/acme/b.git/git-receive-pack", "/acme/c.git/git-receive-pack"},
@@ -1102,7 +1109,7 @@ func TestTheDescriptionSaysWhatThePackageDoes(t *testing.T) {
 			t.Errorf("%s writeOnly is %v", name, p.WriteOnly)
 		}
 	}
-	if got, _ := json.Marshal(s.Properties["permissions"].Default); string(got) != `{"contents":"write","pull_requests":"write"}` || len(DefaultPermissions) != 2 {
+	if got, _ := json.Marshal(s.Properties["permissions"].Default); string(got) != `{"contents":"write"}` || len(DefaultPermissions) != 1 || DefaultPermissions["contents"] != "write" {
 		t.Errorf("the schema's default permissions are %s", got)
 	}
 	if got := s.Properties["permissions"].PropertyNames.Enum; !slices.Equal(got, RunPermissions) {

@@ -170,6 +170,16 @@ change what the program does, and notes it under Upgrading.
   list fit; before, a call for more than 127 got `403 resource_not_covered`. The source
   role's `apply` in the description no longer lists `api.github.com`, so runs that Qory
   Apiary starts no longer gain that host.
+- The answer of `qory-github credential` has no `/graphql` on `api.github.com`; it keeps
+  `/repos/owner/name` and `/repos/owner/name/*`. A GraphQL read and a GraphQL write are
+  both a `POST` to `/graphql`, so the path and the method are the same for both.
+  `gh pr create`, `gh pr edit`, `gh pr comment` and `gh pr view` call `/graphql`
+  and get no token. Before, the answer had `/graphql`.
+- The default `permissions` of `qory-github credential` is `{"contents": "write"}`, so
+  a run's token cannot create or change a pull request. Before, it also had
+  `pull_requests: write`. A `permissions` setting with `pull_requests: write` still
+  grants it. The App's permissions are unchanged: `qory-github-server` opens the pull
+  request of a change request with an installation token of the App.
 - The adapter applies the entries of Qory Apiary's change feed that come after a failing
   entry while it retries that entry. The adapter applies an entry for the same issue
   only after it. A collection entry and the entries of its repository apply in the
@@ -286,6 +296,10 @@ change what the program does, and notes it under Upgrading.
 - Deploy this `qory-github-server` together with, or before, a Qory Apiary that sends
   `organisation_slug` in its set-up pass. An earlier `qory-github-server` refuses such a
   pass as a link that is not valid.
+- If runs of `qory-github credential` open pull requests, open them on your machine with
+  your `gh` login, as `bin/open-draft` of the harness module `modules/github` does. A
+  REST call such as a `POST` to `/repos/owner/name/pulls` needs `permissions` with
+  `"pull_requests": "write"`.
 
 ## [0.2.1] - 2026-10-24
 

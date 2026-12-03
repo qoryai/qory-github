@@ -70,8 +70,7 @@
           ]
         },
         "default": {
-          "contents": "write",
-          "pull_requests": "write"
+          "contents": "write"
         }
       },
       "api_url": {

@@ -32,9 +32,9 @@ const (
 var Placeholders = []string{"GH_TOKEN", "GITHUB_TOKEN"}
 
 // DefaultPermissions are what a run's token gets when the settings define none: it
-// reads and writes the repositories' contents and their pull requests. GitHub adds
-// metadata read to every token.
-var DefaultPermissions = map[string]string{"contents": "write", "pull_requests": "write"}
+// reads and writes the repositories' contents, and has no pull request permission, so a
+// run cannot open a pull request with it. GitHub adds metadata read to every token.
+var DefaultPermissions = map[string]string{"contents": "write"}
 
 // RunPermissions are the permissions a run's token may be granted, by GitHub's name: the
 // repositories' code, their pull requests and issues, and what their checks and
@@ -117,8 +117,8 @@ type Apply struct {
 //     suffix, which is info/refs, git-upload-pack for a fetch, git-receive-pack for a
 //     push, and Git LFS's batch endpoint under info/lfs;
 //   - api.github.com, with bearer: /repos/owner/name for each repository, then
-//     /repos/owner/name/* for each, which is what is under it, and /graphql once, which
-//     has no repository in its path: the token's scope limits it to these.
+//     /repos/owner/name/* for each, which is what is under it. It has no /graphql: a
+//     GraphQL read and a GraphQL write are both POST to that one path.
 func Uses(repos []Repository) []Apply {
 	var git, api []string
 	for _, end := range []string{".git/*", "/*"} {
@@ -131,7 +131,6 @@ func Uses(repos []Repository) []Apply {
 			api = append(api, "/repos/"+r.String()+end)
 		}
 	}
-	api = append(api, "/graphql")
 	return []Apply{gitItem(git), {Hosts: []string{APIHost}, Scheme: "bearer", Paths: api}}
 }
 

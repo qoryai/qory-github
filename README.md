@@ -139,7 +139,7 @@ Passed as one JSON document in `--settings`, or under `settings:` in `forager.ya
 | `app_id` | yes | The App's numeric id, or its client id as a string |
 | `private_key_file` | yes | Path to the App's private key. Must be a regular file owned by the user running the program, with no permission for group or others, and not a symbolic link. |
 | `installation_id` | no | The App's installation on the repositories' owner. Checked with GitHub before a token is minted: an installation on another account is refused. Looked up from the repositories when absent. |
-| `permissions` | no | Permissions for the token, each `read` or `write`. Default: `{"contents": "write", "pull_requests": "write"}` |
+| `permissions` | no | Permissions for the token, each `read` or `write`. Default: `{"contents": "write"}`, with no pull request permission |
 | `api_url` | no | GitHub's API, where qory-github sends the App's token, which can mint a token for any installation of the App. Only `https://api.github.com`, the default, with or without a trailing `/` or `:443`, or for tests `http` or `https` on a loopback host (`127.0.0.0/8`, `[::1]`, `localhost`), any port. No other host, path, user, query or fragment. GitHub Enterprise Server is not supported. |
 
 The private key itself (`private_key`) is refused on the command line; use
@@ -177,14 +177,14 @@ the token of a Qory Apiary run, see
 | Host | Auth | Paths, per repository |
 |---|---|---|
 | `github.com` | basic, username `x-access-token` | `/owner/name.git/*`, `/owner/name/*` (clone, fetch, push, Git LFS batch) |
-| `api.github.com` | bearer | `/repos/owner/name`, `/repos/owner/name/*`, `/graphql` |
+| `api.github.com` | bearer | `/repos/owner/name`, `/repos/owner/name/*` |
 
 - Under `enforce`, these paths are the run's only access to the two hosts. Every other
   path, for example `/user`, `/search` or another repository, is refused before the
   request leaves the machine. Under `observe`, such a request goes out without the token
   and is recorded.
-- `/graphql` has no repository in its path. The token limits it: GitHub answers only for
-  the repositories the token covers.
+- `/graphql` gets no token. A GraphQL read and a GraphQL write are both a `POST` to
+  `/graphql`, so the path and the method are the same for both.
 - To allow fetch but not push, use `"permissions": {"contents": "read"}`, or limit the
   host to the fetch paths in the policy
   ([Forager contract](https://github.com/qoryai/forager/tree/v0.7.0/contracts/forager/v1#the-policy)).
@@ -246,7 +246,7 @@ Qory Apiary has a list of paths for each purpose and access:
 qory pushes the commits a run leaves, in its push step after the session: it runs `git
 push` over HTTPS through the run's host proxy and the gateway behind it, which sets the
 token on `github.com`. Inside the container, `git` and `gh` reach GitHub through the
-gateway, which sets the token on the calls below; the default permissions allow them.
+gateway, which sets the token on the `git` calls below and on none of the `gh pr` calls.
 The table is for the token of `qory-github credential`; the token of a Qory Apiary run has
 the paths in [The token of a Qory Apiary run](#the-token-of-a-qory-apiary-run).
 Tested with git 2.39 and gh 2.100:
@@ -255,9 +255,13 @@ Tested with git 2.39 and gh 2.100:
 |---|---|---|
 | `git clone`, `git fetch` | `info/refs`, `git-upload-pack` on `github.com` | `contents: read` |
 | `git push` | `info/refs`, `git-receive-pack` on `github.com` | `contents: write` |
-| `gh pr create`, `gh pr edit`, `gh pr comment`, `gh pr view` | `/graphql` on `api.github.com` | `pull_requests: write` to create or change |
+| `gh pr create`, `gh pr edit`, `gh pr comment`, `gh pr view` | `/graphql` on `api.github.com` | not available: `/graphql` gets no token |
 
 - The remote must be HTTPS. A remote over SSH gets no token.
+- A REST call under `/repos/owner/name/*`, such as a `POST` to `/repos/owner/name/pulls`,
+  gets the token. To create or change a pull request that way, set `permissions` with
+  `"pull_requests": "write"`; the default has no pull request permission. Otherwise open
+  the pull request on your machine with your `gh` login, as `bin/open-draft` does.
 - The pull request must be in a repository the policy lists. A pull request from a fork
   into another owner's repository needs two owners; a run has one.
 

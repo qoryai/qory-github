@@ -35,7 +35,7 @@
         "minProperties": 1,
         "propertyNames": {"enum": ["actions", "checks", "contents", "deployments", "issues", "metadata", "pages", "pull_requests", "statuses", "workflows"]},
         "additionalProperties": {"enum": ["read", "write"]},
-        "default": {"contents": "write", "pull_requests": "write"}
+        "default": {"contents": "write"}
       },
       "api_url": {
         "title": "API",

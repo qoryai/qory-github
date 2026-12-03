@@ -9,7 +9,7 @@
 //
 // A token is one account's and covers the repositories listed and no other, with the
 // permissions requested and no more: that scope, not a path rule, is what bounds a
-// request whose body refers to a repository, such as a GraphQL query.
+// request whose body refers to a repository.
 //
 // [Describe] is the integration's description, the integration contract
 // (https://github.com/qoryai/integrations/tree/v0.3.0/contracts/integration/v1): its name,
