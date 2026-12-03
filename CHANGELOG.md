@@ -178,8 +178,8 @@ change what the program does, and notes it under Upgrading.
 - The `api.github.com` item of the answer of `qory-github credential` has the methods
   `GET` and `HEAD`, and lists `/methods` in `must_understand`. Any method other than
   `GET` and `HEAD` under `/repos/owner/name/*`, such as a `POST` that opens a pull
-  request, gets no token, whatever `permissions` is set to. A gateway that does not define `methods`
-  refuses the answer. The `github.com` item has no methods, since git's fetch sends a
+  request, gets no token, whatever `permissions` is set to. A gateway that does not
+  define `methods` refuses the answer. The `github.com` item has no methods, since git's fetch sends a
   `POST`. The run credential that `qory-github-server` returns to Qory Apiary has no
   methods. Before, every method under those paths got the token.
 - The default `permissions` of `qory-github credential` is `{"contents": "write"}`, so
