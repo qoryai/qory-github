@@ -350,10 +350,13 @@ For each entry, the adapter:
   lacks (422), the entry gets a failure report with the reason `refused` and the fix "Push
   a commit that the base branch lacks, then submit again."
 - Opens a pull request from the branch into the entry's `base_branch` when it finds none,
-  as a draft when `draft` is `true`. It never changes the base branch of an existing pull
-  request, so a later entry with another `base_branch` edits the same pull request and
-  leaves its base as the person set it. It never changes whether an existing pull request
-  is a draft.
+  as a draft when `draft` is `true`. If GitHub refuses the draft because the repository
+  cannot have draft pull requests (422 "Draft pull requests are not supported in this
+  repository.", as for a private repository on GitHub Free), it opens a ready pull
+  request with the same title and text, and reports the state `open` with the action
+  `created`. It never changes the base branch of an existing pull request, so a later
+  entry with another `base_branch` edits the same pull request and leaves its base as the
+  person set it. It never changes whether an existing pull request is a draft.
 - Changes nothing in a pull request at `previous.address` that is closed or merged, and
   reports its state (`closed` or `merged`) with the action `kept`.
 - Changes an open or draft pull request only where something differs, and reports
