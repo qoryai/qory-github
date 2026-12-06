@@ -476,8 +476,8 @@ func TestAMovedPullRequestRepositoryIsTargetGoneWithTheMovedFix(t *testing.T) {
 }
 
 // noDraftsAnswer is GitHub's 422 for a draft in a repository that cannot have one, as
-// for a private repository on GitHub Free.
-const noDraftsAnswer = `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"Draft pull requests are not supported in this repository."}]}`
+// for a private repository on GitHub Free or GitHub Pro, as GitHub returns it.
+const noDraftsAnswer = `{"message":"Draft pull requests are not supported in this repository.","documentation_url":"https://docs.github.com/rest/pulls/pulls#create-a-pull-request","status":"422"}`
 
 // openedPull is GitHub's 201 for the pull request 7 of acme/widgets, a draft when draft.
 func openedPull(draft bool) string {
@@ -517,11 +517,12 @@ func postedDrafts(t *testing.T, asDraft bool, answer func(draft bool) (int, stri
 }
 
 // TestADraftThatTheRepositoryCannotHaveOpensAReadyPullRequest: GitHub returns 422 "Draft
-// pull requests are not supported in this repository." for the draft, in the list of
-// errors or as the message; the adapter sends the same request once more with draft
+// pull requests are not supported in this repository." for the draft, as the message or
+// in the list of errors; the adapter sends the same request once more with draft
 // false, and the result is the ready pull request, open, with the action opened.
 func TestADraftThatTheRepositoryCannotHaveOpensAReadyPullRequest(t *testing.T) {
-	for _, refusal := range []string{noDraftsAnswer, `{"message":"Draft pull requests are not supported in this repository."}`} {
+	listed := `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"Draft pull requests are not supported in this repository."}]}`
+	for _, refusal := range []string{noDraftsAnswer, listed} {
 		res, posted, err := postedDrafts(t, true, func(draft bool) (int, string) {
 			if draft {
 				return 422, refusal

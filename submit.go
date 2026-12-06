@@ -351,9 +351,9 @@ func (p ghPull) body() string {
 //
 //   - None found: it opens a pull request, a draft when d.AsDraft, from d.Branch into
 //     d.Base, with d.Title and the description [markedDescription] writes for no earlier
-//     one; the action is [DraftOpened]. When GitHub returns a 422 that the repository
-//     cannot have draft pull requests, it opens a ready pull request instead, whose
-//     state is open.
+//     one; the action is [DraftOpened]. When GitHub returns a 422 whose message is that
+//     the repository cannot have draft pull requests, it opens a ready pull request
+//     instead, whose state is open.
 //   - One found with the number d.Number, closed or merged: it changes nothing; the
 //     action is [DraftKept], and the state is closed or merged.
 //   - One found, open or draft: it changes the description to the one
@@ -540,8 +540,9 @@ func (c Client) findPull(ctx context.Context, p *Pacer, tok string, d Draft) (*g
 }
 
 // openPull opens the pull request, as a draft when d.AsDraft. When GitHub returns a 422
-// that the repository cannot have draft pull requests, as for a private repository on
-// GitHub Free, it sends the same request once more as a ready pull request.
+// whose message is that the repository cannot have draft pull requests, as for a private
+// repository on GitHub Free or GitHub Pro, it sends the same request once more as a
+// ready pull request.
 func (c Client) openPull(ctx context.Context, p *Pacer, tok string, d Draft) (DraftResult, error) {
 	const opening = "opening the pull request"
 	req := map[string]any{"title": d.Title, "body": markedDescription("", d.Description), "head": d.Branch, "base": d.Base, "draft": d.AsDraft}
@@ -615,8 +616,8 @@ func resultOf(a *apiReply, what, action string) (DraftResult, error) {
 // status, and GitHub's status and message alone otherwise. A retry gets another status
 // after a 401 (the token is dropped), a rate limit, a 408, a 5xx, or a 422 that says the
 // pull request exists already. creating is whether the step creates the pull request,
-// whose 422 can name a head or base branch that does not exist. A 422 that the
-// repository cannot have draft pull requests is refused, as any other 422:
+// whose 422 can name a head or base branch that does not exist. A 422 whose message is
+// that the repository cannot have draft pull requests is refused, as any other 422:
 // [Client.openPull] sends the ready pull request before it calls submitFailed.
 func submitFailed(a *apiReply, what string, creating bool) error {
 	err := a.detailedErr(what)
@@ -833,8 +834,6 @@ func (a *apiReply) validation() validationOf {
 			v.exists = true
 		case strings.Contains(text, "no commits between"):
 			v.noCommits = true
-		case strings.Contains(text, noDraftsText):
-			v.noDrafts = true
 		case (x.Field == "head" || x.Field == "base") && x.Code == "invalid":
 			v.branch = true
 			v.head = v.head || x.Field == "head"
@@ -843,6 +842,9 @@ func (a *apiReply) validation() validationOf {
 			v.branch = true
 			v.head = v.head || strings.HasPrefix(text, "head")
 			v.base = v.base || strings.HasPrefix(text, "base")
+		}
+		if strings.Contains(text, noDraftsText) {
+			v.noDrafts = true
 		}
 	}
 	top := strings.ToLower(e.Message)

@@ -184,7 +184,7 @@ func (f *fakeGitHub) openPull(w http.ResponseWriter, repo string, b []byte) {
 		refuse(422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","field":"base","code":"invalid"}]}`)
 		return
 	case req.Draft && f.noDrafts[repo]:
-		refuse(422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"Draft pull requests are not supported in this repository."}]}`)
+		refuse(422, `{"message":"Draft pull requests are not supported in this repository.","documentation_url":"https://docs.github.com/rest/pulls/pulls#create-a-pull-request","status":"422"}`)
 		return
 	}
 	if status, body := pullTextRefused(req.Title, req.Body); status != 0 {
