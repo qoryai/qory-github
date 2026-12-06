@@ -351,7 +351,9 @@ func (p ghPull) body() string {
 //
 //   - None found: it opens a pull request, a draft when d.AsDraft, from d.Branch into
 //     d.Base, with d.Title and the description [markedDescription] writes for no earlier
-//     one; the action is [DraftOpened].
+//     one; the action is [DraftOpened]. When GitHub returns a 422 whose message is that
+//     the repository cannot have draft pull requests, it opens a ready pull request
+//     instead, whose state is open.
 //   - One found with the number d.Number, closed or merged: it changes nothing; the
 //     action is [DraftKept], and the state is closed or merged.
 //   - One found, open or draft: it changes the description to the one
@@ -537,13 +539,22 @@ func (c Client) findPull(ctx context.Context, p *Pacer, tok string, d Draft) (*g
 	return &got, nil
 }
 
-// openPull opens the pull request, as a draft when d.AsDraft.
+// openPull opens the pull request, as a draft when d.AsDraft. When GitHub returns a 422
+// whose message is that the repository cannot have draft pull requests, as for a private
+// repository on GitHub Free or GitHub Pro, it sends the same request once more as a
+// ready pull request.
 func (c Client) openPull(ctx context.Context, p *Pacer, tok string, d Draft) (DraftResult, error) {
 	const opening = "opening the pull request"
 	req := map[string]any{"title": d.Title, "body": markedDescription("", d.Description), "head": d.Branch, "base": d.Base, "draft": d.AsDraft}
 	a, err := c.send(ctx, p, false, opening, http.MethodPost, pullsPath(d.Repository), tok, req)
 	if err != nil {
 		return DraftResult{}, err
+	}
+	if d.AsDraft && a.status == http.StatusUnprocessableEntity && a.validation().noDrafts {
+		req["draft"] = false
+		if a, err = c.send(ctx, p, false, opening, http.MethodPost, pullsPath(d.Repository), tok, req); err != nil {
+			return DraftResult{}, err
+		}
 	}
 	if a.status != http.StatusCreated {
 		return DraftResult{}, submitFailed(a, opening, true)
@@ -605,7 +616,9 @@ func resultOf(a *apiReply, what, action string) (DraftResult, error) {
 // status, and GitHub's status and message alone otherwise. A retry gets another status
 // after a 401 (the token is dropped), a rate limit, a 408, a 5xx, or a 422 that says the
 // pull request exists already. creating is whether the step creates the pull request,
-// whose 422 can name a head or base branch that does not exist.
+// whose 422 can name a head or base branch that does not exist. A 422 whose message is
+// that the repository cannot have draft pull requests is refused, as any other 422:
+// [Client.openPull] sends the ready pull request before it calls submitFailed.
 func submitFailed(a *apiReply, what string, creating bool) error {
 	err := a.detailedErr(what)
 	switch {
@@ -784,12 +797,17 @@ var branchInvalid = regexp.MustCompile(`(?i)^(head|base)\s+invalid`)
 // validationOf is what GitHub's 422 says: a text too long, in the title or in the
 // description, a head or base that is not a branch of the repository, which of the two,
 // or a pull request that exists already, or no commit that the head has and the base
-// lacks.
+// lacks, or a repository that cannot have draft pull requests.
 type validationOf struct {
 	tooLong, titleLong, bodyLong bool
 	branch, head, base           bool
 	exists, noCommits            bool
+	noDrafts                     bool
 }
+
+// noDraftsText is the part of GitHub's message for a draft in a repository that cannot
+// have one, "Draft pull requests are not supported in this repository.", in lower case.
+const noDraftsText = "draft pull requests are not supported"
 
 // validation reads GitHub's 422.
 func (a *apiReply) validation() validationOf {
@@ -825,7 +843,12 @@ func (a *apiReply) validation() validationOf {
 			v.head = v.head || strings.HasPrefix(text, "head")
 			v.base = v.base || strings.HasPrefix(text, "base")
 		}
+		if strings.Contains(text, noDraftsText) {
+			v.noDrafts = true
+		}
 	}
-	v.tooLong = v.tooLong || strings.Contains(strings.ToLower(e.Message), "too long")
+	top := strings.ToLower(e.Message)
+	v.tooLong = v.tooLong || strings.Contains(top, "too long")
+	v.noDrafts = v.noDrafts || strings.Contains(top, noDraftsText)
 	return v
 }

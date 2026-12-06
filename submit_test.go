@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -471,5 +472,158 @@ func TestAMovedPullRequestRepositoryIsTargetGoneWithTheMovedFix(t *testing.T) {
 		if !errors.As(err, &refused) || refused.Reason != ReasonTargetGone || refused.Fix != FixMoved || refused.Status != status {
 			t.Errorf("%d: %v", status, err)
 		}
+	}
+}
+
+// noDraftsAnswer is GitHub's 422 for a draft in a repository that cannot have one, as
+// for a private repository on GitHub Free or GitHub Pro, as GitHub returns it.
+const noDraftsAnswer = `{"message":"Draft pull requests are not supported in this repository.","documentation_url":"https://docs.github.com/rest/pulls/pulls#create-a-pull-request","status":"422"}`
+
+// openedPull is GitHub's 201 for the pull request 7 of acme/widgets, a draft when draft.
+func openedPull(draft bool) string {
+	return fmt.Sprintf(`{"number":7,"html_url":"https://github.com/acme/widgets/pull/7","state":"open","draft":%t,"title":"T"}`, draft)
+}
+
+// postedDrafts submits a pull request from qory/wi_1 into main of acme/widgets, a draft
+// when asDraft, to a GitHub that has no pull request from the branch and answers each
+// request to open one with answer, by the request's draft. It returns the result, each
+// request to open, in order, and the error.
+func postedDrafts(t *testing.T, asDraft bool, answer func(draft bool) (int, string)) (DraftResult, []map[string]any, error) {
+	t.Helper()
+	var posted []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls":
+			w.Write([]byte(`[]`))
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/pulls":
+			var req map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("the request to open: %v", err)
+			}
+			posted = append(posted, req)
+			draft, _ := req["draft"].(bool)
+			status, body := answer(draft)
+			w.WriteHeader(status)
+			w.Write([]byte(body))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	d := Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D", AsDraft: asDraft}
+	res, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, "tok", d)
+	return res, posted, err
+}
+
+// TestADraftThatTheRepositoryCannotHaveOpensAReadyPullRequest: GitHub returns 422 "Draft
+// pull requests are not supported in this repository." for the draft, as the message or
+// in the list of errors; the adapter sends the same request once more with draft
+// false, and the result is the ready pull request, open, with the action opened.
+func TestADraftThatTheRepositoryCannotHaveOpensAReadyPullRequest(t *testing.T) {
+	listed := `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"Draft pull requests are not supported in this repository."}]}`
+	for _, refusal := range []string{noDraftsAnswer, listed} {
+		res, posted, err := postedDrafts(t, true, func(draft bool) (int, string) {
+			if draft {
+				return 422, refusal
+			}
+			return 201, openedPull(false)
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", refusal, err)
+		}
+		if res != (DraftResult{Number: 7, URL: "https://github.com/acme/widgets/pull/7", Title: "T", State: DraftStateOpen, Action: DraftOpened}) {
+			t.Errorf("%s: %+v", refusal, res)
+		}
+		if len(posted) != 2 || posted[0]["draft"] != true || posted[1]["draft"] != false {
+			t.Fatalf("%s: the requests to open are %v", refusal, posted)
+		}
+		for _, k := range []string{"title", "body", "head", "base"} {
+			if posted[1][k] != posted[0][k] {
+				t.Errorf("%s: the second request's %s is %v, the first's %v", refusal, k, posted[1][k], posted[0][k])
+			}
+		}
+	}
+}
+
+// TestADraftThatGitHubOpensIsOneRequest: GitHub opens the draft; the adapter sends one
+// request, with draft true, and the result is the draft, with the action opened.
+func TestADraftThatGitHubOpensIsOneRequest(t *testing.T) {
+	res, posted, err := postedDrafts(t, true, func(draft bool) (int, string) { return 201, openedPull(draft) })
+	if err != nil || res.State != DraftStateDraft || res.Action != DraftOpened {
+		t.Errorf("%+v, %v", res, err)
+	}
+	if len(posted) != 1 || posted[0]["draft"] != true {
+		t.Errorf("the requests to open are %v", posted)
+	}
+}
+
+// TestAnotherValidationFailureOfADraftIsRefusedAfterOneRequest: GitHub returns a 422 with
+// another message for the draft; the adapter sends no second request, and the draft is
+// refused with GitHub's status and message.
+func TestAnotherValidationFailureOfADraftIsRefusedAfterOneRequest(t *testing.T) {
+	const other = `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"Pull requests are not allowed for this repository."}]}`
+	_, posted, err := postedDrafts(t, true, func(bool) (int, string) { return 422, other })
+	var refused *SubmitRefused
+	if !errors.As(err, &refused) || refused.Reason != ReasonRefused || refused.Fix != FixForgeRefused || refused.Status != 422 {
+		t.Errorf("%#v", err)
+	}
+	if len(posted) != 1 {
+		t.Errorf("%d requests to open", len(posted))
+	}
+}
+
+// TestAFailureOfTheReadyPullRequestAfterTheDraftIsHandledAsAnyFailureToOpen: GitHub
+// returns the 422 for the draft, then a failure for the ready pull request; the adapter
+// sends no third request, and maps the second failure as for any request to open: a 422
+// for a base branch that does not exist and a 403 are refused with their fix, a 500 may
+// pass.
+func TestAFailureOfTheReadyPullRequestAfterTheDraftIsHandledAsAnyFailureToOpen(t *testing.T) {
+	for _, tc := range []struct {
+		status      int
+		body        string
+		reason, fix string
+		mayPass     bool
+	}{
+		{422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","field":"base","code":"invalid"}]}`, ReasonRefused, fixBaseGone, false},
+		{422, noDraftsAnswer, ReasonRefused, FixForgeRefused, false},
+		{403, `{"message":"Resource not accessible by integration"}`, ReasonNotPermitted, FixPermission, false},
+		{500, `{"message":"Server Error"}`, "", "", true},
+	} {
+		_, posted, err := postedDrafts(t, true, func(draft bool) (int, string) {
+			if draft {
+				return 422, noDraftsAnswer
+			}
+			return tc.status, tc.body
+		})
+		if len(posted) != 2 {
+			t.Errorf("%d %s: %d requests to open", tc.status, tc.body, len(posted))
+		}
+		var refused *SubmitRefused
+		switch {
+		case tc.mayPass:
+			if err == nil || errors.As(err, &refused) {
+				t.Errorf("%d: %#v", tc.status, err)
+			}
+			if status, _ := AnswerOf(err); status != tc.status {
+				t.Errorf("%d: the status of the error is %d", tc.status, status)
+			}
+		case !errors.As(err, &refused) || refused.Reason != tc.reason || refused.Fix != tc.fix || refused.Status != tc.status:
+			t.Errorf("%d %s: %#v", tc.status, tc.body, err)
+		}
+	}
+}
+
+// TestAReadyPullRequestThatGetsTheDraftRefusalIsRefusedAfterOneRequest: the entry asks
+// for no draft, and GitHub returns the 422 that the repository cannot have draft pull
+// requests; the adapter sends no second request, and refuses the pull request.
+func TestAReadyPullRequestThatGetsTheDraftRefusalIsRefusedAfterOneRequest(t *testing.T) {
+	_, posted, err := postedDrafts(t, false, func(bool) (int, string) { return 422, noDraftsAnswer })
+	var refused *SubmitRefused
+	if !errors.As(err, &refused) || refused.Reason != ReasonRefused || refused.Fix != FixForgeRefused || refused.Status != 422 {
+		t.Errorf("%#v", err)
+	}
+	if len(posted) != 1 || posted[0]["draft"] != false {
+		t.Errorf("the requests to open are %v", posted)
 	}
 }

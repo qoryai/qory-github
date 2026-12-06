@@ -358,6 +358,44 @@ func TestALaterChangeRequestUpdatesTheSameDraft(t *testing.T) {
 	}
 }
 
+// TestADraftInARepositoryWithoutDraftsIsAReadyPullRequestThatTheNextEntryUpdates: GitHub
+// returns 422 for a draft in acme/widgets, which cannot have draft pull requests; the
+// adapter opens a ready pull request, and the reply has the state open and the action
+// created. A second entry with action update changes that pull request with no request
+// to open, and it stays ready, with the state open and the action updated.
+func TestADraftInARepositoryWithoutDraftsIsAReadyPullRequestThatTheNextEntryUpdates(t *testing.T) {
+	w := newChangeWired(t)
+	w.gh.mu.Lock()
+	w.gh.noDrafts = map[string]bool{"acme/widgets": true}
+	w.gh.mu.Unlock()
+	w.apiary.add(changeOf(testChangeID, testTitle, "First text.", targetOf("acme/widgets", 1, openDraft)))
+	w.stepOK(t)
+	want := gotDraft{Number: 1, URL: "https://github.com/acme/widgets/pull/1", Title: testTitle, State: "open", Action: "created"}
+	if d := w.apiary.draftsReplied()["acme/widgets"]; d == nil || *d != want {
+		t.Errorf("the draft is %+v, want %+v", d, want)
+	}
+	second := previously(changeOf(testChangeID2, "Fix the widget well", "Second text.", targetOf("acme/widgets", 2, update(1))), testTitle)
+	w.apiary.add(second)
+	w.stepOK(t)
+	pulls := w.gh.pullRequests("acme/widgets")
+	if len(pulls) != 1 || pulls[0].draft || pulls[0].title != "Fix the widget well" || pulls[0].body != blockOf("Second text.") {
+		t.Fatalf("the pull requests are %+v", pulls)
+	}
+	want = gotDraft{Number: 1, URL: "https://github.com/acme/widgets/pull/1", Title: "Fix the widget well", State: "open", Action: "updated"}
+	if d := w.apiary.draftsReplied()["acme/widgets"]; len(w.apiary.replies()) != 2 || d == nil || *d != want {
+		t.Errorf("the draft is %+v, want %+v", d, want)
+	}
+	posts := 0
+	for _, c := range w.gh.pullCalls() {
+		if c == "POST /repos/acme/widgets/pulls" {
+			posts++
+		}
+	}
+	if posts != 2 || len(w.apiary.changeReports()) != 0 {
+		t.Errorf("%d requests to open, reports %v", posts, w.apiary.changeReports())
+	}
+}
+
 // TestAnUpdateKeepsATitleAPersonChanged: the title changes only while it equals
 // previous_title; a title a person edited stays, and the description still changes.
 func TestAnUpdateKeepsATitleAPersonChanged(t *testing.T) {

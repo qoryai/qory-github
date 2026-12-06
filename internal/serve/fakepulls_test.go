@@ -24,13 +24,15 @@ type ghPullRec struct {
 // change: pullFail answers a request, by its method and path, with a status and a body
 // when it returns a status other than 0, with the headers in failHeader; goneBranches
 // are the branches the repository has none of, by name; noInstallation are the
-// repositories the App has no installation on, by owner/name.
+// repositories the App has no installation on, by owner/name; noDrafts are the
+// repositories that cannot have draft pull requests, by owner/name.
 type pullStore struct {
 	pulls          []*ghPullRec
 	pullFail       func(method, path string) (int, string)
 	failHeader     map[string]string
 	goneBranches   map[string]bool
 	noInstallation map[string]bool
+	noDrafts       map[string]bool
 	// pullMint, when set, answers the mint of the token for pull requests, which asks for
 	// pull_requests, with the status and the body it returns.
 	pullMint func() (int, string)
@@ -180,6 +182,9 @@ func (f *fakeGitHub) openPull(w http.ResponseWriter, repo string, b []byte) {
 		return
 	case f.goneBranches[req.Base]:
 		refuse(422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","field":"base","code":"invalid"}]}`)
+		return
+	case req.Draft && f.noDrafts[repo]:
+		refuse(422, `{"message":"Draft pull requests are not supported in this repository.","documentation_url":"https://docs.github.com/rest/pulls/pulls#create-a-pull-request","status":"422"}`)
 		return
 	}
 	if status, body := pullTextRefused(req.Title, req.Body); status != 0 {

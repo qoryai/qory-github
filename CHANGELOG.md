@@ -297,6 +297,12 @@ change what the program does, and notes it under Upgrading.
   good, so a disconnect that met one dropped the repository's records, and a grant
   report or a first listing that met one gave up at once. The stored App entry, which
   `qory-github-server` writes, stays strict.
+- When GitHub refuses a draft pull request because the repository cannot have one (422
+  "Draft pull requests are not supported in this repository.", as for a private
+  repository on GitHub Free or GitHub Pro), `qory-github-server serve` opens a ready pull
+  request with the same title and text, and replies with the state `open` and the action
+  `created`. Any other 422 is handled as before. Before, the entry got a failure report
+  with the reason `refused`, and the repository got no pull request.
 
 ### Upgrading
 
