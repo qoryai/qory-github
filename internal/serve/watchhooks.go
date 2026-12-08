@@ -125,7 +125,8 @@ func (a *Adapter) watchFailed(t watchRepo, err error) error {
 }
 
 // pullRequest handles the pull_request event's opened, reopened, synchronize, closed,
-// and edited when its base branch changed, for a pull request serve watches, see
+// ready_for_review, converted_to_draft, and edited when its base branch changed, for a
+// pull request serve watches, see
 // [watchDraft]: it reads the pull request and what goes with it, see
 // [Adapter.recheckPull], and applies what it read, see [Adapter.applyRead]. A pull
 // request serve does not watch, and every other action, change nothing and read
@@ -143,7 +144,7 @@ func (a *Adapter) pullRequest(ctx context.Context, d Delivery) error {
 		return Permanent(errors.New("the pull_request event is not JSON GitHub sends"))
 	}
 	switch ev.Action {
-	case "opened", "reopened", "synchronize", "closed":
+	case "opened", "reopened", "synchronize", "closed", "ready_for_review", "converted_to_draft":
 	case "edited":
 		if len(ev.Changes.Base) == 0 || string(ev.Changes.Base) == "null" {
 			return nil
@@ -479,10 +480,10 @@ func (a *Adapter) pushWatched(ctx context.Context, d Delivery) error {
 	return a.applyRead(t, reads)
 }
 
-// ghCommitEvent is what serve reads of a check_suite or a status event: the commit is
-// check_suite.head_sha for the one and sha for the other, and its branches are
-// check_suite.head_branch for the one and each of branches for the other, which GitHub
-// lists as up to 10 branches that contain the commit, at their head or not.
+// ghCommitEvent is what serve reads of a check_suite, a check_run or a status event:
+// the commit is check_suite.head_sha, check_run.head_sha or sha, and its branches are
+// check_suite.head_branch, check_run.check_suite.head_branch, or each of branches,
+// which GitHub lists as up to 10 branches that contain the commit, at their head or not.
 type ghCommitEvent struct {
 	Action     string `json:"action"`
 	SHA        string `json:"sha"`
@@ -490,6 +491,12 @@ type ghCommitEvent struct {
 		HeadSHA    string `json:"head_sha"`
 		HeadBranch string `json:"head_branch"`
 	} `json:"check_suite"`
+	CheckRun struct {
+		HeadSHA    string `json:"head_sha"`
+		CheckSuite struct {
+			HeadBranch string `json:"head_branch"`
+		} `json:"check_suite"`
+	} `json:"check_run"`
 	Branches []struct {
 		Name string `json:"name"`
 	} `json:"branches"`
@@ -498,8 +505,11 @@ type ghCommitEvent struct {
 
 // branches is the names of the branches of the event's commit, as the event has them.
 func (ev ghCommitEvent) branches(event string) []string {
-	if event != "status" {
+	switch event {
+	case "check_suite":
 		return []string{ev.CheckSuite.HeadBranch}
+	case "check_run":
+		return []string{ev.CheckRun.CheckSuite.HeadBranch}
 	}
 	var out []string
 	for _, b := range ev.Branches {
@@ -509,27 +519,31 @@ func (ev ghCommitEvent) branches(event string) []string {
 }
 
 // commit is the commit the event is about, or "" for a check_suite event other than
-// completed, which changes no outcome.
+// completed and a check_run event other than created: a suite that completed changes
+// the outcome, and a run created starts a check. A check run that completes completes
+// its suite once it is the suite's last.
 func (ev ghCommitEvent) commit(event string) string {
-	if event == "status" {
+	switch {
+	case event == "status":
 		return ev.SHA
+	case event == "check_run" && ev.Action == "created":
+		return ev.CheckRun.HeadSHA
+	case event == "check_suite" && ev.Action == "completed":
+		return ev.CheckSuite.HeadSHA
 	}
-	if ev.Action != "completed" {
-		return ""
-	}
-	return ev.CheckSuite.HeadSHA
+	return ""
 }
 
 // wanted is whether the receiver keeps a delivery of event with body, see
-// [Receiver.Wanted]: a check_suite event other than completed is not, nor a completed
-// one or a status event about a commit that is neither the head of a pull request
+// [Receiver.Wanted]: a check_suite event other than completed is not, nor a check_run
+// event other than created, nor one of them or a status event about a commit that is neither the head of a pull request
 // serve watches nor the tip of its base branch, see [watchedSha], in a repository where
 // no open pull request is watched, see [watchedOpen], since GitHub sends them for each
 // commit of every repository. A repository with an open pull request watched keeps
 // them, so the checks of a new head that arrive before its pull_request event are
 // read, see [Adapter.commitChecks]. It reads memory alone.
 func (a *Adapter) wanted(event string, body []byte) bool {
-	if event != "check_suite" && event != "status" {
+	if event != "check_suite" && event != "check_run" && event != "status" {
 		return true
 	}
 	var ev ghCommitEvent
@@ -540,9 +554,10 @@ func (a *Adapter) wanted(event string, body []byte) bool {
 	return ref != "" && sha != "" && (watchedSha(a.Store, ref, sha) || watchedOpen(a.Store, ref))
 }
 
-// commitChecks handles the check_suite event's completed and the status event about a
-// commit that is the head of an open pull request serve watches or the tip of one of
-// their base branches: for each such base, it reads the commit's checks, and adds each
+// commitChecks handles the check_suite event's completed, the check_run event's created
+// and the status event about a commit that is the head of an open pull request serve
+// watches or the tip of one of their base branches: for each such base, except for a
+// check_run, whose check has not ended, it reads the commit's checks, and adds each
 // open pull request into that base with nothing read, see [Adapter.readOthers]; for
 // each such pull request, it reads the pull request and the checks of its head as read,
 // which is the commit unless the head moved meanwhile. A commit that is neither, on the
@@ -571,7 +586,7 @@ func (a *Adapter) commitChecks(ctx context.Context, d Delivery) error {
 	}
 	var bases []string
 	for _, name := range sortedKeys(rec.Bases) {
-		if rec.Bases[name].Tip == sha {
+		if d.Event != "check_run" && rec.Bases[name].Tip == sha {
 			bases = append(bases, name)
 		}
 	}

@@ -297,9 +297,10 @@ func TestAPullRequestEventSendsItsConditionsAndClosedClearsThem(t *testing.T) {
 }
 
 // TestOnlyTheWatchedActionsOfAWatchedPullRequestReadGitHub delivers each action of
-// pull_request: opened, reopened, synchronize, and edited with a new base read the pull
-// request and send its conflict; edited without a new base, labeled, and any action on
-// a pull request serve does not watch, read nothing and send nothing.
+// pull_request: opened, reopened, synchronize, ready_for_review, converted_to_draft, and
+// edited with a new base read the pull request and send its conflict; edited without a
+// new base, labeled, and any action on a pull request serve does not watch, read nothing
+// and send nothing.
 func TestOnlyTheWatchedActionsOfAWatchedPullRequestReadGitHub(t *testing.T) {
 	newBase := pullEvent("edited", 1)
 	newBase["changes"] = map[string]any{"base": map[string]any{"ref": map[string]any{"from": "dev"}}}
@@ -313,6 +314,8 @@ func TestOnlyTheWatchedActionsOfAWatchedPullRequestReadGitHub(t *testing.T) {
 		{"opened", pullEvent("opened", 1), true},
 		{"reopened", pullEvent("reopened", 1), true},
 		{"synchronize", pullEvent("synchronize", 1), true},
+		{"ready_for_review", pullEvent("ready_for_review", 1), true},
+		{"converted_to_draft", pullEvent("converted_to_draft", 1), true},
 		{"edited base", newBase, true},
 		{"edited title", newTitle, false},
 		{"labeled", pullEvent("labeled", 1), false},
@@ -340,10 +343,10 @@ func TestOnlyTheWatchedActionsOfAWatchedPullRequestReadGitHub(t *testing.T) {
 	}
 }
 
-// TestADeliveryAboutACommitNotWatchedIsDroppedOnArrival posts check_suite completed and
-// status for a commit of acme/widgets, whose watched pull request is closed, and a
-// check_suite of another repository: each is answered 202, is not kept, reads nothing
-// and logs no line.
+// TestADeliveryAboutACommitNotWatchedIsDroppedOnArrival posts check_suite completed,
+// check_run created and status for a commit of acme/widgets, whose watched pull request
+// is closed, and a check_suite of another repository: each is answered 202, is not
+// kept, reads nothing and logs no line.
 func TestADeliveryAboutACommitNotWatchedIsDroppedOnArrival(t *testing.T) {
 	w := newWatchWired(t)
 	w.watchPull(t, 1, sha(5), "main", isTrue)
@@ -361,6 +364,7 @@ func TestADeliveryAboutACommitNotWatchedIsDroppedOnArrival(t *testing.T) {
 		{"check_suite", map[string]any{"action": "completed", "check_suite": map[string]any{"head_sha": sha(9)}, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()}},
 		{"status", map[string]any{"sha": sha(9), "state": "failure", "installation": map[string]any{"id": 42}, "repository": widgetsRepo()}},
 		{"check_suite", map[string]any{"action": "completed", "check_suite": map[string]any{"head_sha": sha(5)}, "installation": map[string]any{"id": 42}, "repository": gadgets}},
+		{"check_run", map[string]any{"action": "created", "check_run": map[string]any{"head_sha": sha(9), "status": "queued"}, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()}},
 	} {
 		guid := guidOf(100 + i)
 		b, _ := json.Marshal(d.body)
@@ -873,5 +877,82 @@ func TestServeDropsADeliveryAboutACommitItDoesNotWatch(t *testing.T) {
 	})
 	if strings.Contains(log.String(), guidOf(1)) {
 		t.Errorf("the check_suite is logged: %s", log.String())
+	}
+}
+
+// TestReadyForReviewAndConvertedToDraftSendHandedOver delivers ready_for_review for the
+// watched draft pull request 1, which GitHub now has ready at sha(5): change.handed_over
+// opens with that head. A push of sha(7) keeps the key; converted_to_draft clears it.
+func TestReadyForReviewAndConvertedToDraftSendHandedOver(t *testing.T) {
+	w := newWatchWired(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	w.fake(func(f *watchFake) { f.tips["main"] = sha(6) })
+	w.setPull(1, func(p *ghPullRec) { p.draft = false })
+	w.deliverDone(t, "pull_request", guidOf(1), pullEvent("ready_for_review", 1))
+	if got := w.eventsSent(t, 1); brief(got[0]) != "change.handed_over open "+sha(5)+": The pull request is ready for review." {
+		t.Errorf("event %q", brief(got[0]))
+	}
+	eventually(t, "the open kept", func() bool { return len(watchedDraftOf(t, w.st, widgetsRef, 1).Open) == 1 })
+	w.setPull(1, func(p *ghPullRec) { p.sha = sha(7) })
+	w.deliverDone(t, "pull_request", guidOf(2), pullEvent("synchronize", 1))
+	w.setPull(1, func(p *ghPullRec) { p.draft = true })
+	w.deliverDone(t, "pull_request", guidOf(3), pullEvent("converted_to_draft", 1))
+	if got := w.eventsSent(t, 2); brief(got[1]) != "change.handed_over cleared "+sha(5)+": The pull request was converted to a draft." {
+		t.Errorf("event %q", brief(got[1]))
+	}
+}
+
+// TestACheckRunCreatedOnAWatchedHeadSendsChecksRunning delivers check_run created for
+// the head of the watched pull request 1, whose build is in progress: it is kept, reads
+// the checks and opens change.checks_running. check_run completed is not kept. Once the
+// build fails, check_suite completed opens change.checks_failed and clears
+// change.checks_running.
+func TestACheckRunCreatedOnAWatchedHeadSendsChecksRunning(t *testing.T) {
+	w := newWatchWired(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	w.fake(func(f *watchFake) {
+		f.runs[sha(5)] = []map[string]any{{"name": "build", "status": "in_progress", "conclusion": nil}}
+	})
+	run := func(action string) map[string]any {
+		return map[string]any{"action": action, "check_run": map[string]any{"head_sha": sha(5), "status": "queued", "check_suite": map[string]any{"head_branch": "x"}}, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()}
+	}
+	b, _ := json.Marshal(run("completed"))
+	if rec := post(w.mux, "check_run", guidOf(1), string(b), sign(string(b))); rec.Code != http.StatusAccepted || state(w.st, guidOf(1)) != "" {
+		t.Errorf("completed: %d %q", rec.Code, state(w.st, guidOf(1)))
+	}
+	w.deliverDone(t, "check_run", guidOf(2), run("created"))
+	if got := w.eventsSent(t, 1); brief(got[0]) != "change.checks_running open "+sha(5)+": Checks are running on the pull request." {
+		t.Errorf("event %q", brief(got[0]))
+	}
+	eventually(t, "the open kept", func() bool { return len(watchedDraftOf(t, w.st, widgetsRef, 1).Open) == 1 })
+	w.fake(func(f *watchFake) { f.runs[sha(5)] = []map[string]any{failedRun("build")} })
+	w.deliverDone(t, "check_suite", guidOf(3), map[string]any{"action": "completed", "check_suite": map[string]any{"head_sha": sha(5)}, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()})
+	want := []string{
+		"change.checks_failed open " + sha(5) + ": 1 check failed on the pull request: build.",
+		"change.checks_running cleared " + sha(5) + ": The checks on the pull request finished.",
+	}
+	if got := w.eventsSent(t, 3)[1:]; !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
+	}
+}
+
+// TestACheckRunCreatedOnABaseTipReadsNothing delivers check_run created for the tip of
+// the base branch of the watched pull request 1: a run that starts cannot fail the base,
+// so it reads nothing on GitHub and sends nothing.
+func TestACheckRunCreatedOnABaseTipReadsNothing(t *testing.T) {
+	w := newWatchWired(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	if err := updateWatched(w.st, widgetsRef, time.Now(), func(r *watched) error {
+		r.Bases["main"] = &watchedBase{Tip: sha(6)}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.deliverDone(t, "check_run", guidOf(1), map[string]any{"action": "created", "check_run": map[string]any{"head_sha": sha(6), "check_suite": map[string]any{"head_branch": "main"}}, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()})
+	if n := w.ghRequests("/repos/") + w.ghRequests("access_tokens"); n != 0 {
+		t.Errorf("%d requests to GitHub", n)
+	}
+	if got, _, _ := w.adapter.events.waiting(); len(got) != 0 || len(w.workItemEvents(t)) != 0 {
+		t.Errorf("events: %v", got)
 	}
 }

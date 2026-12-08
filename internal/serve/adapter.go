@@ -127,8 +127,8 @@ func (a *Adapter) log() *slog.Logger {
 
 // Register registers the adapter's handlers: installation, installation_repositories,
 // issues, issue_comment, repository, push, and for the pull requests serve watches,
-// pull_request, pull_request_review, pull_request_review_comment, check_suite and
-// status. workflow_run has none, so its deliveries are not kept, see
+// pull_request, pull_request_review, pull_request_review_comment, check_suite,
+// check_run and status. workflow_run has none, so its deliveries are not kept, see
 // [Receiver.Handlers]. Each delivery that names a repository, whatever its event, is a
 // sign for the pull rounds, see [Adapter.delivered].
 func (a *Adapter) Register(hs *Handlers) {
@@ -142,6 +142,7 @@ func (a *Adapter) Register(hs *Handlers) {
 	hs.HandleFunc("pull_request_review", a.linked(a.pullRequestReview))
 	hs.HandleFunc("pull_request_review_comment", a.linked(a.pullRequestReviewComment))
 	hs.HandleFunc("check_suite", a.linked(a.commitChecks))
+	hs.HandleFunc("check_run", a.linked(a.commitChecks))
 	hs.HandleFunc("status", a.linked(a.commitChecks))
 	hs.handleSeen(a.delivered)
 }

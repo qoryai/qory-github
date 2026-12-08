@@ -509,7 +509,7 @@ func TestServeManifestIsAsItWas(t *testing.T) {
 	b, err := json.Marshal(m)
 	want := `{"callback_urls":["https://github.example.com/v1/connect/authorized"],` +
 		`"default_events":["issues","issue_comment","repository","workflow_run","pull_request","push",` +
-		`"check_suite","status","pull_request_review","pull_request_review_comment"],` +
+		`"check_suite","check_run","status","pull_request_review","pull_request_review_comment"],` +
 		`"default_permissions":{"actions":"write","checks":"write","contents":"write","issues":"write","members":"read","metadata":"read","pull_requests":"write","statuses":"read"},` +
 		`"hook_attributes":{"active":true,"url":"https://github.example.com/v1/events"},` +
 		`"name":"qory-github-test","public":true,"redirect_url":"http://127.0.0.1:1/callback","request_oauth_on_install":false,` +
