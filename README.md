@@ -376,8 +376,9 @@ For each entry, the adapter:
   `previous.address` the same way. Where the repository cannot have draft pull requests,
   the pull request stays ready, with no failure report. A GraphQL error of the type
   `FORBIDDEN` or `NOT_FOUND` gets a failure report with the reason `not_permitted`, and
-  any other error with a type gets one with the reason `refused`, except `RATE_LIMITED`:
-  the adapter applies the entry again, as for a 5xx status.
+  any other error with a type gets one with the reason `refused`. After `RATE_LIMITED`, or
+  an error with no type, the adapter applies the entry again; when the retries end, after
+  a day, it reports the entry as `refused`.
 
 The adapter reads the change feed as a reader that may be older than Qory Apiary:
 
