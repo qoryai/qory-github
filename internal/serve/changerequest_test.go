@@ -49,13 +49,14 @@ var (
 
 // crTarget is the target of a change request entry for the repository path on system:
 // the branch the run pushed, a base at sha(1) on the branch base, and commits commits,
-// sha(2) on; with draft, the entry has a previous address with the number of draft, and
-// ready sets the data's draft to false, so the pull request is no draft.
+// sha(2) on; with draft, the entry has a previous address with the number of draft,
+// ready sets the data's draft to false, so the pull request is no draft, and noDraft
+// leaves draft out of the data.
 type crTarget struct {
 	path, system, base string
 	commits            int
 	draft              *draftAsk
-	ready              bool
+	ready, noDraft     bool
 }
 
 func targetOf(path string, commits int, draft *draftAsk) crTarget {
@@ -87,6 +88,9 @@ func (t crTarget) data() json.RawMessage {
 		steps = append(steps, map[string]any{"commit": sha(2 + i), "step": "deliverable:d-" + fmt.Sprint(i+1)})
 	}
 	d["commits"], d["steps"] = commits, steps
+	if t.noDraft {
+		delete(d, "draft")
+	}
 	b, err := json.Marshal(d)
 	if err != nil {
 		panic(err)
@@ -514,6 +518,36 @@ func TestAnEntryThatWantsNoDraftOpensAReadyPullRequest(t *testing.T) {
 	}
 	if !cursorIs(w, "c_1") {
 		t.Error("the cursor did not move")
+	}
+}
+
+// TestAnEntryWithoutDraftOpensADraft: an entry whose data has no draft opens a draft pull
+// request, and the reply has the state draft and the action created. In acme/gadgets,
+// which cannot have draft pull requests, the same entry opens a ready pull request, and
+// the reply has the state open and the action created.
+func TestAnEntryWithoutDraftOpensADraft(t *testing.T) {
+	w := newChangeWired(t)
+	w.gh.mu.Lock()
+	w.gh.noDrafts = map[string]bool{"acme/gadgets": true}
+	w.gh.mu.Unlock()
+	widgets, gadgets := targetOf("acme/widgets", 1, openDraft), targetOf("acme/gadgets", 1, openDraft)
+	widgets.noDraft, gadgets.noDraft = true, true
+	first, second := changeOf(testChangeID, testTitle, "Text.", widgets), changeOf(testChangeID, testTitle, "Text.", gadgets)
+	checkEntries(t, first, second)
+	w.apiary.add(first, second)
+	w.stepOK(t)
+	if pulls := w.gh.pullRequests("acme/widgets"); len(pulls) != 1 || !pulls[0].draft {
+		t.Errorf("the pull requests of acme/widgets are %+v", pulls)
+	}
+	if pulls := w.gh.pullRequests("acme/gadgets"); len(pulls) != 1 || pulls[0].draft {
+		t.Errorf("the pull requests of acme/gadgets are %+v", pulls)
+	}
+	d := w.apiary.draftsReplied()
+	for path, state := range map[string]string{"acme/widgets": "draft", "acme/gadgets": "open"} {
+		want := gotDraft{Number: 1, URL: "https://github.com/" + path + "/pull/1", Title: testTitle, State: state, Action: "created"}
+		if d[path] == nil || *d[path] != want {
+			t.Errorf("the draft of %s is %+v, want %+v", path, d[path], want)
+		}
 	}
 }
 
