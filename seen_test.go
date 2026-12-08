@@ -241,6 +241,32 @@ func TestListSeenOfNoPullRequestSendsOneEmptyCompletePart(t *testing.T) {
 	}
 }
 
+// TestListSeenSendsWritePathOfEachPullRequest lists a pull request of octo/app and one
+// from a fork the token may not read: the first has its branch as write_path, the second
+// none, and the listing is complete.
+func TestListSeenSendsWritePathOfEachPullRequest(t *testing.T) {
+	fork := seenPullJSON(2, "Two")
+	fork["headRepository"] = nil
+	page, _ := json.Marshal(map[string]any{
+		"data": map[string]any{"repository": map[string]any{"fullDatabaseId": "7", "pullRequests": map[string]any{
+			"pageInfo": map[string]any{"hasNextPage": false, "endCursor": "2"},
+			"nodes":    []any{seenPullJSON(1, "One"), fork},
+		}}},
+		"errors": []any{map[string]any{"type": "FORBIDDEN", "message": "Resource not accessible by integration", "path": []any{"repository", "pullRequests", "nodes", 1, "headRepository"}}},
+	})
+	var parts []contracts.ChangesSeen
+	_, err := seenOn(t, &fakeSeenAPI{answers: []string{string(page)}}, time.Now()).ListSeen(context.Background(), 7, "qory", func(_ context.Context, req contracts.ChangesSeen, _ []SeenPull) error {
+		parts = append(parts, req)
+		return nil
+	}, nil)
+	if err != nil || len(parts) != 1 || !parts[0].Listing.Complete || len(parts[0].Changes) != 2 {
+		t.Fatalf("err %v, parts %+v", err, parts)
+	}
+	if got := []string{parts[0].Changes[0].WritePath, parts[0].Changes[1].WritePath}; !slices.Equal(got, []string{"topic-1", ""}) {
+		t.Errorf("write_path %q", got)
+	}
+}
+
 // TestListSeenThatFailsSaysNoPartComplete keeps the first part and returns the error of
 // the second page.
 func TestListSeenThatFailsSaysNoPartComplete(t *testing.T) {
