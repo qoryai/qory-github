@@ -92,7 +92,7 @@ func TestAnEntryWhoseMustUnderstandListsAPointerItDoesNotDefineIsSkipped(t *test
 // TestAChangeRequestWithAPointerBelowDataIsCheckedAgainstTheKind has two entries: one
 // lists /data/zz, which the pull-request kind does not define, and is reported refused
 // with the fix first and no request to GitHub; the other lists members of the data that
-// the adapter reads, and opens its draft.
+// the adapter reads and /handed_over, and opens its draft.
 func TestAChangeRequestWithAPointerBelowDataIsCheckedAgainstTheKind(t *testing.T) {
 	w := newChangeWired(t)
 	refused := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 2, openDraft))
@@ -111,7 +111,7 @@ func TestAChangeRequestWithAPointerBelowDataIsCheckedAgainstTheKind(t *testing.T
 
 	w = newChangeWired(t)
 	applied := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 2, openDraft))
-	applied.MustUnderstand = []string{"/data/branch", "/data/base/address/path", "/data/commits/1/address/path", "/data/steps/1/step", "/data/draft", "/data/earlier_commits", "/data/title", "/data"}
+	applied.MustUnderstand = []string{"/data/branch", "/data/base/address/path", "/data/commits/1/address/path", "/data/steps/1/step", "/handed_over", "/data/earlier_commits", "/data/title", "/data"}
 	checkEntries(t, applied)
 	w.apiary.add(applied)
 	w.stepOK(t)

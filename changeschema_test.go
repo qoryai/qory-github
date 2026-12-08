@@ -14,11 +14,10 @@ import (
 
 // pullRequestSchema is testdata/pull-request.schema.json compiled: the schema of the
 // pull-request artifact type, a copy of the pull-request schema of the Qory harness
-// (modules/software-factory/skills/running-a-software-workflow/schemas/) in which draft is
-// not required, since the adapter opens a draft when the data has none. Copy it again
-// when the schema changes, and keep the property draft, a boolean that is not required,
-// also when the harness schema no longer has it: the adapter still reads draft from
-// entries that were written before.
+// (modules/software-factory/skills/running-a-software-workflow/schemas/) without the
+// property draft, which the adapter does not read: the entry's handed_over decides
+// whether the pull request is a draft. Copy it again when the schema changes, and leave
+// draft out.
 func pullRequestSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
 	b, err := os.ReadFile("testdata/pull-request.schema.json")
@@ -42,8 +41,8 @@ func pullRequestSchema(t *testing.T) *jsonschema.Schema {
 }
 
 // TestParsePullRequestDataAgreesWithTheTypesSchema: for each change of a member that the
-// adapter reads (branch, base_branch, head, base, commits, steps, earlier_commits,
-// draft), the data is valid by the schema of the pull-request type if and only if
+// adapter reads (branch, base_branch, head, base, commits, steps, earlier_commits), the
+// data is valid by the schema of the pull-request type if and only if
 // [ParsePullRequestData] accepts it. The members that the adapter does not read (target,
 // title, text, the system of an address, a member that the schema does not define) are
 // left alone, so a case of them is not here.
@@ -140,7 +139,6 @@ func TestParsePullRequestDataAgreesWithTheTypesSchema(t *testing.T) {
 	types("commits of another type", "commits")
 	types("head of another type", "head")
 	types("base of another type", "base")
-	types("draft of another type", "draft")
 	types("earlier_commits of another type", "earlier_commits")
 	types("the collection of head of another type", "head", "collection")
 	types("the address of head of another type", "head", "address")
@@ -189,9 +187,6 @@ func TestParsePullRequestDataAgreesWithTheTypesSchema(t *testing.T) {
 	}
 	add("earlier_commits null", set("earlier_commits", nil))
 	add("earlier_commits as a string", set("earlier_commits", "5"))
-	add("no draft", set("draft", absent))
-	add("draft false", set("draft", false))
-	add("draft as a string", set("draft", "true"))
 	agree := 0
 	for _, p := range probes {
 		data := pullData(func(m map[string]any) {
