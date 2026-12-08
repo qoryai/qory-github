@@ -3358,7 +3358,7 @@ func TestASweepReadOlderThanAWebhooksIsNotApplied(t *testing.T) {
 			clock.t = clock.t.Add(time.Second)
 			clock.mu.Unlock()
 			newer := watchReads{
-				Pulls: map[int]pullReads{1: {Pull: &github.PullRead{Number: 1, State: "open", Mergeable: isFalse, HeadSHA: sha(7), HeadRef: testBranch + "-1", BaseRef: "main"}, Behind: ptr(0), Checks: checksIn(github.ChecksNone)}},
+				Pulls: map[int]pullReads{1: {Pull: &github.PullRead{Number: 1, State: "open", Draft: true, Mergeable: isFalse, HeadSHA: sha(7), HeadRef: testBranch + "-1", BaseRef: "main"}, Behind: ptr(0), Checks: checksIn(github.ChecksNone)}},
 				Bases: map[string]baseReads{"main": {Tip: sha(6), Checks: checksIn(github.ChecksNone)}},
 				At:    w.adapter.clock(),
 			}
