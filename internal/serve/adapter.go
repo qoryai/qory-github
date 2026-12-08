@@ -120,6 +120,10 @@ type Adapter struct {
 	// take changes seen, see [Adapter.seenRefused].
 	seenOnce sync.Once
 	seenLog  *throttle
+	// seenLast, under seenMu, is the body of changes seen sent last for each pull
+	// request, by its collection and ref, see [Adapter.seenAgain].
+	seenMu   sync.Mutex
+	seenLast map[string]seenBody
 }
 
 func (a *Adapter) log() *slog.Logger {

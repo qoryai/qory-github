@@ -260,8 +260,8 @@ func readHead(ctx context.Context, w github.Watch, p github.PullRead, tip string
 // entry opened is read, the pull request, and how far its head is behind tip while it
 // is open and still goes into name; else, and for a person's pull request, each is
 // added with nothing read, which moves only what the base's reads move. A person's pull
-// request is read again on its own events and by the periodic check, so a push to a
-// busy base reads none of them.
+// request is read again on the webhooks about it and by the periodic check, so a push
+// to a busy base reads none of them.
 func readOthers(ctx context.Context, w github.Watch, rec *watched, reads watchReads, name, tip string, moved bool) error {
 	for _, n := range sortedKeys(rec.Drafts) {
 		d := rec.Drafts[n]

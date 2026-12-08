@@ -42,8 +42,8 @@ type watched struct {
 // its events name it by change_ref. Installation is the installation that reached the
 // repository then. HeadBranch and BaseBranch are the entry's branch and base branch,
 // or for a person's pull request the branches GitHub returned; a head branch in a fork
-// is empty, since the repository's own branch of that name is another. HeadSHA is the head commit as GitHub last returned
-// it, to the call that opened, updated or kept the pull request or to a read of it,
+// is empty, since a branch of that name in the repository is another. HeadSHA is the
+// head commit as GitHub last returned it, to the call that opened, updated or kept the pull request or to a read of it,
 // empty while neither returned one. ClosedAt is when serve saw the
 // pull request closed or merged, zero while it is open, and Merged whether it was merged. ReadAt is when the newest read
 // of GitHub applied to it began, see [watchReads.At], or when the answer of the call that
@@ -237,7 +237,8 @@ func (w *watched) hasOpen() bool {
 }
 
 // shas are the commits of the record that a delivery about a commit is kept for: the
-// head of each open pull request and the tip of each base.
+// head of each open pull request and the tip of each base whose checks serve reads,
+// see [watched.baseChecked].
 func (w *watched) shas() map[string]bool {
 	out := map[string]bool{}
 	for _, d := range w.Drafts {
@@ -245,8 +246,8 @@ func (w *watched) shas() map[string]bool {
 			out[d.HeadSHA] = true
 		}
 	}
-	for _, b := range w.Bases {
-		if b.Tip != "" {
+	for name, b := range w.Bases {
+		if b.Tip != "" && w.baseChecked(name, nil) {
 			out[b.Tip] = true
 		}
 	}
@@ -591,7 +592,13 @@ func watchSeen(st *store.Store, now time.Time, ref string, installation int64, p
 // its head at once, and now, when the answer was read, becomes its read time, so a read
 // that began before is not applied, see [watchReads.At]; with none returned, or with a
 // read applied that began after now, the head and the read time kept stay. What Qory
-// Apiary took as open and the comments' state stay as kept.
+// Apiary took as open and the comments' state stay as kept, unless the record watched
+// the pull request as a person's, see [watchedDraft.byRun]: it then starts again as the
+// entry's, so no key Qory Apiary took under change_ref is cleared under the entry's
+// subject.
+//
+// shortcut: what Qory Apiary took as open under change_ref stays open there, and an
+// event about it that waits in the outbox is sent under the entry's subject.
 func watchDraft(st *store.Store, now time.Time, ch contracts.Change, installation int64, data github.PullRequestData, got github.DraftResult) error {
 	target := *ch.Target
 	if target.Address != nil {
@@ -600,7 +607,7 @@ func watchDraft(st *store.Store, now time.Time, ch contracts.Change, installatio
 	}
 	return updateWatched(st, target.Collection, now, func(w *watched) error {
 		d := w.Drafts[got.Number]
-		if d == nil {
+		if d == nil || !d.byRun() {
 			d = &watchedDraft{}
 			w.Drafts[got.Number] = d
 		}

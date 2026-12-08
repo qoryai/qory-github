@@ -276,3 +276,93 @@ func TestChangesSeenIsSentOnce(t *testing.T) {
 		return err == nil && !ok
 	})
 }
+
+// TestEachActionThatChangesAPullRequestSendsIt delivers edited, reopened and synchronize
+// for dana's pull request: each sends it in changes seen, and edited, with no new
+// base, reads nothing more of it once it is watched.
+func TestEachActionThatChangesAPullRequestSendsIt(t *testing.T) {
+	w := newWatchWired(t)
+	linkCollection(w.st, widgetsRef)
+	w.gh.mu.Lock()
+	w.gh.pulls = append(w.gh.pulls, personPull())
+	w.gh.mu.Unlock()
+	w.fake(func(f *watchFake) { f.tips["main"] = sha(6) })
+	w.deliverDone(t, "pull_request", guidOf(1), pullEvent("edited", 3))
+	if d := watchedDraftOf(t, w.st, widgetsRef, 3); d.byRun() {
+		t.Fatalf("the record %+v", d)
+	}
+	w.eventsSent(t, 2)
+	compares := w.ghRequests("/compare/")
+	w.setPull(3, func(p *ghPullRec) { p.title = "Delivery date on the order and the invoice" })
+	w.deliverDone(t, "pull_request", guidOf(2), pullEvent("edited", 3))
+	if n := w.ghRequests("/compare/"); n != compares {
+		t.Errorf("edited with no new base read the pull request's base again: %d reads, then %d", compares, n)
+	}
+	w.setPull(3, func(p *ghPullRec) { p.title = "Delivery date, reopened" })
+	w.deliverDone(t, "pull_request", guidOf(3), pullEvent("reopened", 3))
+	w.setPull(3, func(p *ghPullRec) { p.sha, p.title = sha(31), "Delivery date, new commits" })
+	w.deliverDone(t, "pull_request", guidOf(4), pullEvent("synchronize", 3))
+	var titles []string
+	for _, c := range w.changesSeen(t) {
+		titles = append(titles, c.Changes[0].Title)
+	}
+	if want := []string{"Delivery date on the order page", "Delivery date on the order and the invoice", "Delivery date, reopened", "Delivery date, new commits"}; !slices.Equal(titles, want) {
+		t.Errorf("changes seen %q, want %q", titles, want)
+	}
+	if d := watchedDraftOf(t, w.st, widgetsRef, 3); d.HeadSHA != sha(31) {
+		t.Errorf("the record %+v", d)
+	}
+}
+
+// TestTheSameChangeInOneSecondIsSentOnce sends the body of a change once while its time
+// and data stay, again once they change, and again once Qory Apiary did not take it.
+func TestTheSameChangeInOneSecondIsSentOnce(t *testing.T) {
+	a := &Adapter{}
+	req := contracts.ChangesSeen{Version: contracts.Version, Time: "2026-12-08T09:00:00Z", CollectionRef: widgetsRef, Changes: []contracts.SeenChange{{Ref: "#3", URL: "https://github.com/acme/widgets/pull/3", ChangeKind: "pull-request", Title: "Three"}}}
+	if a.seenAgain(widgetsRef, req) || !a.seenAgain(widgetsRef, req) {
+		t.Fatal("the same body is not kept")
+	}
+	other := req
+	other.Changes = []contracts.SeenChange{{Ref: "#3", URL: "https://github.com/acme/widgets/pull/3", ChangeKind: "pull-request", Title: "Three, edited"}}
+	if a.seenAgain(widgetsRef, other) {
+		t.Error("a new title is not sent")
+	}
+	a.seenForget(widgetsRef, other)
+	if a.seenAgain(widgetsRef, other) {
+		t.Error("a body Qory Apiary did not take is not sent again")
+	}
+	later := other
+	later.Time = "2026-12-08T09:00:01Z"
+	if a.seenAgain(widgetsRef, later) || len(a.seenLast) != 1 {
+		t.Errorf("a later second: %d kept", len(a.seenLast))
+	}
+}
+
+// TestAPersonsPullRequestAnEntryUpdatesStartsAgainAsTheEntrys watches pull request 2 as
+// a person's into release, with a conflict Qory Apiary took, then has a change_request
+// entry update it: the record holds it as the entry's with nothing taken as open, and
+// release's tip, which only the person's pull request went into, is not watched before.
+func TestAPersonsPullRequestAnEntryUpdatesStartsAgainAsTheEntrys(t *testing.T) {
+	w := newWatchWired(t)
+	if _, err := watchSeen(w.st, time.Now(), widgetsRef, 42, []github.SeenPull{{Pull: github.PullRead{Number: 2, State: "open", HeadSHA: sha(6), HeadRef: "topic", BaseRef: "release"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateWatched(w.st, widgetsRef, time.Now(), func(r *watched) error {
+		r.Drafts[2].Open = map[string][]string{contracts.EventChangeConflicted: {sha(6) + "/" + sha(8)}}
+		r.Bases["release"] = &watchedBase{Tip: sha(8)}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if watchedSha(w.st, widgetsRef, sha(8)) {
+		t.Error("the tip of a base only a person's pull request goes into is watched")
+	}
+	w.watchPull(t, 2, sha(7), "release", isTrue)
+	d := watchedDraftOf(t, w.st, widgetsRef, 2)
+	if !d.byRun() || len(d.Open) != 0 || d.HeadSHA != sha(7) {
+		t.Errorf("the record %+v", d)
+	}
+	if !watchedSha(w.st, widgetsRef, sha(8)) {
+		t.Error("the tip of a base a change_request entry's pull request goes into is not watched")
+	}
+}

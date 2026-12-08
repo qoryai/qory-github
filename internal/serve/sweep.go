@@ -147,6 +147,9 @@ func (p *puller) sweepCollection(ctx context.Context, installation int64, ref st
 	}
 	checked := map[string]bool{}
 	for _, n := range numbers {
+		// shortcut: a person's pull request whose listing has merge conflicts not yet
+		// worked out keeps change.conflicted as it is, with no read again after a wait,
+		// so a base that moves before each periodic check may never show its conflicts.
 		pr, ok := listed[n]
 		if !ok || rec.Drafts[n].byRun() {
 			if pr, err = w.Pull(ctx, n); err != nil {
