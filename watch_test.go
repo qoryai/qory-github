@@ -78,12 +78,16 @@ func watchOn(t *testing.T, replies map[string]watchReply) (Watch, *fakeWatchAPI)
 // pullJSON is a pull request as GitHub answers it, with mergeable as given, null, true or
 // false.
 func pullJSON(state string, merged, draft bool, mergeable string) string {
-	return fmt.Sprintf(`{"number":7,"state":%q,"merged":%t,"draft":%t,"mergeable":%s,"mergeable_state":"behind","head":{"ref":"qory/wi_1","sha":%q},"base":{"ref":"main","sha":%q}}`, state, merged, draft, mergeable, headSHA, baseSHA)
+	return fmt.Sprintf(`{"number":7,"state":%q,"merged":%t,"draft":%t,"mergeable":%s,"mergeable_state":"behind","merge_commit_sha":%q,"head":{"ref":"qory/wi_1","sha":%q},"base":{"ref":"main","sha":%q}}`, state, merged, draft, mergeable, mergeSHA, headSHA, baseSHA)
 }
+
+// mergeSHA is the merge_commit_sha of [pullJSON].
+var mergeSHA = strings.Repeat("c", 40)
 
 // TestPullReadsMergeableTheHeadAndTheBase: the pull request's state, merged, draft,
 // mergeable (true, false or null), head commit, head branch and base branch are read,
-// with the token, from GET /repos/{owner}/{repo}/pulls/{number}.
+// with the token, from GET /repos/{owner}/{repo}/pulls/{number}. merge_commit_sha is
+// read for a merged pull request alone: an open one has a test merge commit there.
 func TestPullReadsMergeableTheHeadAndTheBase(t *testing.T) {
 	yes, no := true, false
 	for _, tc := range []struct {
@@ -93,7 +97,8 @@ func TestPullReadsMergeableTheHeadAndTheBase(t *testing.T) {
 		{"open and mergeable", pullJSON("open", false, false, "true"), PullRead{State: "open", Mergeable: &yes}},
 		{"a conflicting draft", pullJSON("open", false, true, "false"), PullRead{State: "open", Draft: true, Mergeable: &no}},
 		{"mergeable not computed yet", pullJSON("open", false, false, "null"), PullRead{State: "open"}},
-		{"merged", pullJSON("closed", true, false, "null"), PullRead{State: "closed", Merged: true}},
+		{"merged", pullJSON("closed", true, false, "null"), PullRead{State: "closed", Merged: true, MergeCommitSHA: mergeSHA}},
+		{"closed", pullJSON("closed", false, false, "null"), PullRead{State: "closed"}},
 	} {
 		w, f := watchOn(t, map[string]watchReply{"/repos/octo/app/pulls/7": {body: tc.body}})
 		got, err := w.Pull(context.Background(), 7)
@@ -102,7 +107,7 @@ func TestPullReadsMergeableTheHeadAndTheBase(t *testing.T) {
 		}
 		want := tc.want
 		want.Number, want.HeadSHA, want.HeadRef, want.BaseRef = 7, headSHA, "qory/wi_1", "main"
-		if got.Number != want.Number || got.State != want.State || got.Merged != want.Merged || got.Draft != want.Draft || got.HeadSHA != want.HeadSHA || got.HeadRef != want.HeadRef || got.BaseRef != want.BaseRef {
+		if got.Number != want.Number || got.State != want.State || got.Merged != want.Merged || got.Draft != want.Draft || got.HeadSHA != want.HeadSHA || got.HeadRef != want.HeadRef || got.BaseRef != want.BaseRef || got.MergeCommitSHA != want.MergeCommitSHA {
 			t.Errorf("%s: %+v, want %+v", tc.name, got, want)
 		}
 		if (got.Mergeable == nil) != (want.Mergeable == nil) || (got.Mergeable != nil && *got.Mergeable != *want.Mergeable) {
@@ -197,7 +202,8 @@ var (
 )
 
 // TestChecksIsFailedPendingPassedOrNone: each conclusion and each status state gives
-// the outcome of the rules, and Failed lists the failed ones, runs first.
+// the outcome of the rules, and Failed lists the failed ones, runs first. Running is set
+// for a run queued or in progress, or a pending status, also beside a failure.
 func TestChecksIsFailedPendingPassedOrNone(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -229,6 +235,10 @@ func TestChecksIsFailedPendingPassedOrNone(t *testing.T) {
 		got, err := w.Checks(context.Background(), headSHA)
 		if err != nil || got.State != tc.want || !slices.Equal(got.Failed, tc.failed) || !got.StatusesRead {
 			t.Errorf("%s: %+v, %v", tc.name, got, err)
+		}
+		running := slices.Contains([]string{"queued", "in progress", "a failure beside a run in progress", "a pending status beside runs that passed"}, tc.name)
+		if got.Running != running {
+			t.Errorf("%s: running is %t, want %t", tc.name, got.Running, running)
 		}
 	}
 }

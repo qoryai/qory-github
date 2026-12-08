@@ -29,6 +29,10 @@ type PullRead struct {
 	// HeadSHA is the commit the head branch is at, HeadRef the head branch, and BaseRef the
 	// base branch.
 	HeadSHA, HeadRef, BaseRef string
+	// MergeCommitSHA is the commit that merged the pull request into its base branch: the
+	// merge commit, or the commit of a squash or the last commit of a rebase. It is empty
+	// unless Merged.
+	MergeCommitSHA string
 }
 
 // The outcomes of the checks of a commit, see [ChecksRead].
@@ -53,6 +57,9 @@ type ChecksRead struct {
 	// Failed are the names of the failed check runs, then the contexts of the failed
 	// commit statuses, in GitHub's order; empty unless State is [ChecksFailed].
 	Failed []string
+	// Running is whether a check run is queued or in progress, or a commit status is
+	// pending, whatever State is: a check can fail while others still run.
+	Running bool
 	// StatusesRead is false when the token cannot read commit statuses, so State comes
 	// from the check runs alone.
 	StatusesRead bool
@@ -272,8 +279,10 @@ func readPages[T any](ctx context.Context, w Watch, what, path string, page func
 }
 
 // Pull reads the pull request number, GET /repos/{owner}/{repo}/pulls/{number}: its
-// state, whether it is merged and a draft, mergeable, its head commit and branch, and its
-// base branch. GitHub's mergeable_state is not read: GitHub does not document its values.
+// state, whether it is merged and a draft, mergeable, its head commit and branch, its
+// base branch, and the commit that merged it. GitHub's mergeable_state is not read: GitHub
+// does not document its values. merge_commit_sha is read only for a merged pull request:
+// before the merge, GitHub sets it to a test merge commit.
 func (w Watch) Pull(ctx context.Context, number int) (PullRead, error) {
 	const what = "reading the pull request"
 	repo, err := w.repoPath(what)
@@ -289,6 +298,7 @@ func (w Watch) Pull(ctx context.Context, number int) (PullRead, error) {
 		Draft     bool   `json:"draft"`
 		Merged    bool   `json:"merged"`
 		Mergeable *bool  `json:"mergeable"`
+		MergeSHA  string `json:"merge_commit_sha"`
 		Head      struct {
 			Ref string `json:"ref"`
 			SHA string `json:"sha"`
@@ -303,7 +313,11 @@ func (w Watch) Pull(ctx context.Context, number int) (PullRead, error) {
 	if got.Number != number || (got.State != "open" && got.State != "closed") || !shaShape.MatchString(got.Head.SHA) || got.Head.Ref == "" || got.Base.Ref == "" {
 		return PullRead{}, unreadableAt(http.StatusOK, what+": GitHub's answer has another number, no state, or no head commit, head branch or base branch", nil)
 	}
-	return PullRead{Number: got.Number, State: got.State, Merged: got.Merged, Draft: got.Draft, Mergeable: got.Mergeable, HeadSHA: got.Head.SHA, HeadRef: got.Head.Ref, BaseRef: got.Base.Ref}, nil
+	p := PullRead{Number: got.Number, State: got.State, Merged: got.Merged, Draft: got.Draft, Mergeable: got.Mergeable, HeadSHA: got.Head.SHA, HeadRef: got.Head.Ref, BaseRef: got.Base.Ref}
+	if got.Merged && shaShape.MatchString(got.MergeSHA) {
+		p.MergeCommitSHA = got.MergeSHA
+	}
+	return p, nil
 }
 
 // BranchTip reads the commit the branch is at, GET
@@ -377,6 +391,10 @@ var failedConclusions = []string{"failure", "timed_out", "startup_failure"}
 //   - [ChecksPassed] when there is a run or a status;
 //   - [ChecksNone] otherwise.
 //
+// Running is set when a run is not completed or a status is pending, whatever the
+// outcome is. The check suites are not read: on each push, GitHub makes a suite for each
+// App that may write checks, this App too, whether or not that App runs a check.
+//
 // When the token reads no commit status, or GitHub answers 403 to the combined status
 // read, the outcome comes from the check runs alone and StatusesRead is false.
 func (w Watch) Checks(ctx context.Context, sha string) (ChecksRead, error) {
@@ -443,7 +461,7 @@ func (w Watch) Checks(ctx context.Context, sha string) (ChecksRead, error) {
 			return ChecksRead{}, err
 		}
 	}
-	out := ChecksRead{State: ChecksNone, StatusesRead: read}
+	out := ChecksRead{State: ChecksNone, Running: pending, StatusesRead: read}
 	switch {
 	case len(failed) > 0:
 		out.State, out.Failed = ChecksFailed, failed
