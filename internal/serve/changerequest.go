@@ -283,9 +283,9 @@ func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, u
 	return withData(reply, result)
 }
 
-// previousNumber is the number of the pull request at the address that the adapter
-// reported for the previous version, read from its ref, or 0 when the entry has no
-// address or the ref is not "#" and a number from 1 to 9223372036854775807 as the reply
+// previousNumber is the number of the pull request at previous.address, the newest
+// address that the adapter reported for this change request, read from its ref, or 0
+// when the entry has no address or the ref is not "#" and a number from 1 to 9223372036854775807 as the reply
 // writes it, such as #31.
 // The number is a hint: [github.Client.SubmitDraft] uses it only when GitHub has a pull
 // request with that number from the entry's branch, and otherwise finds the pull request

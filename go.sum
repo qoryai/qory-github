@@ -8,8 +8,8 @@ github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZb
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/qoryai/forager v0.7.1-0.20261203104452-42f0a413d231 h1:EDKIi2ueWtRQlpHIt3+5lIrdGspg8A+G9mt87BiwuSc=
 github.com/qoryai/forager v0.7.1-0.20261203104452-42f0a413d231/go.mod h1:LQJoODbJS+dQDjDmpqU0oeTmnGU5qlT4jU0e/N9hHKQ=
-github.com/qoryai/integrations v0.3.1-0.20261208212645-3679b7b40587 h1:0v081ECjenCQkiSiqKT/5kDleJiHuqI5mY9vSCNad78=
-github.com/qoryai/integrations v0.3.1-0.20261208212645-3679b7b40587/go.mod h1:7z85ThTVfdBRfRaJmR1YdnMzaXgCfWypylqUkNZ/a7s=
+github.com/qoryai/integrations v0.3.1-0.20261208214608-e97975d519ec h1:tD/8M+sTFx5FCOG1BpvhBkKv+EQ10m1QZ0qSfyzsO4s=
+github.com/qoryai/integrations v0.3.1-0.20261208214608-e97975d519ec/go.mod h1:7z85ThTVfdBRfRaJmR1YdnMzaXgCfWypylqUkNZ/a7s=
 github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 h1:1EYB5IzjZawrrnELUi78f9fPu57HuXjmddZPjrls/28=
 github.com/santhosh-tekuri/jsonschema/v6 v6.0.3/go.mod h1:JXeL+ps8p7/KNMjDQk3TCwPpBy0wYklyWTfbkIzdIFU=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
