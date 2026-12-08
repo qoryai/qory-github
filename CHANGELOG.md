@@ -154,7 +154,7 @@ change what the program does, and notes it under Upgrading.
   key; and `change.checks_running` while a check run on the head commit has not completed
   or a commit status is pending, and `cleared` when they all finished, with
   the head commit as the key. The adapter keeps reading a merged or closed pull request
-  until Qory Apiary takes its `change.accepted` or `change.closed`.
+  until Qory Apiary takes its `change.accepted` or `change.closed`, for 30 days at most.
 - The adapter sends an event when a webhook from GitHub shows a change, and checks each
   pull request again once per sync interval. It never brings a branch up to date with
   its base, never merges, and starts no run.

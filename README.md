@@ -549,8 +549,9 @@ pull request, and starts no run.
 - A check fails when a check run ends as `failure` or `timed_out`, or a commit status is
   `failure` or `error`. A cancelled, skipped or neutral check run is not a failure.
 - A check runs while a check run has not completed, such as one that is queued, in
-  progress or waiting for an approval, or while a commit status is `pending`. When one check fails while others still run, both `change.checks_failed`
-  and `change.checks_running` are open.
+  progress or waiting for an approval, or while a commit status is `pending`. When one
+  check fails while others still run, both `change.checks_failed` and
+  `change.checks_running` are open.
 - Each event has a key, the state of the pull request that the event is about. For
   `change.accepted` the key is the merge commit. For `change.closed` and
   `change.handed_over` the key is the pull request's newest commit when it was closed or
@@ -559,8 +560,8 @@ pull request, and starts no run.
 - A pull request that the adapter opens ready for review, not as a draft, gets
   `change.handed_over` at the first check.
 - The adapter keeps checking a merged or closed pull request until Qory Apiary takes its
-  `change.accepted` or `change.closed`. `change.handed_over` stays as it was when the
-  pull request is merged or closed.
+  `change.accepted` or `change.closed`, for 30 days after the merge or the close at
+  most. `change.handed_over` stays as it was when the pull request is merged or closed.
 - The adapter sends each comment in the pull request's conversation, each comment on a
   line of its changes, and each review submitted on it, from people and bots alike. A
   review with no text is sent only when it approves or requests changes. The event has
@@ -579,10 +580,10 @@ to it, whether the entry opened, updated or kept the pull request. A pull reques
 earlier `qory-github-server` opened is checked once the next entry for it is applied.
 
 The adapter needs the permission Commit statuses: read and the events Check suite,
-Check run, Status, Pull request review and Pull request review comment. The setup page of an
-earlier `qory-github-server serve` did not give them to the App. An App made on the
-setup page of this `qory-github-server serve` has them all. To add them to
-an App made earlier, follow
+Check run, Status, Pull request review and Pull request review comment. The setup page
+of an earlier `qory-github-server serve` did not give them to the App. An App made on
+the setup page of this `qory-github-server serve` has them all. To add them to an App
+made earlier, follow
 [An App made on an earlier setup page](#an-app-made-on-an-earlier-setup-page).
 On an installation that has not approved Commit statuses, the adapter reads check runs
 alone, so a failed commit status sends no event there, and it logs that once a day.
