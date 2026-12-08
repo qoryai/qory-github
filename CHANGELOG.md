@@ -317,9 +317,7 @@ change what the program does, and notes it under Upgrading.
 - Deploy this `qory-github-server` together with, or before, a Qory Apiary that sends
   `organisation_slug` in its set-up pass. An earlier `qory-github-server` refuses such a
   pass as a link that is not valid.
-- Deploy this `qory-github-server` with a Qory Apiary whose integrations contract has
-  `change_nouns` in the description's source role. An earlier Qory Apiary refuses the
-  description that this `qory-github-server` sends at each start.
+- An earlier Qory Apiary ignores `change_nouns` and says change request.
 - If your runs use the token of `qory-github credential` for pull requests, open them
   with your `gh` login, on your machine and outside the run, as `bin/open-draft` of
   `modules/github` does. `gh pr create`, `gh pr edit`, `gh pr comment` and

@@ -1246,12 +1246,12 @@ func TestAPullRequestCallAnswered401DropsTheTokens(t *testing.T) {
 	}
 }
 
-// TestTheDeclarationHasNoSubmitModuleAndListsTheChangeKind: the start-up body, checked
-// against the contract's adapter.schema.json, has no submit_module, and the source role
-// of its description lists the change kind pull-request with its nouns, pull request and
-// pull requests. The contract's reader takes the description, and refuses it with nouns
-// for a kind that change_kinds does not list.
-func TestTheDeclarationHasNoSubmitModuleAndListsTheChangeKind(t *testing.T) {
+// TestTheDeclarationListsTheChangeKindAndItsNouns: the start-up body, checked against the
+// contract's adapter.schema.json, has no submit_module, and the source role of its
+// description lists the change kind pull-request with its nouns, pull request and pull
+// requests. contracts.CheckDescription finds no key of change_nouns missing from
+// change_kinds, and finds merge-request once the test adds nouns for it.
+func TestTheDeclarationListsTheChangeKindAndItsNouns(t *testing.T) {
 	access := newKey(t)
 	apiary := newFakeApiary(t, access)
 	if err := apiary.client(access).Declare(context.Background(), "https://qory-github.example.com", ""); err != nil {
@@ -1278,14 +1278,14 @@ func TestTheDeclarationHasNoSubmitModuleAndListsTheChangeKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := contracts.CheckDescription(b); err != nil {
-		t.Errorf("the contract refuses the declared description: %v", err)
+		t.Errorf("CheckDescription refuses the declared description: %v", err)
 	}
 	source["change_nouns"].(map[string]any)["merge-request"] = map[string]any{"one": "merge request", "other": "merge requests"}
 	if b, err = json.Marshal(description); err != nil {
 		t.Fatal(err)
 	}
 	if err := contracts.CheckDescription(b); err == nil || !strings.Contains(err.Error(), `"merge-request"`) {
-		t.Errorf("the contract takes nouns for merge-request, which change_kinds does not list: %v", err)
+		t.Errorf("CheckDescription takes nouns for merge-request, which change_kinds does not list: %v", err)
 	}
 }
 

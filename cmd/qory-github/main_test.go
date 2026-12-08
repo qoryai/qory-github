@@ -459,10 +459,10 @@ func TestDescribeLeavesTheSourceRoleOutWithoutFactory(t *testing.T) {
 // repository and repositories, comments, true, change_kinds, pull-request, change_nouns,
 // pull request and pull requests for pull-request, targets, true, secrets, the four the
 // adapter stores in Qory Apiary, credential_scope, apply, and guide, with steps for setup
-// and for connect in plain text, and that the contract's schema, as conformance compiles
-// it, checks that role:
-// the description without any one member the contract requires, or with a member the
-// schema refuses, does not conform.
+// and for connect in plain text, and that the contract's schema and the contract's
+// reader, as conformance runs them, check that role: the description without any one
+// member the contract requires, or with a member the contract's schema or the contract's
+// reader refuses, does not conform.
 func TestDescribeHasASourceRoleTheContractAccepts(t *testing.T) {
 	t.Setenv("QORY_FEATURES", "factory")
 	var out, errs bytes.Buffer
