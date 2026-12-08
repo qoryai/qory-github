@@ -86,6 +86,28 @@ func TestAPersonsPullRequestOpenedIsSentAndWatched(t *testing.T) {
 	}
 }
 
+// TestAPersonsPullRequestFromAForkHasNoWritePath delivers opened for dana's pull request
+// from a fork, whose branch has the same name as a branch of the repository: changes
+// seen has it with no write_path, and the record watches it with no head branch.
+func TestAPersonsPullRequestFromAForkHasNoWritePath(t *testing.T) {
+	w := newWatchWired(t)
+	linkCollection(w.st, widgetsRef)
+	p := personPull()
+	p.headRepo = "dana/widgets"
+	w.gh.mu.Lock()
+	w.gh.pulls = append(w.gh.pulls, p)
+	w.gh.mu.Unlock()
+	w.fake(func(f *watchFake) { f.tips["main"] = sha(6) })
+	w.deliverDone(t, "pull_request", guidOf(1), pullEvent("opened", 3))
+	seen := w.changesSeen(t)
+	if len(seen) != 1 || len(seen[0].Changes) != 1 || seen[0].Changes[0].WritePath != "" || seen[0].Changes[0].Texts[0] != "shop-12-delivery-date" {
+		t.Fatalf("changes seen %+v", seen)
+	}
+	if d := watchedDraftOf(t, w.st, widgetsRef, 3); d.byRun() || d.HeadBranch != "" || d.BaseBranch != "main" {
+		t.Errorf("the record %+v", d)
+	}
+}
+
 // TestThePullRequestOfTheAppIsSentAndNotWatchedAsAPersons delivers opened for a pull
 // request the App's bot opened before serve recorded it: changes seen has it, and the
 // record does not watch it, so its events never name it by change_ref.

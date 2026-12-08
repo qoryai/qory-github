@@ -267,6 +267,27 @@ func TestListSeenSendsWritePathOfEachPullRequest(t *testing.T) {
 	}
 }
 
+// TestListSeenSkipsOnlyAPullRequestWhoseHeadRepositoryIdIsNotOne lists three pull
+// requests, the second with a head repository's id that is not one: the other two are
+// sent, the second is skipped, and the listing does not say it is complete.
+func TestListSeenSkipsOnlyAPullRequestWhoseHeadRepositoryIdIsNotOne(t *testing.T) {
+	bad := seenPullJSON(2, "Two")
+	bad["headRepository"] = map[string]any{"fullDatabaseId": "seven"}
+	f := &fakeSeenAPI{pulls: []map[string]any{seenPullJSON(1, "One"), bad, seenPullJSON(3, "Three")}}
+	var parts []contracts.ChangesSeen
+	var skipped []int
+	open, err := seenOn(t, f, time.Now()).ListSeen(context.Background(), 7, "qory", func(_ context.Context, req contracts.ChangesSeen, _ []SeenPull) error {
+		parts = append(parts, req)
+		return nil
+	}, func(n int, _ string) { skipped = append(skipped, n) })
+	if err != nil || len(parts) != 1 || parts[0].Listing.Complete || len(parts[0].Changes) != 2 || !slices.Equal(skipped, []int{2}) || len(open) != 3 {
+		t.Fatalf("err %v, parts %+v, skipped %v, open %d", err, parts, skipped, len(open))
+	}
+	if parts[0].Changes[0].Ref != "#1" || parts[0].Changes[1].Ref != "#3" {
+		t.Errorf("changes %+v", parts[0].Changes)
+	}
+}
+
 // TestListSeenThatFailsSaysNoPartComplete keeps the first part and returns the error of
 // the second page.
 func TestListSeenThatFailsSaysNoPartComplete(t *testing.T) {
@@ -312,8 +333,9 @@ func TestSeenPullReadsOnePullRequestAndWhoOpenedIt(t *testing.T) {
 // TestSeenPullSendsTheHeadBranchAsWritePathInTheSameRepository sends write_path only
 // when GitHub returns the head repository with the pull request's repository's id and
 // the branch fits the contract; a fork, a head repository GitHub returns as null, or
-// one the token may not read sends none. Another error there, or an id that is not one,
-// fails the read. Each body sent fits the schema of POST /v1/changes-seen.
+// one the token may not read (FORBIDDEN or NOT_FOUND) sends none. Another error there
+// fails the read, and an id that is not one skips the pull request. Each body sent fits
+// the schema of POST /v1/changes-seen.
 func TestSeenPullSendsTheHeadBranchAsWritePathInTheSameRepository(t *testing.T) {
 	schema, err := contracts.CompileClosed("changes-seen.schema.json")
 	if err != nil {
@@ -321,13 +343,14 @@ func TestSeenPullSendsTheHeadBranchAsWritePathInTheSameRepository(t *testing.T) 
 	}
 	long := strings.Repeat("b", 255)
 	for _, c := range []struct {
-		name   string
-		head   any
-		branch string
-		errs   []any
-		want   string
-		fork   bool
-		fails  bool
+		name    string
+		head    any
+		branch  string
+		errs    []any
+		want    string
+		fork    bool
+		fails   bool
+		skipped bool
 	}{
 		{name: "same repository", head: map[string]any{"fullDatabaseId": "7"}, branch: "topic-5", want: "topic-5"},
 		{name: "255 characters", head: map[string]any{"fullDatabaseId": "7"}, branch: long, want: long},
@@ -340,9 +363,11 @@ func TestSeenPullSendsTheHeadBranchAsWritePathInTheSameRepository(t *testing.T) 
 		{name: "head repository's id null", head: map[string]any{"fullDatabaseId": nil}, branch: "topic-5", fork: true},
 		{name: "head repository not readable", head: nil, branch: "topic-5", fork: true,
 			errs: []any{map[string]any{"type": "FORBIDDEN", "message": "Resource not accessible by integration", "path": []any{"repository", "pullRequest", "headRepository"}}}},
+		{name: "head repository not found", head: nil, branch: "topic-5", fork: true,
+			errs: []any{map[string]any{"type": "NOT_FOUND", "message": "Could not resolve to a Repository.", "path": []any{"repository", "pullRequest", "headRepository"}}}},
 		{name: "another error at the head repository", head: nil, branch: "topic-5", fails: true,
 			errs: []any{map[string]any{"type": "INTERNAL", "message": "Something went wrong", "path": []any{"repository", "pullRequest", "headRepository"}}}},
-		{name: "head repository's id not one", head: map[string]any{"fullDatabaseId": 7}, branch: "topic-5", fails: true},
+		{name: "head repository's id not one", head: map[string]any{"fullDatabaseId": 7}, branch: "topic-5", fork: true, skipped: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := seenPullJSON(5, "Five")
@@ -359,7 +384,7 @@ func TestSeenPullSendsTheHeadBranchAsWritePathInTheSameRepository(t *testing.T) 
 				}
 				return
 			}
-			if err != nil || got.Skip != "" {
+			if err != nil || (got.Skip != "") != c.skipped {
 				t.Fatalf("err %v, skip %q", err, got.Skip)
 			}
 			if got.Change.WritePath != c.want || got.Fork != c.fork {

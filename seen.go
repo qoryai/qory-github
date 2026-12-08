@@ -404,8 +404,9 @@ func (w Watch) graphql(ctx context.Context, what, query string, vars map[string]
 // seenPullOf is the pull request g of the repository whose id is repository as
 // [SeenPull] has it. Its head branch is in that repository when GitHub returns the head
 // repository with that id; a head repository GitHub returns as null, or with a null id,
-// is another, which serve cannot reach. A head repository's id that is not one fails the
-// read, so a change is never sent without its write_path by mistake.
+// is another, which serve cannot reach. A head repository's id that is not one skips the
+// pull request, see [SeenPull.Skip], so a change is never sent without its write_path by
+// mistake; the other pull requests of a listing are still sent.
 func seenPullOf(g gqlSeenPull, repository int64, slug string) (SeenPull, error) {
 	state := "open"
 	switch g.State {
@@ -441,15 +442,16 @@ func seenPullOf(g gqlSeenPull, repository int64, slug string) (SeenPull, error) 
 			messages = append(messages, n.Commit.Message)
 		}
 	}
-	fork := true
+	fork, badHead := true, false
 	if h := g.HeadRepository; h != nil && len(h.FullDatabaseID) > 0 && string(h.FullDatabaseID) != "null" {
 		id, ok := fullDatabaseID(h.FullDatabaseID)
-		if !ok {
-			return SeenPull{}, errors.New("GitHub's answer has a pull request whose head repository has an id that is not one")
-		}
-		fork = id != repository
+		badHead = !ok
+		fork = !ok || id != repository
 	}
 	ch, skip := seenChange(g.Number, g.URL, g.Title, g.Body, g.HeadRefName, messages, closing)
+	if badHead && skip == "" {
+		skip = "GitHub's answer has a head repository whose id is not one"
+	}
 	if !fork {
 		ch.WritePath = writePath(g.HeadRefName)
 	}
