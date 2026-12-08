@@ -45,9 +45,20 @@ type Adapter struct {
 	// Log takes what is skipped or failed; nil logs nothing.
 	Log *slog.Logger
 
+	// events is the outbox of work item events that serve made, see [outbox.applyWatch],
+	// nil when the adapter sends none: the handlers of the pull requests serve watches
+	// then read and queue nothing.
+	events *outbox
+	// rechecks are the pull requests read again in memory, see [Adapter.recheckSoon].
+	rechecks rechecks
+
 	mu     sync.Mutex
 	pacers map[int64]*github.Pacer
 	tokens map[string]github.InstallationToken
+	// watchTokens are the tokens that read the pull requests serve watches, see
+	// [Adapter.watchToken], kept as tokens are, and watchMint mints them.
+	watchTokens map[string]github.WatchToken
+	watchMint   *github.WatchTokens
 	// gens are the installations' token generations, see [Adapter.generation], which
 	// [Adapter.forgetTokens] moves on and [Adapter.forgetInstallation] forgets: a token
 	// minted across either is used and not kept. genSeq is the last generation given,
@@ -115,10 +126,11 @@ func (a *Adapter) log() *slog.Logger {
 }
 
 // Register registers the adapter's handlers: installation, installation_repositories,
-// issues, issue_comment, repository and push. workflow_run and pull_request have none,
-// so their deliveries are not kept, see [Receiver.Handlers]. Each delivery that
-// names a repository, whatever its event, is a sign for the pull rounds, see
-// [Adapter.delivered].
+// issues, issue_comment, repository, push, and for the pull requests serve watches,
+// pull_request, pull_request_review, pull_request_review_comment, check_suite and
+// status. workflow_run has none, so its deliveries are not kept, see
+// [Receiver.Handlers]. Each delivery that names a repository, whatever its event, is a
+// sign for the pull rounds, see [Adapter.delivered].
 func (a *Adapter) Register(hs *Handlers) {
 	hs.HandleFunc("installation", a.linked(a.installation))
 	hs.HandleFunc("installation_repositories", a.linked(a.installationRepositories))
@@ -126,6 +138,11 @@ func (a *Adapter) Register(hs *Handlers) {
 	hs.HandleFunc("issue_comment", a.linked(a.issueComment))
 	hs.HandleFunc("repository", a.linked(a.repository))
 	hs.HandleFunc("push", a.linked(a.push))
+	hs.HandleFunc("pull_request", a.linked(a.pullRequest))
+	hs.HandleFunc("pull_request_review", a.linked(a.pullRequestReview))
+	hs.HandleFunc("pull_request_review_comment", a.linked(a.pullRequestReviewComment))
+	hs.HandleFunc("check_suite", a.linked(a.commitChecks))
+	hs.HandleFunc("status", a.linked(a.commitChecks))
 	hs.handleSeen(a.delivered)
 }
 
@@ -285,6 +302,11 @@ func (a *Adapter) forgetTokensLocked(installation int64) {
 	for key := range a.tokens {
 		if strings.HasPrefix(key, prefix) {
 			delete(a.tokens, key)
+		}
+	}
+	for key := range a.watchTokens {
+		if strings.HasPrefix(key, prefix) {
+			delete(a.watchTokens, key)
 		}
 	}
 }
@@ -1279,10 +1301,8 @@ func (a *Adapter) dropRepository(ctx context.Context, ref string, installation i
 	if err := dropReach(a.Store, ref, installation); err != nil {
 		return false, err
 	}
-	for _, ns := range repositoryRecords {
-		if err := a.Store.Delete(ns, collectionKey(ref)); err != nil {
-			return false, err
-		}
+	if err := dropRepositoryRecords(a.Store, ref); err != nil {
+		return false, err
 	}
 	if _, err := unlinkSince(a.Store, ref, began); err != nil {
 		return false, err
@@ -1402,8 +1422,22 @@ func (a *Adapter) confirmGone(ctx context.Context, installation, id int64, liste
 	return !listed.ids[id], nil
 }
 
-// push handles the push event of a linked installation: a push to the default branch,
-// whose ref is refs/heads/ and the repository's default_branch, of a repository whose
+// push handles the push event of a linked installation: what it does for a branch that
+// pull requests serve watches go into, see [Adapter.pushWatched], and what it does for
+// the default branch, see [Adapter.pushEnvironment]. Both run whatever the other
+// returns, and the first error is returned: a retry runs both again, which changes
+// nothing that is done.
+func (a *Adapter) push(ctx context.Context, d Delivery) error {
+	err := a.pushWatched(ctx, d)
+	if envErr := a.pushEnvironment(ctx, d); err == nil {
+		err = envErr
+	}
+	return err
+}
+
+// pushEnvironment handles the push event of a linked installation: a push to the
+// default branch, whose ref is refs/heads/ and the repository's default_branch, of a
+// repository whose
 // collection is linked and which the store holds as the installation's, see [reachOf],
 // reads the repository's environment_ref, as a listing reads it, see
 // [github.Lister.ReadEnvironmentRef], with the listing's token; when it is not the one
@@ -1412,7 +1446,7 @@ func (a *Adapter) confirmGone(ctx context.Context, installation, id int64, liste
 // one that deletes its ref, and one of a repository whose collection is not linked
 // change nothing. A read that fails is logged, throttled as [Adapter.logCut] is, and
 // changes nothing: the next listing, the pull round's among them, reads it again.
-func (a *Adapter) push(ctx context.Context, d Delivery) error {
+func (a *Adapter) pushEnvironment(ctx context.Context, d Delivery) error {
 	var ev struct {
 		Ref        string `json:"ref"`
 		Deleted    bool   `json:"deleted"`
@@ -1537,9 +1571,13 @@ func (a *Adapter) issues(ctx context.Context, d Delivery) error {
 	return a.send(ctx, t)
 }
 
-// issueComment handles the issue_comment event, as [github.IssueCommentWebhook] makes
-// it, as [Adapter.issues] does.
+// issueComment handles the issue_comment event: a comment on a pull request as
+// [Adapter.issueCommentOnPull] does, and a comment on an issue as
+// [github.IssueCommentWebhook] makes it, as [Adapter.issues] does.
 func (a *Adapter) issueComment(ctx context.Context, d Delivery) error {
+	if onPull, err := a.issueCommentOnPull(d); onPull {
+		return err
+	}
 	t, err := github.IssueCommentWebhook(d.Body, a.Slug)
 	if err != nil {
 		return Permanent(err)

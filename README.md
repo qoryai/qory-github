@@ -171,6 +171,46 @@ A token never gets more than the App has. The App `setup` creates has contents a
 requests `write` and metadata `read`. For more, for example `issues`, change the App's
 permissions on GitHub and accept the change on the installation.
 
+## An App made on an earlier setup page
+
+If you made the App on the setup page of `qory-github-server serve`, and the App has no
+**Commit statuses** permission or still has the **Administration** permission, change the
+App's permissions and events. `qory-github-server serve` needs Commit statuses and four
+events for the
+[events about the pull requests of a change request](#events-about-the-pull-requests-of-a-change-request).
+
+1. Open the App's settings on GitHub. For an App of your account, go to **Settings >
+   Developer settings > GitHub Apps** and click **Edit** next to the App. For an App of
+   an organization, go to **Your organizations**, open the organization's **Settings >
+   Developer settings > GitHub Apps** and click **Edit** next to the App.
+2. Click **Permissions & events**.
+3. Under **Repository permissions**, set **Commit statuses** to **Read-only**. Set it
+   before the events: GitHub shows the event Status only when the App has this
+   permission. Then set **Administration** to **No access**: `qory-github-server serve`
+   does not use it.
+4. Under **Subscribe to events**, tick **Check suite**, **Status**, **Pull request
+   review** and **Pull request review comment**.
+5. Click **Save changes**.
+
+GitHub removes Administration when you save. It asks the owner of each installation to
+[approve Commit statuses](https://docs.github.com/en/apps/using-github-apps/approving-updated-permissions-for-a-github-app):
+the user, for an installation on a user account, or the owners of the organization.
+Until that owner approves Commit statuses, the App keeps working on the installation,
+and `qory-github-server serve` reads no commit status there.
+
+`qory-github-server serve` uses the permission and the events for the pull requests of a
+change request:
+
+- Commit statuses, `read`: to read the commit statuses of a pull request's newest commit
+  and of its base branch's newest commit.
+- Check suite: to read the checks of a pull request and of its base branch again when
+  the checks on a commit complete.
+- Status: to read the checks of a pull request and of its base branch again when a commit
+  status changes.
+- Pull request review: to send each review submitted on a pull request to Qory Apiary.
+- Pull request review comment: to send each new comment on the lines of a pull request's
+  changes to Qory Apiary.
+
 ## What the token reaches
 
 This section describes the token that the command `qory-github credential` returns. For
@@ -464,6 +504,82 @@ header and no address with a password.
 | `too_long` | The run's title or description is over 256 or 20000 characters, or the description of the pull request would pass 65536 characters, or GitHub's 422 says a text is too long. The fix names the text to shorten. |
 | `refused` | The entry's `change_kind` is not `pull-request`, or its `must_understand` lists a pointer that the adapter does not define or is not a list of JSON Pointers, or its `data` breaks a rule of the kind, or its `title` has a character that the title rule stops or no character that is not a space, U+200C or U+200D, or its `text` has a marker line, or GitHub's 422 says the head branch or the base branch does not exist (the fix is to push the branch again, or to create the base branch), or GitHub returned 400, or 422 for any other cause than a length limit (a 422 for a draft in a repository that cannot have draft pull requests is not refused: the adapter opens a ready pull request), or another 4xx status that a retry does not change, also from the lookup of the installation, or an answer that arrived but cannot be used (it is no JSON of the documented shape, or it is larger than the limit), or an error that is neither an answer nor a failure to reach GitHub, or a 422 that says a pull request exists when none is found, after the retries ended: the same request fails again. The `detail` has GitHub's status and message, except for a `must_understand` that the adapter cannot meet: that `detail` starts with the fix, has the pointer when there is one, and has no GitHub status or message. |
 | `unreachable` | GitHub timed out, did not connect, closed the connection while its answer was read, was busy, rate limited or returned 5xx for a day. Each entry is reported by the last error of its tries. |
+
+### Events about the pull requests of a change request
+
+`qory-github-server serve` tells Qory Apiary when a pull request of a change request
+needs attention, and when that ends. The adapter watches each pull request that it
+opened or updated from a `change_request` entry, and the base branch that the pull
+request goes into. It sends Qory Apiary a work item event about each: a signed
+`POST /v1/work-item-events`.
+It never brings a pull request's branch up to date with its base branch, never merges a
+pull request, and starts no run.
+
+| Kind | Sent when | Ended when |
+|---|---|---|
+| `change.conflicted` | The pull request has merge conflicts with its base branch. | The conflicts are gone, or the pull request is merged or closed. |
+| `change.out_of_date` | The pull request is behind its base branch. | The pull request is up to date, merged or closed. |
+| `change.checks_failed` | A check failed on the pull request's newest commit. | The checks pass, the pull request gets new commits, or the pull request is merged or closed. |
+| `change.base_failed` | A check failed on the newest commit of the base branch. | The checks on the base branch's newest commit pass. |
+| `change.review_commented` | Someone comments on the pull request or submits a review. | Never: each comment is one event. |
+
+- Each event has a summary, one line that a person reads in Qory Apiary, such as "The
+  pull request is 3 commits behind main." An event that ends is sent again with the
+  state `cleared` and a summary such as "The pull request was merged."
+- When the pull request or its base branch gets new commits, the adapter ends the event
+  about the old commits, and sends a new event when the condition holds for the new
+  commits. For `change.base_failed`, the event about the old commit stays open until
+  the checks on the new commit finish. If the new commit has no checks, the event stays
+  open until the checks of a later commit finish.
+- Right after the adapter opens or updates a pull request, it reads the pull request
+  once to learn whether the pull request has merge conflicts. While GitHub has not yet
+  worked out whether the pull request has merge conflicts, `change.conflicted` does not
+  change, and the adapter reads the pull request again after 10 seconds, 30 seconds, 90
+  seconds and 5 minutes, then every 15 minutes until GitHub has the result.
+- A check fails when a check run ends as `failure` or `timed_out`, or a commit status is
+  `failure` or `error`. A cancelled, skipped or neutral check run is not a failure.
+- The adapter sends each comment in the pull request's conversation, each comment on a
+  line of its changes, and each review submitted on it, from people and bots alike. A
+  review with no text is sent only when it approves or requests changes. The event has
+  the comment's text, its author's GitHub login and a link to the comment. An edited or
+  deleted comment sends nothing.
+- The description of the adapter lists the five kinds in `roles.source.event_kinds`,
+  each with the line that Qory Apiary shows for it.
+
+The adapter sends an event when a webhook from GitHub shows a change. It also checks
+each pull request and base branch again once per sync interval (the periodic check), so
+an event whose webhook did not arrive is sent at the next periodic check. The sync
+interval is 3600 seconds unless Qory Apiary sets another, from 900 to 86400 seconds.
+
+The adapter checks a pull request from the first `change_request` entry that it applies
+to it, whether the entry opened, updated or kept the pull request. A pull request that an
+earlier `qory-github-server` opened is checked once the next entry for it is applied.
+
+The adapter needs the permission Commit statuses: read and the events Check suite,
+Status, Pull request review and Pull request review comment. The setup page of an
+earlier `qory-github-server serve` did not give them to the App. An App made on the
+setup page of this `qory-github-server serve` has them all. To add them to
+an App made earlier, follow
+[An App made on an earlier setup page](#an-app-made-on-an-earlier-setup-page).
+On an installation that has not approved Commit statuses, the adapter reads check runs
+alone, so a failed commit status sends no event there, and it logs that once a day.
+
+The adapter records an event as sent only once Qory Apiary takes it. Until then:
+
+- If Qory Apiary does not support work item events yet, its endpoint returns 404. The
+  adapter drops the event, and logs at most once a day that Qory Apiary does not support
+  work item events yet. After Qory Apiary is upgraded, the next periodic check sends what
+  Qory Apiary missed: each condition that holds, the end of each condition that Qory
+  Apiary has open, and each comment made after the newest comment that Qory Apiary took.
+- If Qory Apiary cannot be reached, or returns a failure that may pass, such as a 5xx
+  status, the adapter sends the event again, with waits from 2 seconds that double to 5
+  minutes. It drops the event when a try fails 24 hours after the event was queued, and
+  the next periodic check sends it again. While Qory Apiary reports the connection as
+  suspended, the adapter sends the event again with no 24-hour limit. Events that wait
+  are kept across a restart of `qory-github-server serve`.
+- If Qory Apiary returns an error that says the event is not valid, such as 400, the
+  adapter drops the event, and the log has its kind and key. The adapter does not send
+  an event with the same key again, so a comment in such an event is not sent again.
 
 ### Token expiry
 

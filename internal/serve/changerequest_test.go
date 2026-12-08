@@ -1212,10 +1212,11 @@ func TestAPullRequestCallAnswered401DropsTheTokens(t *testing.T) {
 	}
 }
 
-// TestTheDeclarationHasNoSubmitModuleAndListsTheChangeKind: the start-up body, checked
+// TestTheDeclarationHasNoSubmitModuleAndListsTheKinds: the start-up body, checked
 // against the contract's adapter.schema.json, has no submit_module, and the source role
-// of its description lists the change kind pull-request.
-func TestTheDeclarationHasNoSubmitModuleAndListsTheChangeKind(t *testing.T) {
+// of its description lists the change kind pull-request and the five kinds of work item
+// event the adapter sends, in the order description.json has them.
+func TestTheDeclarationHasNoSubmitModuleAndListsTheKinds(t *testing.T) {
 	access := newKey(t)
 	apiary := newFakeApiary(t, access)
 	if err := apiary.client(access).Declare(context.Background(), "https://qory-github.example.com", ""); err != nil {
@@ -1232,6 +1233,16 @@ func TestTheDeclarationHasNoSubmitModuleAndListsTheChangeKind(t *testing.T) {
 	source := declared[0].body["description"].(map[string]any)["roles"].(map[string]any)["source"].(map[string]any)
 	if got := fmt.Sprint(source["change_kinds"]); got != "["+github.ChangeKindPullRequest+"]" || source["submissions"] != nil {
 		t.Errorf("the source role is %v", source)
+	}
+	var kinds []string
+	events, _ := source["event_kinds"].([]any)
+	for _, e := range events {
+		kind, _ := e.(map[string]any)["kind"].(string)
+		kinds = append(kinds, kind)
+	}
+	want := []string{contracts.EventChangeConflicted, contracts.EventChangeOutOfDate, contracts.EventChangeChecksFailed, contracts.EventChangeBaseFailed, contracts.EventChangeReviewCommented}
+	if !slices.Equal(kinds, want) {
+		t.Errorf("the source role's event_kinds list the kinds %v, want %v", kinds, want)
 	}
 }
 

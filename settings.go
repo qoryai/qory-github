@@ -81,6 +81,10 @@ type SourceRole struct {
 	// draft pull request with the address of each commit, so Qory Apiary writes a
 	// change_request entry of that kind to the change feed for each target it stores.
 	ChangeKinds []string `json:"change_kinds,omitempty"`
+	// EventKinds are the kinds of work item event the adapter sends Qory Apiary, POST
+	// /v1/work-item-events, about a pull request it opened and about its base branch, each
+	// with the line Qory Apiary shows for it.
+	EventKinds []EventKind `json:"event_kinds,omitempty"`
 	// Targets is true: a repository can be the target of a run, the place where the
 	// run's changes go, so Qory Apiary offers the repositories as targets.
 	Targets    bool       `json:"targets,omitempty"`
@@ -113,6 +117,13 @@ type SourceRole struct {
 type Noun struct {
 	One   string `json:"one"`
 	Other string `json:"other"`
+}
+
+// EventKind is one kind of work item event the adapter sends, Kind, such as
+// change.conflicted, with Label, the line Qory Apiary shows for it, as plain text.
+type EventKind struct {
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
 }
 
 // SourceStep is the one step that prepares the source side: the command a person runs,

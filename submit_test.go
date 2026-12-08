@@ -627,3 +627,32 @@ func TestAReadyPullRequestThatGetsTheDraftRefusalIsRefusedAfterOneRequest(t *tes
 		t.Errorf("the requests to open are %v", posted)
 	}
 }
+
+// TestSubmitDraftReturnsTheHeadCommitGitHubAnswers: the head commit in GitHub's answer,
+// to the request that opens the pull request or to the read of one that is kept, is the
+// result's HeadSHA; an answer with no commit's id there leaves it empty.
+func TestSubmitDraftReturnsTheHeadCommitGitHubAnswers(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	for _, c := range []struct{ head, want string }{{`{"ref":"qory/wi_1","sha":"` + sha + `"}`, sha}, {`{"ref":"qory/wi_1","sha":"main"}`, ""}, {`{"ref":"qory/wi_1"}`, ""}} {
+		res, _, err := postedDrafts(t, false, func(bool) (int, string) {
+			return 201, `{"number":7,"html_url":"https://github.com/acme/widgets/pull/7","state":"open","title":"T","head":` + c.head + `}`
+		})
+		if err != nil || res.HeadSHA != c.want {
+			t.Errorf("opened, head %s: %+v, %v", c.head, res, err)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/repos/acme/widgets/pulls/7" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write([]byte(`{"number":7,"html_url":"https://github.com/acme/widgets/pull/7","state":"closed","merged":true,"title":"T","head":{"ref":"qory/wi_1","sha":"` + sha + `","repo":{"full_name":"acme/widgets"}}}`))
+	}))
+	defer srv.Close()
+	d := Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D", Number: 7}
+	res, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, "tok", d)
+	if err != nil || res.Action != DraftKept || res.HeadSHA != sha {
+		t.Errorf("kept: %+v, %v", res, err)
+	}
+}

@@ -89,7 +89,7 @@ func newWired(t *testing.T, dir string) *wired {
 	hs := &Handlers{}
 	w.adapter.Register(hs)
 	worker := &Worker{Store: st, Handlers: hs, Log: logger, Attempts: 3, Backoff: func(int) time.Duration { return time.Millisecond }}
-	rc := &Receiver{Secret: []byte(secret), Store: st, Log: logger, Stored: worker.Notify, Handlers: hs, Linked: func(id int64) (bool, error) { return Linked(st, id) }}
+	rc := &Receiver{Secret: []byte(secret), Store: st, Log: logger, Stored: worker.Notify, Handlers: hs, Linked: func(id int64) (bool, error) { return Linked(st, id) }, Wanted: w.adapter.wanted}
 	w.adapter.endSleep = func(ctx context.Context, _ time.Duration) error {
 		<-ctx.Done()
 		return ctx.Err()
@@ -97,6 +97,7 @@ func newWired(t *testing.T, dir string) *wired {
 	worker.Start()
 	t.Cleanup(func() { worker.Stop(5 * time.Second) })
 	t.Cleanup(w.adapter.stopEnds)
+	t.Cleanup(w.adapter.stopRechecks)
 	w.mux = rc.Mux()
 	w.feed = &feed{apiary: w.client, adapter: w.adapter, store: st, publicURL: "https://qory-github.example.com", log: logger}
 	return w
@@ -788,7 +789,7 @@ func TestAReadInFlightAcrossAnInstallationsDeletionIsNotKept(t *testing.T) {
 }
 
 // TestDeliveriesOfAnEventWithoutAHandlerAreNotKept posts many deliveries of
-// pull_request and workflow_run, and one of an event GitHub may add, which no handler
+// deployment and workflow_run, and one of an event GitHub may add, which no handler
 // takes: each is answered 202, as a delivery kept is, and logged unhandled, and the
 // store keeps none of them, so the next delivery kept is the first.
 func TestDeliveriesOfAnEventWithoutAHandlerAreNotKept(t *testing.T) {
@@ -797,7 +798,7 @@ func TestDeliveriesOfAnEventWithoutAHandlerAreNotKept(t *testing.T) {
 	body := `{"action":"opened","installation":{"id":42},"repository":{"full_name":"acme/widgets"}}`
 	var guids []string
 	for i := range 200 {
-		event := []string{"pull_request", "workflow_run"}[i%2]
+		event := []string{"deployment", "workflow_run"}[i%2]
 		if i == 199 {
 			event = "some_future_event"
 		}

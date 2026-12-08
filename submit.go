@@ -190,10 +190,12 @@ type Draft struct {
 
 // DraftResult is the pull request after [Client.SubmitDraft]: its number, address, title
 // and state, one of the DraftState constants, and what SubmitDraft did, one of
-// [DraftOpened], [DraftUpdated] and [DraftKept].
+// [DraftOpened], [DraftUpdated] and [DraftKept]. HeadSHA is the head commit in GitHub's
+// answer, empty when the answer has none that is a commit's id.
 type DraftResult struct {
 	Number                    int
 	URL, Title, State, Action string
+	HeadSHA                   string
 }
 
 // SubmitRefused is the error of a draft that a retry cannot open or update, since the
@@ -305,6 +307,7 @@ type ghPull struct {
 	Body     *string `json:"body"`
 	Head     struct {
 		Ref  string `json:"ref"`
+		SHA  string `json:"sha"`
 		Repo *struct {
 			FullName string `json:"full_name"`
 		} `json:"repo"`
@@ -565,7 +568,7 @@ func (c Client) openPull(ctx context.Context, p *Pacer, tok string, d Draft) (Dr
 // updatePull changes the title and the description of an open or draft pull request, or
 // nothing for a closed or merged one, or when they stay as they are.
 func (c Client) updatePull(ctx context.Context, p *Pacer, tok string, d Draft, found ghPull) (DraftResult, error) {
-	kept := DraftResult{Number: found.Number, URL: found.HTMLURL, Title: found.Title, State: found.state(), Action: DraftKept}
+	kept := DraftResult{Number: found.Number, URL: found.HTMLURL, Title: found.Title, State: found.state(), Action: DraftKept, HeadSHA: found.headSHA()}
 	if kept.State == DraftStateClosed || kept.State == DraftStateMerged {
 		return kept, nil
 	}
@@ -608,7 +611,16 @@ func resultOf(a *apiReply, what, action string) (DraftResult, error) {
 	if got.Number <= 0 || got.HTMLURL == "" {
 		return DraftResult{}, unreadable(a.status, what, errors.New("it has no number or address"))
 	}
-	return DraftResult{Number: got.Number, URL: got.HTMLURL, Title: got.Title, State: got.state(), Action: action}, nil
+	return DraftResult{Number: got.Number, URL: got.HTMLURL, Title: got.Title, State: got.state(), Action: action, HeadSHA: got.headSHA()}, nil
+}
+
+// headSHA is the pull request's head commit, or "" when GitHub's answer has none that is
+// a commit's id.
+func (p ghPull) headSHA() string {
+	if !shaShape.MatchString(p.Head.SHA) {
+		return ""
+	}
+	return p.Head.SHA
 }
 
 // submitFailed is the error for an answer to a step of [Client.SubmitDraft] whose status

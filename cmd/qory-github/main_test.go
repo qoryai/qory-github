@@ -29,6 +29,7 @@ import (
 	"unicode"
 
 	"github.com/qoryai/integrations/conformance"
+	"github.com/qoryai/integrations/contracts"
 	"github.com/qoryai/qory-github"
 	"github.com/qoryai/qory-github/internal/ownerfile"
 	"gopkg.in/yaml.v3"
@@ -456,8 +457,10 @@ func TestDescribeLeavesTheSourceRoleOutWithoutFactory(t *testing.T) {
 // TestDescribeHasASourceRoleTheContractAccepts pins that describe, where QORY_FEATURES
 // names factory, names the source role, qory-github-server, with every member the
 // integration contract requires, item_noun, issue and issues, collection_noun,
-// repository and repositories, comments, true, change_kinds, pull-request, targets, true, secrets, the four the
-// adapter stores in Qory Apiary, credential_scope, apply, and guide, with steps for setup
+// repository and repositories, comments, true, change_kinds, pull-request, event_kinds,
+// the five kinds of work item event the adapter sends, each with its label, targets,
+// true, secrets, the four the adapter stores in Qory Apiary, credential_scope, apply,
+// and guide, with steps for setup
 // and for connect in plain text, and that the contract's schema, as conformance compiles
 // it, checks that role:
 // the description without any one member the contract requires, or with a member the
@@ -486,8 +489,8 @@ func TestDescribeHasASourceRoleTheContractAccepts(t *testing.T) {
 			t.Errorf("the source role has no %s", m)
 		}
 	}
-	if len(source) != len(members)+9 {
-		t.Errorf("the source role has %d members, want %d: %v", len(source), len(members)+9, source)
+	if len(source) != len(members)+10 {
+		t.Errorf("the source role has %d members, want %d: %v", len(source), len(members)+10, source)
 	}
 	guide, _ := source["guide"].(map[string]any)
 	for _, part := range []string{"setup", "connect"} {
@@ -517,6 +520,22 @@ func TestDescribeHasASourceRoleTheContractAccepts(t *testing.T) {
 	}
 	if got := fmt.Sprint(source["change_kinds"]); got != "["+github.ChangeKindPullRequest+"]" {
 		t.Errorf("the source role's change_kinds is %s, want pull-request: Qory Apiary writes a change_request entry of a listed kind for each target a run stores", got)
+	}
+	var events struct {
+		Roles github.Roles `json:"roles"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &events); err != nil {
+		t.Fatal(err)
+	}
+	wantEvents := []github.EventKind{
+		{Kind: contracts.EventChangeConflicted, Label: "When the pull request has merge conflicts"},
+		{Kind: contracts.EventChangeOutOfDate, Label: "When the pull request is behind its base branch"},
+		{Kind: contracts.EventChangeChecksFailed, Label: "When checks fail on the pull request"},
+		{Kind: contracts.EventChangeBaseFailed, Label: "When checks fail on the base branch"},
+		{Kind: contracts.EventChangeReviewCommented, Label: "When someone comments on or reviews the pull request"},
+	}
+	if got := events.Roles.Source.EventKinds; !slices.Equal(got, wantEvents) {
+		t.Errorf("the source role's event_kinds are %v, want %v: Qory Apiary refuses an event of a kind the list lacks, and shows each label", got, wantEvents)
 	}
 	if source["comments"] != true {
 		t.Errorf("the source role's comments is %v, want true: Qory Apiary writes a comment entry for each comment a person writes on a work item taken in from an issue", source["comments"])
@@ -572,6 +591,15 @@ func TestDescribeHasASourceRoleTheContractAccepts(t *testing.T) {
 		},
 		"a collection noun with an unknown member": func(s map[string]any) {
 			s["collection_noun"].(map[string]any)["few"] = "repos"
+		},
+		"no event kind in the list": func(s map[string]any) { s["event_kinds"] = []any{} },
+		"an event kind in capitals": func(s map[string]any) { s["event_kinds"].([]any)[0].(map[string]any)["kind"] = "Change.conflicted" },
+		"an event kind named twice": func(s map[string]any) {
+			s["event_kinds"].([]any)[1].(map[string]any)["kind"] = contracts.EventChangeConflicted
+		},
+		"an event kind without label": func(s map[string]any) { delete(s["event_kinds"].([]any)[0].(map[string]any), "label") },
+		"an event label of 101 characters": func(s map[string]any) {
+			s["event_kinds"].([]any)[0].(map[string]any)["label"] = strings.Repeat("a", 101)
 		},
 		"a secret name in capitals": func(s map[string]any) { s["secrets"] = []any{"App"} },
 		"a secret named twice":      func(s map[string]any) { s["secrets"] = []any{"app", "app"} },

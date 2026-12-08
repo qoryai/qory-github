@@ -108,6 +108,8 @@ type fakeApiary struct {
 	// unsigned, when set, sends a POST's answer, numbered as for refuse, with no
 	// signature when it returns true.
 	unsigned func(route string, n int) bool
+	// retryAfter, when set, is sent as Retry-After with each 429 to a POST.
+	retryAfter string
 	// refuseGet answers a GET of the feed, numbered from 1, when it returns a status
 	// other than 0. hold, when set, holds every GET of the feed until its request is
 	// cancelled, as Qory Apiary holds a read while nothing follows the cursor.
@@ -216,6 +218,7 @@ var bodySchemas = sync.OnceValue(func() map[string]*jsonschema.Schema {
 		routeSecrets:               "adapter-secrets.schema.json",
 		routeGrants:                "grant.schema.json",
 		routeGrantsEnd:             "grant-end.schema.json",
+		routeWorkItemEvents:        "work-item-events.schema.json",
 	} {
 		s, err := contracts.CompileClosed(name)
 		if err != nil {
@@ -390,7 +393,7 @@ func (f *fakeApiary) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusOK
 		body = f.page(r.URL.Query().Get("after"))
 	}
-	refuse, refuseGet, unsigned, grantsDown := f.refuse, f.refuseGet, f.unsigned, f.grantsDown
+	refuse, refuseGet, unsigned, grantsDown, retryAfter := f.refuse, f.refuseGet, f.unsigned, f.grantsDown, f.retryAfter
 	f.mu.Unlock()
 	// A start-up body's description counts once the body arrives, as Qory Apiary keeps
 	// it before it answers; a refusal puts the one before back.
@@ -434,6 +437,9 @@ func (f *fakeApiary) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if body != "" {
 		w.Header().Set("Content-Type", "application/json")
+	}
+	if status == http.StatusTooManyRequests && retryAfter != "" && r.Method == http.MethodPost {
+		w.Header().Set("Retry-After", retryAfter)
 	}
 	if status != http.StatusUnauthorized && (unsigned == nil || r.Method != http.MethodPost || !unsigned(r.URL.Path, n)) {
 		signer := f.server
@@ -828,6 +834,8 @@ type fakeGitHub struct {
 	// The pull requests of the repositories, and what a test may change of how the
 	// stand-in answers for them, see [pullStore].
 	pullStore
+	// What the stand-in answers to the reads of a watched pull request, see [watchFake].
+	watchFake
 
 	mu       sync.Mutex
 	repos    []string
@@ -1026,6 +1034,10 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer f.answered(f, r.Method+" "+r.URL.RequestURI(), b)
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if rest, ok := watchRoute(r.URL.Path); ok {
+		f.watchAPI(w, r, rest)
+		return
+	}
 	if repo, rest, ok := pullsRoute(r.URL.Path); ok {
 		f.pullsAPI(w, r, b, repo, rest)
 		return

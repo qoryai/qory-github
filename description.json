@@ -70,6 +70,13 @@
       "collection_noun": {"one": "repository", "other": "repositories"},
       "comments": true,
       "change_kinds": ["pull-request"],
+      "event_kinds": [
+        {"kind": "change.conflicted", "label": "When the pull request has merge conflicts"},
+        {"kind": "change.out_of_date", "label": "When the pull request is behind its base branch"},
+        {"kind": "change.checks_failed", "label": "When checks fail on the pull request"},
+        {"kind": "change.base_failed", "label": "When checks fail on the base branch"},
+        {"kind": "change.review_commented", "label": "When someone comments on or reviews the pull request"}
+      ],
       "targets": true,
       "program": "qory-github-server",
       "setup": {

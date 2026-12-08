@@ -269,6 +269,14 @@ func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, u
 	default:
 		return contracts.ChangesSubmitted{}, fmt.Errorf("%w%s", err, where)
 	}
+	if err := watchDraft(a.Store, a.clock(), ch, installation, data, got); err != nil {
+		return contracts.ChangesSubmitted{}, fmt.Errorf("%w%s", err, where)
+	}
+	if a.events != nil {
+		// Read beside the feed, so a conflict or an out-of-date head that the pull
+		// request has as it opens is seen before the periodic check.
+		a.readSoon(watchRepo{installation: installation, id: id, ref: ch.Target.Collection, repo: repo}, got.Number)
+	}
 	result.Draft = &replyDraft{Number: int64(got.Number), Title: replyTitle(got.Title, ch.Title), State: got.State}
 	reply.Action = actions[got.Action]
 	reply.Address = &contracts.ChangeAddress{URL: got.URL, Ref: strconv.Itoa(got.Number)}

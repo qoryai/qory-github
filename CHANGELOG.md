@@ -134,8 +134,26 @@ change what the program does, and notes it under Upgrading.
   adapter moves its cursor past the entry and applies the entries after it.
 - A `resolve` result that a grant covers contains `path`, the repository's
   `owner/name` in the letter case that GitHub returns.
+- `qory-github-server serve` sends Qory Apiary work item events,
+  `POST /v1/work-item-events`, about each pull request that it opens or updates from a
+  `change_request` entry. It sends `change.conflicted`, `change.out_of_date`,
+  `change.checks_failed` and `change.base_failed`, each `open`, and `cleared` when it
+  ends. It sends `change.review_commented` for each new comment and for each submitted
+  review that has text, approves or requests changes. Comments from bots count too. A
+  merged or closed pull request clears each of its open events. The description lists
+  the kinds in `roles.source.event_kinds`. See
+  [Events about the pull requests of a change request](README.md#events-about-the-pull-requests-of-a-change-request).
+- The adapter sends an event when a webhook from GitHub shows a change, and checks each
+  pull request again once per sync interval. It never brings a branch up to date with
+  its base, never merges, and starts no run.
+- The App that the setup page of `qory-github-server serve` makes has the permission
+  Commit statuses: read and the events Check suite, Status, Pull request review and Pull
+  request review comment.
 
 ### Changed
+
+- The App that the setup page of `qory-github-server serve` makes no longer has the
+  permission Administration: read. Before, it had it, and no code used it.
 
 - For several repositories, `qory-github credential` and the run credential list each path
   template for every repository in turn, then the next template: `/owner/a.git/*`,
@@ -306,6 +324,20 @@ change what the program does, and notes it under Upgrading.
 
 ### Upgrading
 
+- You can deploy this `qory-github-server` before a Qory Apiary that takes
+  `POST /v1/work-item-events`. Until then, `qory-github-server serve` drops the events
+  and logs that at most once a day. After the Qory Apiary upgrade, the next periodic
+  check sends what Qory Apiary missed.
+- On an App made on the setup page of an earlier `qory-github-server serve`, add the
+  permission Commit statuses: read and the events Check suite, Status, Pull request
+  review and Pull request review comment, set Administration to No access, then have
+  each installation's owner approve Commit statuses. The steps are in
+  [An App made on an earlier setup page](README.md#an-app-made-on-an-earlier-setup-page).
+  Until the App has the events, the adapter finds those changes at the next periodic
+  check, once per sync interval. Until an installation's owner approves, it reads no
+  commit status there.
+- A pull request opened before this version gets events once the next
+  `change_request` entry for it is applied.
 - Deploy this `qory-github-server` together with, or before, a Qory Apiary that sends
   `organisation_slug` in its set-up pass. An earlier `qory-github-server` refuses such a
   pass as a link that is not valid.

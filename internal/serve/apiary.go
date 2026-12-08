@@ -42,6 +42,9 @@ const (
 	routeChangesSubmitted = "/v1/work-items/changes/submitted"
 	// routeConnectionsDisconnect ends a connection the source no longer grants access.
 	routeConnectionsDisconnect = "/v1/connections/disconnect"
+	// routeWorkItemEvents takes the work item events of the pull requests serve opened,
+	// see [Apiary.WorkItemEvent].
+	routeWorkItemEvents = "/v1/work-item-events"
 	// headerContractVersion carries contracts.Revision on every request. It is not
 	// part of what the request's signature covers.
 	headerContractVersion = "X-Qory-Contract-Version"
@@ -784,7 +787,7 @@ func (a *Apiary) judge(what string, ans *answer, connection, of string) error {
 		return Held(fmt.Errorf("%s: Qory Apiary answered 401 unauthorized", what))
 	}
 	if !ans.signed {
-		return Outage(fmt.Errorf("%s: Qory Apiary's answer, %d, is not signed under a key of apiary_public_key, so it is not used", what, ans.status))
+		return Outage(&unsignedError{what: what, status: ans.status})
 	}
 	var refusal contracts.Refusal
 	if ans.status < 200 || ans.status >= 300 {
@@ -838,6 +841,17 @@ func (e *refusedError) Error() string {
 		return fmt.Sprintf("%s: Qory Apiary answered %d", e.what, e.status)
 	}
 	return fmt.Sprintf("%s: Qory Apiary answered %d %s", e.what, e.status, e.code)
+}
+
+// unsignedError is Qory Apiary's answer that is not signed under the pin: the request
+// it answers, as post names it, and the status, which is all serve reads of it.
+type unsignedError struct {
+	what   string
+	status int
+}
+
+func (e *unsignedError) Error() string {
+	return fmt.Sprintf("%s: Qory Apiary's answer, %d, is not signed under a key of apiary_public_key, so it is not used", e.what, e.status)
 }
 
 // sentAgain is whether err is a signed refusal of Qory Apiary's that changes nothing

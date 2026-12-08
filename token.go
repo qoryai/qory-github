@@ -16,11 +16,13 @@ import (
 // it expires. It is a secret: String, GoString, JSON and an error never say it.
 // Repositories are the repositories GitHub's answer to the mint lists, by id, each as
 // GitHub names it: the ones a token limited to repositories covers, and none for a token
-// that names no repository.
+// that names no repository. Permissions are the permissions the answer lists, by
+// GitHub's name, or nil when it lists none.
 type InstallationToken struct {
 	Token        string `json:"-"`
 	ExpiresAt    time.Time
 	Repositories map[int64]Repository `json:"-"`
+	Permissions  map[string]string    `json:"-"`
 }
 
 // String says when the token expires, never the token, so a token printed by mistake
@@ -166,9 +168,10 @@ func (c Client) mintFor(ctx context.Context, req Request) (InstallationToken, er
 		return InstallationToken{}, ErrSuspended
 	}
 	var got struct {
-		Token        string   `json:"token"`
-		ExpiresAt    string   `json:"expires_at"`
-		Repositories []ghRepo `json:"repositories"`
+		Token        string            `json:"token"`
+		ExpiresAt    string            `json:"expires_at"`
+		Repositories []ghRepo          `json:"repositories"`
+		Permissions  map[string]string `json:"permissions"`
 	}
 	body := map[string]any{"permissions": req.Permissions}
 	if len(req.Repositories) > 0 {
@@ -202,7 +205,7 @@ func (c Client) mintFor(ctx context.Context, req Request) (InstallationToken, er
 	if err != nil {
 		return InstallationToken{}, unreadableAt(http.StatusCreated, fmt.Sprintf("%s: the expiry %q is not a time", minting, got.ExpiresAt), nil)
 	}
-	t := InstallationToken{Token: got.Token, ExpiresAt: expires.UTC()}
+	t := InstallationToken{Token: got.Token, ExpiresAt: expires.UTC(), Permissions: got.Permissions}
 	for _, r := range got.Repositories {
 		if name, ok := nameOf(r); ok && r.ID > 0 {
 			if t.Repositories == nil {

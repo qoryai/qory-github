@@ -12,12 +12,15 @@ import (
 
 // ghPullRec is a pull request of the stand-in GitHub: where it is, its head and base,
 // and its state. headRepo is the repository the head branch is in, repo when empty, as
-// for a pull request from a fork.
+// for a pull request from a fork. sha is the head commit, left out of the answers when
+// empty; mergeable is GitHub's mergeable, null when nil.
 type ghPullRec struct {
 	repo, headRepo, head, base string
 	number                     int
 	title, body                string
 	draft, closed, merged      bool
+	sha                        string
+	mergeable                  *bool
 }
 
 // pullStore is the stand-in GitHub's pull requests, under f.mu, with what a test may
@@ -36,6 +39,8 @@ type pullStore struct {
 	// pullMint, when set, answers the mint of the token for pull requests, which asks for
 	// pull_requests, with the status and the body it returns.
 	pullMint func() (int, string)
+	// pullHead, when set, is the head commit of each pull request GitHub opens.
+	pullHead string
 }
 
 // pullsRoute reports whether path is one of the pull request API's of a repository the
@@ -201,7 +206,7 @@ func (f *fakeGitHub) openPull(w http.ResponseWriter, repo string, b []byte) {
 			}
 		}
 	}
-	p := &ghPullRec{repo: repo, head: req.Head, base: req.Base, number: n + 1, title: req.Title, body: req.Body, draft: req.Draft}
+	p := &ghPullRec{repo: repo, head: req.Head, base: req.Base, number: n + 1, title: req.Title, body: req.Body, draft: req.Draft, sha: f.pullHead}
 	f.pulls = append(f.pulls, p)
 	w.WriteHeader(201)
 	json.NewEncoder(w).Encode(p.json(true))
@@ -230,14 +235,18 @@ func (p *ghPullRec) json(full bool) map[string]any {
 	if p.merged {
 		mergedAt = "2026-11-17T00:00:00Z"
 	}
+	head := map[string]any{"ref": p.head, "repo": map[string]any{"full_name": p.headRepoName()}}
+	if p.sha != "" {
+		head["sha"] = p.sha
+	}
 	out := map[string]any{
 		"number": p.number, "html_url": "https://github.com/" + p.repo + "/pull/" + strconv.Itoa(p.number),
 		"state": state, "draft": p.draft, "title": p.title, "body": body, "merged_at": mergedAt,
-		"head": map[string]any{"ref": p.head, "repo": map[string]any{"full_name": p.headRepoName()}},
-		"base": map[string]any{"ref": p.base},
+		"head": head, "base": map[string]any{"ref": p.base},
 	}
 	if full {
 		out["merged"] = p.merged
+		out["mergeable"] = p.mergeable
 	}
 	return out
 }

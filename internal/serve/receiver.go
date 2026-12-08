@@ -86,7 +86,7 @@ type Receiver struct {
 	// Stored, when set, is called after a delivery is kept, such as [Worker.Notify].
 	Stored func()
 	// Handlers, when set, are those the [Worker] runs: a delivery of an event none of
-	// them takes, such as pull_request, is answered as one kept and is not kept, since
+	// them takes, such as workflow_run, is answered as one kept and is not kept, since
 	// the worker would mark it done and do nothing else. Nil keeps every delivery.
 	Handlers *Handlers
 	// Linked, when set, says whether an installation is linked to Qory Apiary: a
@@ -94,6 +94,11 @@ type Receiver struct {
 	// installation event's created and deleted and the repository event's transferred,
 	// see [linkedOrAnnounced].
 	Linked func(installation int64) (bool, error)
+	// Wanted, when set, says whether a delivery of event, whose body is body, is kept,
+	// such as [Adapter.wanted]: one it is not is answered as one kept, is not kept, and
+	// is not logged, since GitHub sends some events, such as check_suite, for every
+	// commit. Nil keeps every delivery.
+	Wanted func(event string, body []byte) bool
 
 	once sync.Once
 	// budget is the bytes of bodies held; maxBudget is its bound, which a test lowers,
@@ -181,9 +186,10 @@ func (rc *Receiver) Mux() *http.ServeMux {
 //     request, just after its headers;
 //   - 503 when the body's bytes would take the bodies held past their budget, eight
 //     times [MaxBody];
-//   - 202 when the delivery is kept; or when [Receiver.Handlers] has no handler for its
-//     event, or it is of an installation that is not linked, see [Receiver.Linked],
-//     either of which keeps nothing; 200 when the store has its GUID already, which
+//   - 202 when the delivery is kept; or when [Receiver.Wanted] does not want it, which
+//     keeps and logs nothing; or when [Receiver.Handlers] has no handler for its event,
+//     or it is of an installation that is not linked, see [Receiver.Linked], either of
+//     which keeps nothing; 200 when the store has its GUID already, which
 //     drops it; and 500 when the store fails.
 //
 // Nothing is kept for any answer but 202. The body is read as it arrives, into a buffer
@@ -242,6 +248,10 @@ func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if json.Unmarshal(payload.Repository, &repository) == nil && repository.ID > 0 {
 			seen(event, action, repository.ID)
 		}
+	}
+	if rc.Wanted != nil && !rc.Wanted(event, body) {
+		w.WriteHeader(http.StatusAccepted)
+		return
 	}
 	if rc.Handlers != nil && rc.Handlers.handler(event) == nil {
 		rc.log(event, action, guid, "unhandled")

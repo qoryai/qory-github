@@ -1494,7 +1494,7 @@ func recordStateLeft(t *testing.T, dir string) (left, leftInAdapter int, appKept
 // TestOwnStateDropsAnotherRecordsStateAlone pins what a new adapter record drops of
 // the store, and that the same record drops nothing and says nothing.
 func TestOwnStateDropsAnotherRecordsStateAlone(t *testing.T) {
-	want := []string{nsInstallations, nsCollections, nsPulls, nsEnvironments, nsForbidden, nsReplaced, nsPasses, nsConnectSessions, nsConnectNonces, nsGrants}
+	want := []string{nsInstallations, nsCollections, nsPulls, nsEnvironments, nsWatched, nsEventsOut, nsForbidden, nsReplaced, nsPasses, nsConnectSessions, nsConnectNonces, nsGrants}
 	if fmt.Sprint(recordState.Namespaces) != fmt.Sprint(want) || fmt.Sprint(recordState.Keys) != fmt.Sprint(map[string][]string{nsAdapter: {keyCursor, keySyncInterval}}) {
 		t.Errorf("a new record drops %v", recordState)
 	}
@@ -1523,7 +1523,7 @@ func TestOwnStateDropsAnotherRecordsStateAlone(t *testing.T) {
 	var line map[string]any
 	json.Unmarshal([]byte(log.String()), &line)
 	dropped, _ := line["dropped"].(map[string]any)
-	if line["msg"] != "the adapter is enrolled as another adapter in Qory Apiary, so serve dropped the data in its store for the old one: the installations' links, the linked collections, their pulls and the environment_refs sent for them, the connections' state, the connect flows, the copy of the grants, the change feed's cursor and the sync interval" ||
+	if line["msg"] != "the adapter is enrolled as another adapter in Qory Apiary, so serve dropped the data in its store for the old one: the installations' links, the linked collections, their pulls, the environment_refs sent for them, the pull requests watched in them and the work item events waiting to be sent, the connections' state, the connect flows, the copy of the grants, the change feed's cursor and the sync interval" ||
 		line["old_adapter_id"] != testAdapterID || line["adapter_id"] != otherAdapterID || dropped[nsInstallations] != 1.0 || dropped[nsAdapter] != 2.0 || len(dropped) != all+1 {
 		t.Errorf("the log: %s", log.String())
 	}
@@ -1631,14 +1631,15 @@ func TestRunDropsTheOldRecordsStateAtANewRecord(t *testing.T) {
 			stop()
 			// The feed writes its cursor as it reads, so the same record's is not checked,
 			// and it replaces the copy of the grants with Qory Apiary's at its start, so
-			// the seeded grant is gone in the same record too.
+			// the seeded grant is gone in the same record too; so is the seeded entry of
+			// the outbox, which is no event, and which the sender drops.
 			left, inAdapter, app, owner := recordStateLeft(t, e.settings.StateDir)
 			dropLines := e.lines("so serve dropped the data in its store for the old one")
 			if node == otherAdapterID {
 				if left != 0 || inAdapter != 0 || !app || owner != otherAdapterID || len(dropLines) != 1 || withNewKey(routeAdapter) == 0 {
 					t.Errorf("left %d and %d, the App's kept %v, the record %s, declared %d times; the log: %s", left, inAdapter, app, owner, withNewKey(routeAdapter), e.log.String())
 				}
-			} else if left != len(recordState.Namespaces)-1 || !app || owner != testAdapterID || len(dropLines) != 0 || withNewKey(routeAdapter) == 0 {
+			} else if left != len(recordState.Namespaces)-2 || !app || owner != testAdapterID || len(dropLines) != 0 || withNewKey(routeAdapter) == 0 {
 				t.Errorf("left %d, the App's kept %v, the record %s, declared %d times; the log: %s", left, app, owner, withNewKey(routeAdapter), e.log.String())
 			}
 			noCode(t, e.log.String())
