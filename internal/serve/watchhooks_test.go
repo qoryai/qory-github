@@ -771,7 +771,7 @@ func TestARecheckThatBeganBeforeADeliverysReadIsNotApplied(t *testing.T) {
 			p.sha, p.mergeable = sha(7), isFalse
 		}
 		newer := watchReads{
-			Pulls: map[int]pullReads{1: {Pull: &github.PullRead{Number: 1, State: "open", Mergeable: isFalse, HeadSHA: sha(7), HeadRef: testBranch + "-1", BaseRef: "main"}, Behind: ptr(0), Checks: failedChecks("build")}},
+			Pulls: map[int]pullReads{1: {Pull: &github.PullRead{Number: 1, State: "open", Draft: true, Mergeable: isFalse, HeadSHA: sha(7), HeadRef: testBranch + "-1", BaseRef: "main"}, Behind: ptr(0), Checks: failedChecks("build")}},
 			Bases: map[string]baseReads{"main": {Tip: sha(6), Checks: checksIn(github.ChecksNone)}},
 			At:    w.adapter.clock(),
 		}
