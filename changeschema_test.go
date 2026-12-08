@@ -16,7 +16,9 @@ import (
 // pull-request artifact type, a copy of the pull-request schema of the Qory harness
 // (modules/software-factory/skills/running-a-software-workflow/schemas/) in which draft is
 // not required, since the adapter opens a draft when the data has none. Copy it again
-// when the schema changes, and leave draft out of the required members.
+// when the schema changes, and keep the property draft, a boolean that is not required,
+// also when the harness schema no longer has it: the adapter still reads draft from
+// entries that were written before.
 func pullRequestSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
 	b, err := os.ReadFile("testdata/pull-request.schema.json")

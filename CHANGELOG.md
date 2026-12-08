@@ -39,7 +39,7 @@ change what the program does, and notes it under Upgrading.
   open pull request counts, so an entry with no `previous.address`, or with one that is
   unusable or gone, gets a new pull request, with the action `created`, when the branch
   has only closed or merged ones. It opens a pull request when it finds none, as a draft
-  when `draft` is `true`, and changes only the text between the lines
+  when `draft` is `true` or missing, and changes only the text between the lines
   `<!-- qory:start -->` and `<!-- qory:end -->` of the description, and the title only
   while it equals `previous.title`. It never changes whether a pull request is a draft,
   and does not change a closed or merged pull request. The adapter reads the members of
@@ -50,8 +50,8 @@ change what the program does, and notes it under Upgrading.
   characters, at least 1 commit and no limit from the adapter on their number (the
   contract limits an array in `data` to 1024 items, so the reply has at most 1024 commit
   addresses), a list of steps, each with a `step` of 1 to 128 characters on one line,
-  `earlier_commits` as a whole number from 1, and `draft` as `true` or `false`; data that
-  breaks a rule is reported as `refused`, with the code point of a stopped character in
+  `earlier_commits` as a whole number from 1, and `draft`, when the data has it, as `true`
+  or `false`; data that breaks a rule is reported as `refused`, with the code point of a stopped character in
   the `detail`. A title that has a control character, U+2028, U+2029 or a format character
   other than U+200C and U+200D, or no character that is not a space, U+200C or U+200D, is
   reported as `refused` before any request to GitHub, with a `detail` that starts with the

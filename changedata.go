@@ -172,12 +172,13 @@ func UndefinedDataPointer(pointers []string) string {
 // of the characters that [LineStopped] stops. The adapter reads only what the schema
 // states: it sets no limit on the number of commits (the contract bounds the data), and
 // head and earlier_commits have no further rule. A member that the schema does not define
-// is ignored, and so is one that the adapter does not read. earlier_commits has no upper
-// limit, and a whole number such as 34.0 or 3.4e1 counts. A repeated member, a lone
-// surrogate escape and an invalid UTF-8 byte are refused although a JSON Schema validator
-// accepts them, since the data is read by [exactjson]; the refusal text is the generic
-// "data is not a JSON object whose members have the types of the pull-request kind", which
-// has no cause. The error is a [*SubmitRefused] with the reason refused, the fix
+// is ignored, and so is one that the adapter does not read, except draft: the adapter
+// reads it also when the schema no longer defines it, for entries written before.
+// earlier_commits has no upper limit, and a whole number such as 34.0 or 3.4e1 counts. A
+// repeated member, a lone surrogate escape and an invalid UTF-8 byte are refused although
+// a JSON Schema validator accepts them, since the data is read by [exactjson]; the
+// refusal text is the generic "data is not a JSON object whose members have the types of
+// the pull-request kind", which has no cause. The error is a [*SubmitRefused] with the reason refused, the fix
 // [FixChangeData] and the broken rule as its message; the text has the rule and the code
 // point of a stopped character, never the value.
 func ParsePullRequestData(data json.RawMessage) (PullRequestData, error) {

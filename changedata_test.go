@@ -115,7 +115,7 @@ func TestParsePullRequestDataHasNoRuleThatTheSchemaLacks(t *testing.T) {
 
 // TestParsePullRequestDataReadsTheContractsFixtures: the data of every change request of
 // the kind pull-request in the contract's fixtures is read, and each fixture's draft is
-// what the entry has.
+// what the entry has, or true when the entry has no draft.
 func TestParsePullRequestDataReadsTheContractsFixtures(t *testing.T) {
 	names, err := fs.Glob(contracts.FS, "fixtures/adapter/changes/change-request-pull-request*.json")
 	if err != nil || len(names) < 5 {
@@ -140,11 +140,12 @@ func TestParsePullRequestDataReadsTheContractsFixtures(t *testing.T) {
 				continue
 			}
 			var want struct {
-				Draft bool `json:"draft"`
+				Draft *bool `json:"draft"`
 			}
 			json.Unmarshal(c.Data, &want)
+			wantDraft := want.Draft == nil || *want.Draft
 			d, err := ParsePullRequestData(c.Data)
-			if err != nil || d.Draft != want.Draft || len(d.Commits) == 0 {
+			if err != nil || d.Draft != wantDraft || len(d.Commits) == 0 {
 				t.Errorf("%s, entry %d: %+v, %v", name, i, d, err)
 			}
 		}
@@ -339,8 +340,9 @@ func TestDataMembersMatchTheMembersParsePullRequestDataReads(t *testing.T) {
 
 // TestParsePullRequestDataMatchesMemberNamesInExactCase has data with Branch beside
 // branch: the member in other case is ignored, whichever comes first, and a name in other
-// case alone is a member that is missing. A missing branch or base branch is refused, and
-// Draft false without draft asks for a draft.
+// case alone is a member that is missing. A missing branch or base branch is refused.
+// Data with `Draft` set to false and no `draft` asks for a draft, because `Draft` is not
+// the member `draft`.
 func TestParsePullRequestDataMatchesMemberNamesInExactCase(t *testing.T) {
 	data := string(pullData(nil))
 	for name, doc := range map[string]string{
