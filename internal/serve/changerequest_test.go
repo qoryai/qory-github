@@ -181,12 +181,13 @@ type gotDraft struct {
 	URL, Title, State, Action string
 }
 
-// draftsReplied are the drafts of the replies, by the path of the target's address.
+// draftsReplied are the drafts of the replies, by the path of the target's address. A
+// reply whose address's ref is not "#" and the draft's number has none.
 func (f *fakeApiary) draftsReplied() map[string]*gotDraft {
 	out := map[string]*gotDraft{}
 	for _, r := range f.replies() {
 		d := replyData(r).Draft
-		if d == nil || r.Address == nil {
+		if d == nil || r.Address == nil || r.Address.Ref != "#"+strconv.FormatInt(d.Number, 10) {
 			out[r.Target.Address.Path] = nil
 			continue
 		}
@@ -1830,10 +1831,26 @@ func pullCallsOf(w *wired, from int) []string {
 }
 
 // withAddress is the entry ch with a previous version whose address has the ref ref, and
-// no title.
+// no title. The address's URL has the ref without its "#", as .../pull/7.
 func withAddress(ch contracts.Change, ref string) contracts.Change {
-	ch.Previous = &contracts.ChangePrevious{Address: &contracts.ChangeAddress{URL: "https://" + testHost + "/acme/widgets/pull/" + ref, Ref: ref}}
+	ch.Previous = &contracts.ChangePrevious{Address: &contracts.ChangeAddress{URL: "https://" + testHost + "/acme/widgets/pull/" + strings.TrimPrefix(ref, "#"), Ref: ref}}
 	return ch
+}
+
+// TestPreviousNumberReadsTheRefTheReplyWrites: "#" then a number from 1 to the largest
+// int64, with no sign and no leading zero, is a number; every other ref is 0.
+func TestPreviousNumberReadsTheRefTheReplyWrites(t *testing.T) {
+	for ref, want := range map[string]int{
+		"#31": 31, "#9223372036854775807": 9223372036854775807,
+		"31": 0, "#": 0, "##7": 0, "#007": 0, "#+7": 0, "#-3": 0, "#1.0": 0, "#0": 0, "7#": 0, "": 0,
+	} {
+		if got := previousNumber(&contracts.ChangeAddress{Ref: ref}); got != want {
+			t.Errorf("ref %q: %d, want %d", ref, got, want)
+		}
+	}
+	if got := previousNumber(nil); got != 0 {
+		t.Errorf("no address: %d", got)
+	}
 }
 
 // TestTheDraftIsFoundAtThePreviousAddress: an update entry whose previous address has the
@@ -1864,9 +1881,9 @@ func TestTheDraftIsFoundAtThePreviousAddress(t *testing.T) {
 
 // TestADraftWithoutAUsableAddressIsFoundByItsBranch: an entry with no previous address,
 // or whose ref is no pull request number as the reply writes it (empty, a bare number,
-// #, #0, #007, #+7, a word, a number past int64, ##7), finds the pull request by its head branch: GitHub is asked
-// for the listing, and for no pull request by number first, and the open pull request
-// with the highest number is edited.
+// #, #0, #007, #+7, a word, a number past int64, ##7), finds the pull request by its
+// head branch: GitHub is asked for the listing, and for no pull request by number
+// first, and the open pull request with the highest number is edited.
 func TestADraftWithoutAUsableAddressIsFoundByItsBranch(t *testing.T) {
 	for _, ref := range []string{"-", "", "7", "#", "#0", "#007", "#+7", "seven", "#seven", "#-3", "#9223372036854775808", "#1.0", "# 7", " #7", "##7", "7#"} {
 		w := newChangeWired(t)
@@ -1881,8 +1898,10 @@ func TestADraftWithoutAUsableAddressIsFoundByItsBranch(t *testing.T) {
 		}
 		w.apiary.add(ch)
 		w.stepOK(t)
-		calls := pullCallsOf(w, 0)
-		if i := slices.Index(calls, "LIST"); i < 0 || slices.Contains(calls, "GET /7") || slices.Contains(calls, "POST ") || len(w.apiary.changeReports()) != 0 {
+		// The lookup of the installation comes first; the listing is the first request
+		// for a pull request.
+		calls := slices.DeleteFunc(pullCallsOf(w, 0), func(c string) bool { return c == "GET /repos/acme/widgets/installation" })
+		if len(calls) == 0 || calls[0] != "LIST" || slices.Contains(calls, "GET /7") || slices.Contains(calls, "POST ") || len(w.apiary.changeReports()) != 0 {
 			t.Errorf("ref %q: the calls are %v, reports %v", ref, calls, w.apiary.changeReports())
 		}
 		if d := w.apiary.draftsReplied()["acme/widgets"]; d == nil || d.Number != 8 || d.Action != "updated" {

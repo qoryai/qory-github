@@ -380,12 +380,13 @@ For each entry, the adapter:
 - Sends Qory Apiary the address of the base commit and of each listed commit,
   `https://github.com/owner/name/commit/<commit>`, in the `data` of the reply.
 - Looks for the pull request to update. When the entry has `previous.address` and its
-  `ref` is `#` and a pull request number (decimal digits, no sign, no leading zero, at
-  most 9223372036854775807), such as `#31`, as the adapter's reply writes it, the
+  `ref` has the form `#31`, "#" then a pull request number (decimal digits, no sign, no
+  leading zero, at most 9223372036854775807), as the adapter's reply writes it, the
   adapter requests that pull request of the repository from GitHub, and uses it,
-  whatever its state, when it is from the entry's branch in that repository. Otherwise, and when GitHub has no such pull request, it lists the open pull
-  requests from the head branch of the entry in that repository, and takes the one with
-  the highest number. It never looks by the base branch: a pull request from a fork is not
+  whatever its state, when it is from the entry's branch in that repository. Otherwise,
+  and when GitHub has no such pull request, it lists the open pull requests from the
+  head branch of the entry in that repository, and takes the one with the highest
+  number. It never looks by the base branch: a pull request from a fork is not
   that pull request, and a pull request into another base branch is. A closed or merged
   pull request found only by the branch is not used: an entry with no `previous.address`,
   or with one that is unusable or gone, makes the change at the target, so a branch with
@@ -462,9 +463,9 @@ The adapter sends Qory Apiary one reply for the entry, with the entry's target, 
 such as `#31`) and the `action` (`created`, `updated` or `kept`). The `data` of the reply
 has the commit addresses and the pull request's `number`, `title` and `state` (`draft`,
 `open`, `closed` or `merged`). An entry that fails for good gets a failure report, as
-below, and no reply. While an entry
-fails and may succeed on a retry, for example after a 5xx status, the adapter applies the
-entry again, and the entries after it for the same repository wait. When the retries end,
+below, and no reply. While an entry fails and may succeed on a retry, for example after
+a 5xx status, the adapter applies the entry again, and the entries after it for the
+same repository wait. When the retries end,
 after a day of failures, it reports the entry as `unreachable`. If Qory Apiary does not
 take the reply for a day more, the adapter reports the entry as `unreachable`, with a
 `detail` that states that the pull request exists. The cursor of the feed is in the store;

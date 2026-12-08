@@ -284,10 +284,10 @@ func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, u
 }
 
 // previousNumber is the number of the pull request at previous.address, the newest
-// address that the adapter reported for this change request, read from its ref, or 0
-// when the entry has no address or the ref is not "#" and a number from 1 to 9223372036854775807 as the reply
-// writes it, such as #31.
-// The number is a hint: [github.Client.SubmitDraft] uses it only when GitHub has a pull
+// address that the adapter reported for this change request, read from its ref. The ref
+// has the form #31, "#" then the number, from 1 to 9223372036854775807, as the reply
+// writes it. previousNumber is 0 when the entry has no address or the ref has another
+// form. The number is a hint: [github.Client.SubmitDraft] uses it only when GitHub has a pull
 // request with that number from the entry's branch, and otherwise finds the pull request
 // by the branch.
 func previousNumber(address *contracts.ChangeAddress) int {

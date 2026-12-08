@@ -34,8 +34,9 @@ change what the program does, and notes it under Upgrading.
   request's `address` (its `url`, and its number as `ref`, such as `#31`), the action
   `created`, `updated` or `kept`, and in `data` the pull request's number, title and
   state. It updates the pull request at the entry's `previous.address` when the `ref`
-  there is `#` and a pull request number from the entry's branch, and otherwise finds the pull request by its
-  head branch and repository, and never by its base branch. Found by the branch, only an
+  there has the form `#31`, "#" then the number of a pull request from the entry's
+  branch, and only in that form; otherwise it finds the pull request by its head branch
+  and repository, and never by its base branch. Found by the branch, only an
   open pull request counts, so an entry with no `previous.address`, or with one that is
   unusable or gone, gets a new pull request, with the action `created`, when the branch
   has only closed or merged ones. It opens a pull request when it finds none, as a draft
@@ -165,9 +166,9 @@ change what the program does, and notes it under Upgrading.
 ### Changed
 
 - The reply's `address.ref` is the pull request's number as GitHub shows it, such as
-  `#31`. Before, it was the bare number, such as `31`. The adapter reads a
-  `previous.address.ref` of that form alone; any other `ref` finds the pull request by
-  its branch.
+  `#31`. Before, it was the bare number, such as `31`. The adapter reads
+  `previous.address.ref` only in that form; any other `ref` finds the pull request by its
+  branch.
 - The App that the setup page of `qory-github-server serve` makes no longer has the
   permission Administration: read. Before, it had it, and no code used it.
 
@@ -345,6 +346,10 @@ change what the program does, and notes it under Upgrading.
 
 ### Upgrading
 
+- An entry whose `previous.address.ref` was written before this version, such as `31`,
+  is no longer read by number: the adapter finds the pull request by its branch. If a
+  person closed or merged that pull request and the branch has no open one, the adapter
+  opens a new pull request.
 - You can deploy this `qory-github-server` before a Qory Apiary that takes
   `POST /v1/work-item-events`. Until then, `qory-github-server serve` drops the events
   and logs that at most once a day. After the Qory Apiary upgrade, the next periodic
