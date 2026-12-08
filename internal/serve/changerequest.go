@@ -279,22 +279,28 @@ func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, u
 	}
 	result.Draft = &replyDraft{Number: int64(got.Number), Title: replyTitle(got.Title, ch.Title), State: got.State}
 	reply.Action = actions[got.Action]
-	reply.Address = &contracts.ChangeAddress{URL: got.URL, Ref: strconv.Itoa(got.Number)}
+	reply.Address = &contracts.ChangeAddress{URL: got.URL, Ref: "#" + strconv.Itoa(got.Number)}
 	return withData(reply, result)
 }
 
 // previousNumber is the number of the pull request at the address that the adapter
 // reported for the previous version, read from its ref, or 0 when the entry has no
-// address or the ref is no number from 1 to 9223372036854775807 as the reply writes it.
+// address or the ref is not "#" and a number from 1 to 9223372036854775807 as the reply
+// writes it, such as #31.
 // The number is a hint: [github.Client.SubmitDraft] uses it only when GitHub has a pull
 // request with that number from the entry's branch, and otherwise finds the pull request
 // by the branch.
 func previousNumber(address *contracts.ChangeAddress) int {
-	// The reply writes the number as decimal digits, with no sign and no leading zero.
-	if address == nil || address.Ref == "" || address.Ref[0] == '0' || strings.Trim(address.Ref, "0123456789") != "" {
+	// The reply writes "#" and the number as decimal digits, with no sign and no leading
+	// zero.
+	if address == nil {
 		return 0
 	}
-	n, err := strconv.ParseInt(address.Ref, 10, 64)
+	digits, ok := strings.CutPrefix(address.Ref, "#")
+	if !ok || digits == "" || digits[0] == '0' || strings.Trim(digits, "0123456789") != "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(digits, 10, 64)
 	if err != nil {
 		return 0
 	}

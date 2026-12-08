@@ -108,7 +108,7 @@ func changeOf(id, title, text string, t crTarget) contracts.Change {
 	}
 	if t.draft != nil && t.draft.Number > 0 {
 		n := strconv.FormatInt(t.draft.Number, 10)
-		ch.Previous = &contracts.ChangePrevious{Address: &contracts.ChangeAddress{URL: "https://" + t.system + "/" + t.path + "/pull/" + n, Ref: n}}
+		ch.Previous = &contracts.ChangePrevious{Address: &contracts.ChangeAddress{URL: "https://" + t.system + "/" + t.path + "/pull/" + n, Ref: "#" + n}}
 	}
 	return ch
 }
@@ -301,8 +301,8 @@ func TestAChangeRequestOfTheKindPullRequestOpensOneDraftAndRepliesWithItsAddress
 	if d := w.apiary.draftsReplied()["acme/widgets"]; d == nil || *d != wantDraft {
 		t.Errorf("the draft is %+v, want %+v", d, wantDraft)
 	}
-	if a := replies[0].Address; a == nil || a.Ref != "1" {
-		t.Errorf("the address is %+v, want the ref 1", a)
+	if a := replies[0].Address; a == nil || a.Ref != "#1" {
+		t.Errorf("the address is %+v, want the ref #1", a)
 	}
 	// The contract needs the address's host to equal the target's system. The stand-in
 	// answers html_url on github.com while its system is the loopback host, so the
@@ -748,12 +748,12 @@ func TestWithNoUsableAddressOnlyAnOpenPullRequestFromTheBranchIsUpdated(t *testi
 		{"no address, a previous with a title alone, a merged one", []*ghPullRec{pull(4, true, true)}, noRef, []string{"LIST", "POST "}, 5, "created", "draft"},
 		{"no address, a closed one and an open one", []*ghPullRec{pull(4, true, false), pull(2, false, false)}, nil, []string{"LIST", "GET /2", "PATCH /2"}, 2, "updated", "draft"},
 		{"no address, an open one", []*ghPullRec{pull(3, false, false)}, nil, []string{"LIST", "GET /3", "PATCH /3"}, 3, "updated", "draft"},
-		{"an address 0, a merged one", []*ghPullRec{pull(4, true, true)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "0") }, []string{"LIST", "POST "}, 5, "created", "draft"},
+		{"an address 0, a merged one", []*ghPullRec{pull(4, true, true)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "#0") }, []string{"LIST", "POST "}, 5, "created", "draft"},
 		{"an address that is no number, a closed one", []*ghPullRec{pull(4, true, false)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "seven") }, []string{"LIST", "POST "}, 5, "created", "draft"},
-		{"a gone address 9, a merged one", []*ghPullRec{pull(4, true, true)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "9") }, []string{"GET /9", "LIST", "POST "}, 5, "created", "draft"},
-		{"a gone address 9, a closed one and an open one", []*ghPullRec{pull(4, true, false), pull(2, false, false)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "9") }, []string{"GET /9", "LIST", "GET /2", "PATCH /2"}, 2, "updated", "draft"},
-		{"an address 4 that is merged", []*ghPullRec{pull(4, true, true)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "4") }, []string{"GET /4"}, 4, "kept", "merged"},
-		{"an address 4 that is closed, an open one on the branch", []*ghPullRec{pull(4, true, false), pull(6, false, false)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "4") }, []string{"GET /4"}, 4, "kept", "closed"},
+		{"a gone address 9, a merged one", []*ghPullRec{pull(4, true, true)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "#9") }, []string{"GET /9", "LIST", "POST "}, 5, "created", "draft"},
+		{"a gone address 9, a closed one and an open one", []*ghPullRec{pull(4, true, false), pull(2, false, false)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "#9") }, []string{"GET /9", "LIST", "GET /2", "PATCH /2"}, 2, "updated", "draft"},
+		{"an address 4 that is merged", []*ghPullRec{pull(4, true, true)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "#4") }, []string{"GET /4"}, 4, "kept", "merged"},
+		{"an address 4 that is closed, an open one on the branch", []*ghPullRec{pull(4, true, false), pull(6, false, false)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "#4") }, []string{"GET /4"}, 4, "kept", "closed"},
 	} {
 		w := newChangeWired(t)
 		setGitHub(w.gh, func(f *fakeGitHub) { f.pulls = tc.pulls })
@@ -837,7 +837,7 @@ func TestWithNoAddressAClosedOrMergedPullRequestGetsANewOne(t *testing.T) {
 			t.Errorf("merged %t: pull requests %+v", merged, pulls)
 		}
 		replies := w.apiary.replies()
-		if len(replies) != 1 || replies[0].Action != "created" || replies[0].Address == nil || replies[0].Address.Ref != "5" {
+		if len(replies) != 1 || replies[0].Action != "created" || replies[0].Address == nil || replies[0].Address.Ref != "#5" {
 			t.Errorf("merged %t: replies %+v", merged, replies)
 		}
 		if d := watchedDraftOf(t, w.st, widgetsRef, 4); d == nil || d.ChangeRequestID != testChangeID {
@@ -1837,7 +1837,7 @@ func withAddress(ch contracts.Change, ref string) contracts.Change {
 }
 
 // TestTheDraftIsFoundAtThePreviousAddress: an update entry whose previous address has the
-// ref "7" edits pull request 7, whatever other pull requests the branch has: GitHub is
+// ref "#7" edits pull request 7, whatever other pull requests the branch has: GitHub is
 // asked for pull request 7, and for no listing, and one request writes it. The reply has
 // the address of pull request 7 and the action updated.
 func TestTheDraftIsFoundAtThePreviousAddress(t *testing.T) {
@@ -1863,12 +1863,12 @@ func TestTheDraftIsFoundAtThePreviousAddress(t *testing.T) {
 }
 
 // TestADraftWithoutAUsableAddressIsFoundByItsBranch: an entry with no previous address,
-// or whose ref is no pull request number as the reply writes it (empty, 0, 007, +7, a
-// word, a number past int64), finds the pull request by its head branch: GitHub is asked
+// or whose ref is no pull request number as the reply writes it (empty, a bare number,
+// #, #0, #007, #+7, a word, a number past int64, ##7), finds the pull request by its head branch: GitHub is asked
 // for the listing, and for no pull request by number first, and the open pull request
 // with the highest number is edited.
 func TestADraftWithoutAUsableAddressIsFoundByItsBranch(t *testing.T) {
-	for _, ref := range []string{"-", "", "0", "007", "+7", "seven", "-3", "9223372036854775808", "1.0", " 7"} {
+	for _, ref := range []string{"-", "", "7", "#", "#0", "#007", "#+7", "seven", "#seven", "#-3", "#9223372036854775808", "#1.0", "# 7", " #7", "##7", "7#"} {
 		w := newChangeWired(t)
 		setGitHub(w.gh, func(f *fakeGitHub) {
 			f.pulls = append(f.pulls,
@@ -1891,7 +1891,7 @@ func TestADraftWithoutAUsableAddressIsFoundByItsBranch(t *testing.T) {
 	}
 }
 
-// TestAPullRequestThatIsGoneOpensANewOne: the previous address has the ref "7", and
+// TestAPullRequestThatIsGoneOpensANewOne: the previous address has the ref "#7", and
 // GitHub has no pull request 7 and none from the branch: GitHub is asked for pull request
 // 7, then for the listing, and a pull request is opened. With no address, and none from
 // the branch, the listing and the opening are the only requests.
@@ -1918,7 +1918,7 @@ func TestAPullRequestThatIsGoneOpensANewOne(t *testing.T) {
 }
 
 // TestAPullRequestAtTheAddressThatAPersonFinishedIsKept: the previous address has the ref
-// "7", and pull request 7 is closed on GitHub: nothing is written, GitHub is asked for
+// "#7", and pull request 7 is closed on GitHub: nothing is written, GitHub is asked for
 // pull request 7 alone, and the reply has the action kept and the state closed.
 func TestAPullRequestAtTheAddressThatAPersonFinishedIsKept(t *testing.T) {
 	w := newChangeWired(t)

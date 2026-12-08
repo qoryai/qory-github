@@ -31,10 +31,10 @@ change what the program does, and notes it under Upgrading.
   request; the address of the target is checked for the host and for the shape
   `owner/name` and is not what finds the repository. For each entry it sends Qory Apiary
   one reply with the address of the base commit and of each commit in `data`, the pull
-  request's `address` (its `url`, and its number as `ref`), the action `created`,
-  `updated` or `kept`, and in `data` the pull request's number, title and state. It
-  updates the pull request at the entry's `previous.address` when the `ref` there is a
-  pull request number from the entry's branch, and otherwise finds the pull request by its
+  request's `address` (its `url`, and its number as `ref`, such as `#31`), the action
+  `created`, `updated` or `kept`, and in `data` the pull request's number, title and
+  state. It updates the pull request at the entry's `previous.address` when the `ref`
+  there is `#` and a pull request number from the entry's branch, and otherwise finds the pull request by its
   head branch and repository, and never by its base branch. Found by the branch, only an
   open pull request counts, so an entry with no `previous.address`, or with one that is
   unusable or gone, gets a new pull request, with the action `created`, when the branch
@@ -164,6 +164,10 @@ change what the program does, and notes it under Upgrading.
 
 ### Changed
 
+- The reply's `address.ref` is the pull request's number as GitHub shows it, such as
+  `#31`. Before, it was the bare number, such as `31`. The adapter reads a
+  `previous.address.ref` of that form alone; any other `ref` finds the pull request by
+  its branch.
 - The App that the setup page of `qory-github-server serve` makes no longer has the
   permission Administration: read. Before, it had it, and no code used it.
 
