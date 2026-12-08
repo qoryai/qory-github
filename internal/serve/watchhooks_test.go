@@ -904,8 +904,9 @@ func TestReadyForReviewAndConvertedToDraftSendHandedOver(t *testing.T) {
 
 // TestACheckRunCreatedOnAWatchedHeadSendsChecksRunning delivers check_run created for
 // the head of the watched pull request 1, whose build is in progress: it is kept, reads
-// the checks and opens change.checks_running. check_run completed is not kept. Once the
-// build fails, check_suite completed opens change.checks_failed and clears
+// the checks and opens change.checks_running. check_run completed is not kept. A second
+// check_run created reads nothing, since change.checks_running is open for the head.
+// Once the build fails, check_suite completed opens change.checks_failed and clears
 // change.checks_running.
 func TestACheckRunCreatedOnAWatchedHeadSendsChecksRunning(t *testing.T) {
 	w := newWatchWired(t)
@@ -925,6 +926,11 @@ func TestACheckRunCreatedOnAWatchedHeadSendsChecksRunning(t *testing.T) {
 		t.Errorf("event %q", brief(got[0]))
 	}
 	eventually(t, "the open kept", func() bool { return len(watchedDraftOf(t, w.st, widgetsRef, 1).Open) == 1 })
+	before := w.ghRequests("/repos/")
+	w.deliverDone(t, "check_run", guidOf(4), run("created"))
+	if n := w.ghRequests("/repos/") - before; n != 0 {
+		t.Errorf("a second check run read GitHub %d times", n)
+	}
 	w.fake(func(f *watchFake) { f.runs[sha(5)] = []map[string]any{failedRun("build")} })
 	w.deliverDone(t, "check_suite", guidOf(3), map[string]any{"action": "completed", "check_suite": map[string]any{"head_sha": sha(5)}, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()})
 	want := []string{

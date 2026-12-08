@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/qoryai/integrations/contracts"
 	"github.com/qoryai/qory-github"
 )
 
@@ -563,7 +564,9 @@ func (a *Adapter) wanted(event string, body []byte) bool {
 // which is the commit unless the head moved meanwhile. A commit that is neither, on the
 // head branch of an open pull request serve watches, is taken as that pull request's
 // new head, which serve has not read yet, and the pull request is read the same way;
-// any other commit reads nothing. Then it applies what it read.
+// any other commit reads nothing. Then it applies what it read. A check_run reads
+// nothing for a pull request whose change.checks_running is open or waits for the
+// commit already: GitHub sends one for each check run, as for each job of a workflow.
 func (a *Adapter) commitChecks(ctx context.Context, d Delivery) error {
 	var ev ghCommitEvent
 	if err := json.Unmarshal(d.Body, &ev); err != nil {
@@ -578,9 +581,21 @@ func (a *Adapter) commitChecks(ctx context.Context, d Delivery) error {
 	if err != nil {
 		return err
 	}
+	var pulls map[int]waiting
+	if d.Event == "check_run" {
+		if pulls, _, err = waitingOf(a.Store, t.ref); err != nil {
+			return err
+		}
+	}
 	var heads []int
+	running := false
 	for _, n := range sortedKeys(rec.Drafts) {
-		if dr := rec.Drafts[n]; dr.ClosedAt.IsZero() && dr.HeadSHA == sha {
+		dr := rec.Drafts[n]
+		switch {
+		case !dr.ClosedAt.IsZero() || dr.HeadSHA != sha:
+		case d.Event == "check_run" && slices.Contains(opens(dr.Open[contracts.EventChangeChecksRunning], pulls[n][contracts.EventChangeChecksRunning]), sha):
+			running = true
+		default:
 			heads = append(heads, n)
 		}
 	}
@@ -590,7 +605,7 @@ func (a *Adapter) commitChecks(ctx context.Context, d Delivery) error {
 			bases = append(bases, name)
 		}
 	}
-	if len(heads) == 0 && len(bases) == 0 {
+	if len(heads) == 0 && len(bases) == 0 && !running {
 		branches := ev.branches(d.Event)
 		for _, n := range sortedKeys(rec.Drafts) {
 			if dr := rec.Drafts[n]; dr.ClosedAt.IsZero() && slices.Contains(branches, dr.HeadBranch) {

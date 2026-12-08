@@ -3263,6 +3263,41 @@ func TestTheRoundClearsAClosedAndAMergedPullRequest(t *testing.T) {
 	})
 }
 
+// TestTheRoundSendsReadyForReviewAndRunningChecks has the watched pull request 1 ready
+// for review on GitHub, with its build in progress, and no webhook: the round opens
+// change.handed_over and change.checks_running for its head. Once the build passes and
+// the pull request is a draft again, the next round clears both.
+func TestTheRoundSendsReadyForReviewAndRunningChecks(t *testing.T) {
+	w, p, clock := sweeping(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	w.setPull(1, func(p *ghPullRec) { p.draft = false })
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.tips["main"] = sha(6)
+		f.runs[sha(5)] = []map[string]any{{"name": "build", "status": "in_progress", "conclusion": nil}}
+	})
+	roundAt(p, clock, 0)
+	want := []string{
+		"change.checks_running open " + sha(5) + ": Checks are running on the pull request.",
+		"change.handed_over open " + sha(5) + ": The pull request is ready for review.",
+	}
+	if got := w.eventsSent(t, 2); !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
+	}
+	eventually(t, "the opens kept", func() bool { return len(watchedDraftOf(t, w.st, widgetsRef, 1).Open) == 2 })
+	w.setPull(1, func(p *ghPullRec) { p.draft = true })
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.runs[sha(5)] = []map[string]any{{"name": "build", "status": "completed", "conclusion": "success"}}
+	})
+	roundAt(p, clock, time.Hour)
+	want = []string{
+		"change.checks_running cleared " + sha(5) + ": The checks on the pull request finished.",
+		"change.handed_over cleared " + sha(5) + ": The pull request was converted to a draft.",
+	}
+	if got := w.eventsSent(t, 4)[2:]; !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
+	}
+}
+
 // TestTheRoundSeesAPullRequestReopenedWithNoWebhook has the record keep the watched pull
 // request 1 closed, as GitHub has it: the round reads the pull request alone and sends
 // change.closed. Then it is reopened, conflicting with main, and no webhook comes: the

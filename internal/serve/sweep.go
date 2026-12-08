@@ -47,9 +47,10 @@ func (p *puller) sweep(ctx context.Context, installation int64, targets []pullTa
 // collection ref, while the collection is linked, and applies what it read, see
 // [Adapter.applyRead]. It reads, with listings' requests, see [github.Watch]:
 //   - each pull request the record has, and each closed one for [closedRead] after it
-//     closed or while a condition of it is held, so a pull request reopened with no
-//     webhook is seen: one read closed or merged clears each condition still open, and
-//     nothing more of it is read;
+//     closed or while it is held, see [heldDraft], so a pull request reopened with no
+//     webhook is seen: one read closed or merged clears each condition still open,
+//     sends change.accepted or change.closed until Qory Apiary takes it, and nothing
+//     more of it is read;
 //   - each base branch the record has and each base of a pull request read open: its
 //     tip and the checks of its tip, so a base with no open pull request is watched
 //     until its change.base_failed clears;
