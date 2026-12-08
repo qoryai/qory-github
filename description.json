@@ -70,6 +70,7 @@
       "collection_noun": {"one": "repository", "other": "repositories"},
       "comments": true,
       "change_kinds": ["pull-request"],
+      "change_nouns": {"pull-request": {"one": "pull request", "other": "pull requests"}},
       "targets": true,
       "program": "qory-github-server",
       "setup": {

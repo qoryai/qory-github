@@ -456,7 +456,8 @@ func TestDescribeLeavesTheSourceRoleOutWithoutFactory(t *testing.T) {
 // TestDescribeHasASourceRoleTheContractAccepts pins that describe, where QORY_FEATURES
 // names factory, names the source role, qory-github-server, with every member the
 // integration contract requires, item_noun, issue and issues, collection_noun,
-// repository and repositories, comments, true, change_kinds, pull-request, targets, true, secrets, the four the
+// repository and repositories, comments, true, change_kinds, pull-request, change_nouns,
+// pull request and pull requests for pull-request, targets, true, secrets, the four the
 // adapter stores in Qory Apiary, credential_scope, apply, and guide, with steps for setup
 // and for connect in plain text, and that the contract's schema, as conformance compiles
 // it, checks that role:
@@ -486,8 +487,8 @@ func TestDescribeHasASourceRoleTheContractAccepts(t *testing.T) {
 			t.Errorf("the source role has no %s", m)
 		}
 	}
-	if len(source) != len(members)+9 {
-		t.Errorf("the source role has %d members, want %d: %v", len(source), len(members)+9, source)
+	if len(source) != len(members)+10 {
+		t.Errorf("the source role has %d members, want %d: %v", len(source), len(members)+10, source)
 	}
 	guide, _ := source["guide"].(map[string]any)
 	for _, part := range []string{"setup", "connect"} {
@@ -517,6 +518,9 @@ func TestDescribeHasASourceRoleTheContractAccepts(t *testing.T) {
 	}
 	if got := fmt.Sprint(source["change_kinds"]); got != "["+github.ChangeKindPullRequest+"]" {
 		t.Errorf("the source role's change_kinds is %s, want pull-request: Qory Apiary writes a change_request entry of a listed kind for each target a run stores", got)
+	}
+	if got := fmt.Sprint(source["change_nouns"]); got != "map["+github.ChangeKindPullRequest+":map[one:pull request other:pull requests]]" {
+		t.Errorf("the source role's change_nouns is %s, want pull request and pull requests for pull-request: Qory Apiary shows them in place of change request", got)
 	}
 	if source["comments"] != true {
 		t.Errorf("the source role's comments is %v, want true: Qory Apiary writes a comment entry for each comment a person writes on a work item taken in from an issue", source["comments"])
@@ -572,6 +576,18 @@ func TestDescribeHasASourceRoleTheContractAccepts(t *testing.T) {
 		},
 		"a collection noun with an unknown member": func(s map[string]any) {
 			s["collection_noun"].(map[string]any)["few"] = "repos"
+		},
+		"change nouns in capitals": func(s map[string]any) {
+			s["change_nouns"].(map[string]any)[github.ChangeKindPullRequest].(map[string]any)["one"] = "Pull request"
+		},
+		"change nouns without other": func(s map[string]any) {
+			delete(s["change_nouns"].(map[string]any)[github.ChangeKindPullRequest].(map[string]any), "other")
+		},
+		"change nouns for a kind change_kinds does not list": func(s map[string]any) {
+			s["change_nouns"].(map[string]any)["merge-request"] = map[string]any{"one": "merge request", "other": "merge requests"}
+		},
+		"change nouns without change_kinds": func(s map[string]any) {
+			delete(s, "change_kinds")
 		},
 		"a secret name in capitals": func(s map[string]any) { s["secrets"] = []any{"App"} },
 		"a secret named twice":      func(s map[string]any) { s["secrets"] = []any{"app", "app"} },
