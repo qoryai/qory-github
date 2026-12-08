@@ -298,6 +298,7 @@ func pullEvents(ref string, number int, d *watchedDraft, b *watchedBase, r pullR
 			if d.ClosedAt.IsZero() {
 				d.ClosedAt = now
 			}
+			d.Merged = p.Merged
 			summary := summaries.closed
 			if p.Merged {
 				summary = summaries.merged
@@ -320,7 +321,7 @@ func pullEvents(ref string, number int, d *watchedDraft, b *watchedBase, r pullR
 			m := keptMove(opens(d.Open[kind], w[kind]), true, p.MergeCommitSHA, d.Refused[kind])
 			return append(out, m.entries(at(kind), nil, summaries.merged)...)
 		}
-		d.ClosedAt = time.Time{}
+		d.ClosedAt, d.Merged = time.Time{}, false
 	}
 	if !d.ClosedAt.IsZero() {
 		return nil

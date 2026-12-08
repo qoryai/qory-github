@@ -769,11 +769,6 @@ func TestABaseIsKeptWhileItsFailureMayBeOpen(t *testing.T) {
 		t.Error("a pull request closed 30 days before with an open event waiting was dropped")
 	}
 	old.prune(now, nil, nil)
-	if old.Drafts[7] == nil {
-		t.Error("a pull request closed 30 days before whose change.closed Qory Apiary has not taken was dropped")
-	}
-	old.Drafts[7].Open = map[string][]string{closedKind: {head1}}
-	old.prune(now, nil, nil)
 	if old.Drafts[7] != nil {
 		t.Error("a pull request closed 30 days before with nothing open is kept")
 	}
@@ -1028,5 +1023,119 @@ func TestARefusedEventIsNotSentAgain(t *testing.T) {
 	apply(base(tip2))
 	if got := eventsOf(e.waiting(t)); !reflect.DeepEqual(got, []event{{baseKind, open, tip2, "Checks fail on main at " + shortSha(tip2) + "."}}) {
 		t.Errorf("a new tip's failure: %v", got)
+	}
+}
+
+// TestTheEndOfAClosedPullRequestIsPendingFor30Days: the end event of a closed pull
+// request is pending until Qory Apiary takes or refuses it, and for [closedKept] at most,
+// so a pull request whose event is dropped on every try, as while Qory Apiary answers
+// 404, is not read for good; prune then drops it. A merged pull request looks at
+// change.accepted alone, one closed without a merge at change.closed alone.
+func TestTheEndOfAClosedPullRequestIsPendingFor30Days(t *testing.T) {
+	now := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	hour := now.Add(-time.Hour)
+	for _, tc := range []struct {
+		name     string
+		closedAt time.Time
+		merged   bool
+		open     string
+		refused  string
+		want     bool
+	}{
+		{name: "open", want: false},
+		{name: "closed, nothing taken", closedAt: hour, want: true},
+		{name: "closed, nothing taken, 30 days before", closedAt: now.Add(-closedKept), want: false},
+		{name: "closed, change.closed taken", closedAt: hour, open: closedKind, want: false},
+		{name: "closed, change.closed refused", closedAt: hour, refused: closedKind, want: false},
+		{name: "merged, change.closed taken", closedAt: hour, merged: true, open: closedKind, want: true},
+		{name: "merged, change.closed refused", closedAt: hour, merged: true, refused: closedKind, want: true},
+		{name: "merged, change.accepted taken", closedAt: hour, merged: true, open: acceptedKind, want: false},
+		{name: "merged, change.accepted refused", closedAt: hour, merged: true, refused: acceptedKind, want: false},
+	} {
+		d := &watchedDraft{ClosedAt: tc.closedAt, Merged: tc.merged}
+		if tc.open != "" {
+			d.Open = map[string][]string{tc.open: {head1}}
+		}
+		if tc.refused != "" {
+			d.Refused = map[string]string{tc.refused: head1}
+		}
+		if got := d.endPending(now); got != tc.want {
+			t.Errorf("%s: pending %t, want %t", tc.name, got, tc.want)
+		}
+	}
+	w := &watched{Drafts: map[int]*watchedDraft{7: {ClosedAt: now.Add(-closedKept)}}, Bases: map[string]*watchedBase{}}
+	w.prune(now, nil, nil)
+	if w.Drafts[7] != nil {
+		t.Error("a pull request closed 30 days before whose end Qory Apiary never took is kept")
+	}
+	w = &watched{Drafts: map[int]*watchedDraft{7: {ClosedAt: hour}}, Bases: map[string]*watchedBase{}}
+	if ttl, ok := w.keptFor(now, nil, nil); !ok || ttl != closedKept-time.Hour {
+		t.Errorf("a pull request whose end is pending: kept %v for %v, want until 30 days after its close", ok, ttl)
+	}
+}
+
+// TestAMergeReadWithNoMergeCommitSendsNothing reads a merged pull request whose merge
+// commit GitHub did not return: it sends nothing, and its end stays pending, so the next
+// read sends change.accepted.
+func TestAMergeReadWithNoMergeCommitSendsNothing(t *testing.T) {
+	now := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	d := &watchedDraft{BaseBranch: "main", HeadSHA: head1}
+	b := &watchedBase{Tip: tip1}
+	merged := closedAt(head1, "")
+	merged.Merged = true
+	if got := pullEvents(octoApp, 7, d, b, pullReads{Pull: merged}, nil, now); len(got) != 0 {
+		t.Errorf("events %v", eventsOf(got))
+	}
+	if !d.Merged || !d.endPending(now) {
+		t.Errorf("merged %t, pending %t", d.Merged, d.endPending(now))
+	}
+	got := pullEvents(octoApp, 7, d, b, pullReads{Pull: closedAt(head1, merge1)}, nil, now)
+	if !reflect.DeepEqual(eventsOf(got), []event{{acceptedKind, open, merge1, "The pull request was merged."}}) {
+		t.Errorf("events %v", eventsOf(got))
+	}
+}
+
+// TestClosedReopenedAndClosedAgainOpensChangeClosedAgain closes a pull request, has Qory
+// Apiary take change.closed, reopens it, has Qory Apiary take the cleared event, and
+// closes it again at the same head: change.closed opens again with the same key.
+func TestClosedReopenedAndClosedAgainOpensChangeClosedAgain(t *testing.T) {
+	now := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	d := &watchedDraft{BaseBranch: "main", HeadSHA: head1}
+	b := &watchedBase{Tip: tip1}
+	closed := []event{{closedKind, open, head1, "The pull request was closed."}}
+	if got := pullEvents(octoApp, 7, d, b, pullReads{Pull: closedAt(head1, "")}, nil, now); !reflect.DeepEqual(eventsOf(got), closed) {
+		t.Fatalf("closed: %v", eventsOf(got))
+	}
+	d.took(closedKind, open, head1)
+	got := pullEvents(octoApp, 7, d, b, pullReads{Pull: pullAt(head1, nil)}, nil, now)
+	if !reflect.DeepEqual(eventsOf(got), []event{{closedKind, cleared, head1, "The pull request was reopened."}}) || !d.ClosedAt.IsZero() {
+		t.Fatalf("reopened: %v, closed_at %v", eventsOf(got), d.ClosedAt)
+	}
+	d.took(closedKind, cleared, head1)
+	if got := pullEvents(octoApp, 7, d, b, pullReads{Pull: closedAt(head1, "")}, nil, now); !reflect.DeepEqual(eventsOf(got), closed) {
+		t.Errorf("closed again: %v", eventsOf(got))
+	}
+}
+
+// TestARefusedEndEventCountsAsTaken has Qory Apiary refuse the change.closed of a closed
+// pull request with 400: the end is no longer pending, and the same read queues nothing
+// again.
+func TestARefusedEndEventCountsAsTaken(t *testing.T) {
+	e := watchEnv(t)
+	e.apiary.refuse = func(string, int) (int, string) { return 400, `{"error":"invalid_request"}` }
+	read := watchReads{Pulls: map[int]pullReads{7: {Pull: closedAt(head1, "")}}}
+	if err := e.out.applyWatch(octoApp, read); err != nil {
+		t.Fatal(err)
+	}
+	sendAll(t, e)
+	d := watchedDraftOf(t, e.st, octoApp, 7)
+	if d.Refused[closedKind] != head1 || d.endPending(e.clock()) {
+		t.Fatalf("refused %v, pending %t", d.Refused, d.endPending(e.clock()))
+	}
+	if err := e.out.applyWatch(octoApp, read); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.waiting(t); len(got) != 0 {
+		t.Errorf("a refused end event was queued again: %v", eventsOf(got))
 	}
 }

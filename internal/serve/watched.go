@@ -39,7 +39,7 @@ type watched struct {
 // entry's branch and base branch. HeadSHA is the head commit as GitHub last returned
 // it, to the call that opened, updated or kept the pull request or to a read of it,
 // empty while neither returned one. ClosedAt is when serve saw the
-// pull request closed or merged, zero while it is open. ReadAt is when the newest read
+// pull request closed or merged, zero while it is open, and Merged whether it was merged. ReadAt is when the newest read
 // of GitHub applied to it began, see [watchReads.At], or when the answer of the call that
 // opened, updated or kept it was read, whichever is newer.
 //
@@ -65,6 +65,7 @@ type watchedDraft struct {
 	BaseBranch      string              `json:"base_branch"`
 	HeadSHA         string              `json:"head_sha,omitempty"`
 	ClosedAt        time.Time           `json:"closed_at,omitzero"`
+	Merged          bool                `json:"merged,omitempty"`
 	ReadAt          time.Time           `json:"read_at,omitzero"`
 	Open            map[string][]string `json:"open,omitempty"`
 	Refused         map[string]string   `json:"refused,omitempty"`
@@ -134,29 +135,32 @@ func conditionHeld(delivered []string, states map[string]string) bool {
 }
 
 // heldDraft is whether a condition of the pull request d is held, see [conditionHeld],
-// with the states of its events that wait in the outbox, w, or d is closed and Qory
-// Apiary has not taken its end, see [watchedDraft.endTaken]: the periodic check reads it
-// and the record keeps it until then.
+// with the states of its events that wait in the outbox, w.
 func heldDraft(d *watchedDraft, w waiting) bool {
 	for _, kind := range pullKinds {
 		if conditionHeld(d.Open[kind], w[kind]) {
 			return true
 		}
 	}
-	return !d.ClosedAt.IsZero() && !d.endTaken()
+	return false
 }
 
-// endTaken is whether Qory Apiary took or refused the event that the merge or the close
-// of d sends: change.accepted or change.closed. shortcut: a change.closed refused before
-// the pull request was reopened counts for a later close too; keep the refused key per
-// close if that shows.
-func (d *watchedDraft) endTaken() bool {
-	for _, kind := range []string{contracts.EventChangeAccepted, contracts.EventChangeClosed} {
-		if len(d.Open[kind]) > 0 || d.Refused[kind] != "" {
-			return true
-		}
+// endPending is whether d is closed, less than [closedKept] before now, and Qory Apiary
+// has not taken or refused the event of its end: change.accepted for a merged pull
+// request, change.closed for one closed without a merge. The periodic check reads it
+// until then, so an end event dropped undelivered is sent again; past [closedKept] the
+// record drops it, see [watched.prune], whether or not Qory Apiary took the event.
+// shortcut: a change.closed refused before the pull request was reopened counts for a
+// later close too; keep the refused key per close if that shows.
+func (d *watchedDraft) endPending(now time.Time) bool {
+	if d.ClosedAt.IsZero() || !now.Before(d.ClosedAt.Add(closedKept)) {
+		return false
 	}
-	return false
+	kind := contracts.EventChangeClosed
+	if d.Merged {
+		kind = contracts.EventChangeAccepted
+	}
+	return len(d.Open[kind]) == 0 && d.Refused[kind] == ""
 }
 
 // prune drops each pull request closed [closedKept] or longer before now, and each base

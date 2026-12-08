@@ -47,7 +47,8 @@ func (p *puller) sweep(ctx context.Context, installation int64, targets []pullTa
 // collection ref, while the collection is linked, and applies what it read, see
 // [Adapter.applyRead]. It reads, with listings' requests, see [github.Watch]:
 //   - each pull request the record has, and each closed one for [closedRead] after it
-//     closed or while it is held, see [heldDraft], so a pull request reopened with no
+//     closed, while a condition of it is held, see [heldDraft], or while its end event
+//     is pending, see [watchedDraft.endPending], so a pull request reopened with no
 //     webhook is seen: one read closed or merged clears each condition still open,
 //     sends change.accepted or change.closed until Qory Apiary takes it, and nothing
 //     more of it is read;
@@ -79,7 +80,7 @@ func (p *puller) sweepCollection(ctx context.Context, installation int64, ref st
 	var numbers []int
 	for _, n := range sortedKeys(rec.Drafts) {
 		d := rec.Drafts[n]
-		if d.ClosedAt.IsZero() || at.Before(d.ClosedAt.Add(closedRead)) || heldDraft(d, pulls[n]) {
+		if d.ClosedAt.IsZero() || at.Before(d.ClosedAt.Add(closedRead)) || heldDraft(d, pulls[n]) || d.endPending(at) {
 			numbers = append(numbers, n)
 		}
 	}
