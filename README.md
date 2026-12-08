@@ -359,10 +359,10 @@ For each entry, the adapter:
   a commit that the base branch lacks, then submit again."
 - Opens a pull request from the branch into the entry's `base_branch` when it finds none,
   as a draft when `handed_over` is `false`, and ready for review when it is `true`. If
-  GitHub refuses the
-  draft because the repository cannot have draft pull requests (422 "Draft pull requests
-  are not supported in this repository.", as for a private repository on GitHub Free or
-  GitHub Pro), it opens a ready pull request with the same title and text, and reports
+  GitHub refuses the draft because the repository cannot have draft pull requests (422
+  "Draft pull requests are not supported in this repository.", as for a private
+  repository on GitHub Free or GitHub Pro), it opens a ready pull request with the same
+  title and text, and reports
   the state `open` with the action `created`. It never changes the base branch of an
   existing pull request, so a later entry with another `base_branch` edits the same pull
   request and leaves its base as the person set it.
