@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/qoryai/integrations/contracts"
 	"github.com/qoryai/qory-github"
@@ -171,8 +172,9 @@ func TestALaterVersionHandedOverUpdatesTheTextAndTheState(t *testing.T) {
 // TestAFailedMoveIsReportedOrTriedAgain: GraphQL answers the mutation with an error. A
 // FORBIDDEN error is reported as not_permitted and an UNPROCESSABLE one as refused, each
 // with a detail that starts with the fix and has GraphQL's type and message, and no reply.
-// A RATE_LIMITED error, and an error with no type, fail the step, with no report, and the
-// entry is applied again.
+// RATE_LIMITED on each of its 5 tries, an error with no type, and a type that the adapter
+// does not know fail the step, with no report; once GraphQL answers again, the next step
+// marks the draft ready and replies updated.
 func TestAFailedMoveIsReportedOrTriedAgain(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, reason, fix string
@@ -181,9 +183,11 @@ func TestAFailedMoveIsReportedOrTriedAgain(t *testing.T) {
 		{"unprocessable", `{"data":{"moved":null},"errors":[{"type":"UNPROCESSABLE","message":"Pull request is in clean status"}]}`, github.ReasonRefused, github.FixForgeRefused},
 		{"rate limited", `{"data":null,"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`, "", ""},
 		{"untyped", `{"data":null,"errors":[{"message":"Something went wrong while executing your query."}]}`, "", ""},
+		{"another type", `{"data":null,"errors":[{"type":"SERVICE_UNAVAILABLE","message":"Try again later."}]}`, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newChangeWired(t)
+			w.adapter.pacers = map[int64]*github.Pacer{42: {Sleep: func(context.Context, time.Duration) error { return nil }}}
 			first := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft))
 			w.apiary.add(first)
 			w.stepOK(t)
@@ -192,7 +196,13 @@ func TestAFailedMoveIsReportedOrTriedAgain(t *testing.T) {
 			err := w.feed.step(context.Background())
 			if tc.reason == "" {
 				if err == nil || len(w.apiary.changeReports()) != 0 || len(w.apiary.replies()) != 1 || cursorIs(w, "c_2") {
-					t.Errorf("the step returned %v, reports %v, replies %d", err, w.apiary.changeReports(), len(w.apiary.replies()))
+					t.Fatalf("the step returned %v, reports %v, replies %d", err, w.apiary.changeReports(), len(w.apiary.replies()))
+				}
+				setGitHub(w.gh, func(f *fakeGitHub) { f.moveFail = "" })
+				w.stepOK(t)
+				replies := w.apiary.replies()
+				if len(replies) != 2 || replied(replies[1]) != widgetsPull("open", "updated") || len(w.apiary.changeReports()) != 0 || !cursorIs(w, "c_2") {
+					t.Errorf("the replies are %+v, reports %v", replies, w.apiary.changeReports())
 				}
 				return
 			}
@@ -216,17 +226,61 @@ func TestAFailedMoveIsReportedOrTriedAgain(t *testing.T) {
 	}
 }
 
+// TestAMoveThatFailsAfterTheUpdateIsTriedAgainAlone: a later version with a new title and
+// text and handed_over true updates the draft, and the move fails with an error that may
+// pass. The next step finds the title and the text as the entry has them, sends no second
+// PATCH, marks the draft ready, and replies updated.
+func TestAMoveThatFailsAfterTheUpdateIsTriedAgainAlone(t *testing.T) {
+	w := newChangeWired(t)
+	w.apiary.add(changeOf(testChangeID, testTitle, "First text.", targetOf("acme/widgets", 1, openDraft)))
+	w.stepOK(t)
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.moveFail = `{"data":null,"errors":[{"message":"Something went wrong while executing your query."}]}`
+	})
+	target := targetOf("acme/widgets", 2, update(1))
+	target.ready = true
+	w.apiary.add(previously(changeOf(testChangeID2, "Fix the widget well", "Second text.", target), testTitle))
+	if err := w.feed.step(context.Background()); err == nil {
+		t.Fatal("the step with a failed move returned no error")
+	}
+	setGitHub(w.gh, func(f *fakeGitHub) { f.moveFail = "" })
+	w.stepOK(t)
+	patches := 0
+	for _, c := range pullCallsOf(w, 0) {
+		if strings.HasPrefix(c, "PATCH") {
+			patches++
+		}
+	}
+	pulls := w.gh.pullRequests("acme/widgets")
+	if patches != 1 || len(pulls) != 1 || pulls[0].draft || pulls[0].title != "Fix the widget well" || pulls[0].body != blockOf("Second text.") {
+		t.Fatalf("%d updates, the pull requests are %+v", patches, pulls)
+	}
+	want := gotDraft{Number: 1, URL: "https://github.com/acme/widgets/pull/1", Title: "Fix the widget well", State: "open", Action: "updated"}
+	if replies := w.apiary.replies(); len(replies) != 2 || replied(replies[1]) != want || len(w.apiary.changeReports()) != 0 {
+		t.Errorf("the replies are %+v, want %+v; reports %v", replies, want, w.apiary.changeReports())
+	}
+	if moves := w.gh.pullMoves(); !slices.Equal(moves, []string{"ready 1", "ready 1"}) {
+		t.Errorf("the moves are %v", moves)
+	}
+}
+
 // TestAnEntryWithoutABooleanHandedOverIsRefused: an entry without handed_over, or with
-// null or a string, is reported as refused with a detail that starts with the fix, and
-// nothing is sent to GitHub. The page is read, and the entry after it is applied.
+// null, a string or a number, is reported as refused with a detail that starts with the
+// fix, and nothing is sent to GitHub. The page is read, and the entry after it is applied.
 func TestAnEntryWithoutABooleanHandedOverIsRefused(t *testing.T) {
 	for name, value := range map[string]any{"absent": absentMember{}, "null": nil, "a string": "true", "a number": 1} {
 		t.Run(name, func(t *testing.T) {
 			w := newChangeWired(t)
-			refused := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft))
-			applied := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/gadgets", 1, openDraft))
-			w.apiary.add(refused, applied)
+			w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft)))
 			w.apiary.withMembers(0, map[string]any{"handed_over": value})
+			w.stepOK(t)
+			w.gh.mu.Lock()
+			sent := slices.Clone(w.gh.requests)
+			w.gh.mu.Unlock()
+			if len(sent) != 0 {
+				t.Errorf("GitHub was sent %v", sent)
+			}
+			w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/gadgets", 1, openDraft)))
 			w.stepOK(t)
 			if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) {
 				t.Errorf("reports %v", r)

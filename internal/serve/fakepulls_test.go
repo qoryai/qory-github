@@ -252,9 +252,10 @@ func (p *ghPullRec) nodeID() string { return "PR_" + p.repo + "#" + strconv.Itoa
 
 // movePull answers GraphQL's markPullRequestReadyForReview and convertPullRequestToDraft
 // for the pull request whose node id is id, as GitHub answers them: the pull request's
-// isDraft after the mutation, an error of the type NOT_FOUND for an id it does not know,
-// and, for a draft in a repository in noDrafts, an error with the words of REST's 422.
-// f.mu is held.
+// isDraft after the mutation, and an error of the type NOT_FOUND for an id it does not
+// know. For a draft in a repository in noDrafts it answers an error of the type
+// UNPROCESSABLE with the words of REST's 422: GitHub's GraphQL answer for that case is
+// assumed, not observed, see the shortcut of noDraftsError in submit.go. f.mu is held.
 func (f *fakeGitHub) movePull(w http.ResponseWriter, query, id string) {
 	draft := strings.Contains(query, "convertPullRequestToDraft")
 	var found *ghPullRec

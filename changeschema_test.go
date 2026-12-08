@@ -16,7 +16,9 @@ import (
 // pull-request artifact type, a copy of the pull-request schema of the Qory harness
 // (modules/software-factory/skills/running-a-software-workflow/schemas/) without the
 // property draft, which the adapter does not read: the entry's handed_over decides
-// whether the pull request is a draft. Copy it again when the schema changes, and leave
+// whether the pull request is a draft. The harness's schema still requires draft: true
+// until it drops the property. Data with draft still agrees, since the parser ignores a
+// member that the copy does not define. Copy the schema again when it changes, and leave
 // draft out.
 func pullRequestSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()

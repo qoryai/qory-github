@@ -174,8 +174,9 @@ func (a *Adapter) repositoryOf(ctx context.Context, id int64, ch contracts.Chang
 // pull request ready for review. An update moves the pull request to that state too.
 //
 // The checks come in this order, each before any request: the kind, the must_understand
-// list, see [mustUnderstandRefusal], handed_over, which handedOver is the error of, see
-// [changesPage], the target, see [Adapter.checkTarget], the data, see
+// list, see [mustUnderstandRefusal], handed_over (handedOver is not nil when the entry's
+// handed_over is missing or is not true or false, see [changesPage]), the target, see
+// [Adapter.checkTarget], the data, see
 // [github.ParsePullRequestData], the title and the text. A change kind that the adapter
 // does not apply, a must_understand list that is no list or has a pointer that the
 // adapter does not define, a handed_over that is missing or is not true or false, data
