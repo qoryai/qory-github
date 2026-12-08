@@ -324,7 +324,8 @@ change what the program does, and notes it under Upgrading.
 
 - Deploy this `qory-github-server` after a Qory Apiary that writes `handed_over` on each
   `change_request` entry. This adapter reports an entry without `handed_over` as
-  `refused`, and opens no pull request for it. An earlier `qory-github-server` ignores
+  `refused`, and opens no pull request for it. That includes an entry that the earlier
+  Qory Apiary wrote and that the adapter has not read when you deploy it. An earlier `qory-github-server` ignores
   `handed_over`, unless the entry's `must_understand` lists `/handed_over`: then it reports
   the entry as `refused`.
 - Deploy this `qory-github-server` together with, or before, a Qory Apiary that sends
