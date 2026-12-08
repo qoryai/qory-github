@@ -655,16 +655,16 @@ The adapter records an event as sent only once Qory Apiary takes it. Until then:
 repository that Qory Apiary links, once Qory Apiary took the pull request in changes seen
 (see [Pull requests in Qory Apiary](#pull-requests-in-qory-apiary)). It sends the events
 `change.conflicted`, `change.out_of_date`, `change.checks_failed`,
-`change.checks_running`, `change.accepted`, `change.closed` and `change.handed_over` for
-such a pull request, by the rules, keys and summaries of
+`change.checks_running`, `change.accepted`, `change.closed`, `change.handed_over` and
+`change.review_commented` for such a pull request, by the rules, keys and summaries of
 [Events about the pull requests of a change request](#events-about-the-pull-requests-of-a-change-request).
 It differs from a pull request of a change request in four ways:
 
 - The event names the pull request by `change_ref`: the repository's collection and the
   pull request's number, such as `#34`. Qory Apiary returns 204 and changes nothing for
   a pull request that it does not hold.
-- The adapter sends no `change.review_commented`, and no `change.base_failed` for a
-  base branch that only people's pull requests go into.
+- The adapter sends no `change.base_failed` for a base branch that only people's pull
+  requests go into.
 - A push to the base branch does not read each person's pull request into it again. The
   adapter reads a person's pull request again when GitHub sends a webhook about the pull
   request or about the checks on its newest commit, and at each periodic check. When
@@ -686,6 +686,10 @@ At each periodic check the adapter reads, for each open pull request of a person
 - 1 request for its check runs, and 1 more for its commit statuses on an installation
   that approved Commit statuses, each with one more request for each further 100
   check runs or statuses;
+- 3 requests for its comments and reviews, each with one more request for each
+  further 100. The first periodic check after the adapter starts to watch the pull
+  request reads all its comments and reviews, and sends a `change.review_commented`
+  for each one;
 - 1 more request for the pull request, 10 seconds later, when GitHub had not yet worked
   out whether it has merge conflicts.
 

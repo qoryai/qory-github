@@ -21,13 +21,19 @@ change what the program does, and notes it under Upgrading.
   `change.checks_failed`, `change.checks_running`, `change.accepted`, `change.closed` and
   `change.handed_over` for each pull request of a person that Qory Apiary took in changes
   seen, named by `change_ref`, by the rules of the pull requests of a change request. It
-  sends no comment of such a pull request and never writes to it. See
+  never writes to such a pull request. See
   [Events about the pull requests of people](README.md#events-about-the-pull-requests-of-people).
 - `qory-github-server serve` sends `write_path` with each pull request in changes seen:
   its head branch, when the head branch is in the same repository, by the repositories'
   ids. A pull request from a fork, or one whose head repository GitHub does not return
   to the App, has none. See
   [Pull requests in Qory Apiary](README.md#pull-requests-in-qory-apiary).
+- `qory-github-server serve` sends `change.review_commented` for each comment and review
+  on a pull request of a person that Qory Apiary took in changes seen, named by
+  `change_ref`, by the rules of the pull requests of a change request. It reads the
+  comments and reviews of each such pull request at each periodic check, 3 requests for
+  each, and at the first check sends each comment the pull request has. See
+  [Events about the pull requests of people](README.md#events-about-the-pull-requests-of-people).
 - A run credential call for `work` with access `read` may list several repositories in
   `resources`, all of one connection and one installation. `qory-github-server serve`
   mints one token for them, with `contents: read`, and answers one credential with the

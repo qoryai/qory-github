@@ -61,9 +61,9 @@ func (p *puller) sweep(ctx context.Context, installation int64, targets []pullTa
 //   - each base branch the record has and each base of a pull request read open: its
 //     tip, and the checks of its tip when [watched.baseChecked], so a base with no
 //     open pull request is watched until its change.base_failed clears;
-//   - for each pull request read open: how far its head is behind its base's tip and
-//     the checks of its head; and for one a change_request entry opened, its comments
-//     and reviews from [commentsOverlap] before comments_since.
+//   - for each pull request read open: how far its head is behind its base's tip, the
+//     checks of its head, and its comments and reviews from [commentsOverlap] before
+//     comments_since.
 //
 // A person's pull request read at the head and base tip of the compare applied last has
 // its checks read alone, with no compare, so how far it is behind stays, see
@@ -192,7 +192,7 @@ func (p *puller) sweepCollection(ctx context.Context, installation int64, ref st
 		} else {
 			r, err = readHead(ctx, w, pr, base.Tip)
 		}
-		if err == nil && rec.Drafts[n].byRun() {
+		if err == nil {
 			var since time.Time
 			if s := rec.Drafts[n].CommentsSince; !s.IsZero() {
 				since = s.Add(-commentsOverlap)

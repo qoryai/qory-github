@@ -751,15 +751,14 @@ func (c ghWatchComment) read(kind, at string) github.CommentRead {
 
 // pullComment queues the change.review_commented event of the comment c on the pull
 // request number of the repository t, built from the delivery alone, see
-// [commentEvents], when serve watches the pull request and a change_request entry
-// opened it, see [watchedDraft.byRun]; it reads nothing on GitHub.
+// [commentEvents], when serve watches the pull request, whether a change_request entry
+// or a person opened it; it reads nothing on GitHub.
 func (a *Adapter) pullComment(d Delivery, repo ghWatchRepo, number int, c github.CommentRead) error {
 	t, ok := watchRepoOf(d, repo)
 	if a.events == nil || !ok || number <= 0 {
 		return nil
 	}
-	// A person's pull request, which has no change_request_id, sends no comment.
-	if id, _, watched, err := watchedSubject(a.Store, t.ref, number); err != nil || !watched || id == "" {
+	if _, _, watched, err := watchedSubject(a.Store, t.ref, number); err != nil || !watched {
 		return err
 	}
 	return a.events.applyWatch(t.ref, watchReads{Pulls: map[int]pullReads{number: {Comments: []github.CommentRead{c}}}})

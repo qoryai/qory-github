@@ -97,7 +97,7 @@ type watchedBase struct {
 }
 
 // byRun is whether a change_request entry opened or updated the pull request: its
-// events name the entry's change_request_id and target, and it has comments and a
+// events name the entry's change_request_id and target, and it has a
 // change.base_failed of its base. A person's pull request has neither, even once an
 // entry updates it, see [watchedDraft.Person].
 func (d *watchedDraft) byRun() bool { return d.ChangeRequestID != "" && !d.Person }

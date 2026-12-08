@@ -148,9 +148,11 @@ func TestChangesSeenNotServedWatchesNothing(t *testing.T) {
 	}
 }
 
-// TestACommentOnAPersonsPullRequestSendsNothing delivers a comment, a review and a review
-// comment on dana's watched pull request: no change.review_commented is sent.
-func TestACommentOnAPersonsPullRequestSendsNothing(t *testing.T) {
+// TestACommentOnAPersonsPullRequestIsSent delivers a comment, an approval and a review
+// comment on dana's watched pull request: each sends one change.review_commented under
+// change_ref, with the comment, as for a pull request of a change request. The comment
+// delivered again sends nothing more.
+func TestACommentOnAPersonsPullRequestIsSent(t *testing.T) {
 	w := newWatchWired(t)
 	linkCollection(w.st, widgetsRef)
 	p := personPull()
@@ -166,24 +168,36 @@ func TestACommentOnAPersonsPullRequestSendsNothing(t *testing.T) {
 	}
 	comment := map[string]any{"node_id": "IC_9", "user": map[string]any{"login": "erin"}, "body": "Nice.", "html_url": "https://github.com/acme/widgets/pull/3#issuecomment-9", "created_at": "2026-12-08T09:00:00Z"}
 	w.deliverDone(t, "issue_comment", guidOf(2), map[string]any{"action": "created", "issue": map[string]any{"number": 3, "pull_request": map[string]any{}}, "comment": comment, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()})
-	review := map[string]any{"node_id": "PRR_9", "user": map[string]any{"login": "erin"}, "body": "Fine.", "state": "APPROVED", "html_url": "https://github.com/acme/widgets/pull/3#pullrequestreview-9", "submitted_at": "2026-12-08T09:00:00Z"}
+	review := map[string]any{"node_id": "PRR_9", "user": map[string]any{"login": "erin"}, "body": "", "state": "APPROVED", "html_url": "https://github.com/acme/widgets/pull/3#pullrequestreview-9", "submitted_at": "2026-12-08T09:01:00Z"}
 	w.deliverDone(t, "pull_request_review", guidOf(3), map[string]any{"action": "submitted", "review": review, "pull_request": map[string]any{"number": 3}, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()})
-	if waiting, _, err := w.adapter.events.waiting(); err != nil || len(waiting) != 0 {
-		t.Errorf("events wait: %+v, %v", waiting, err)
-	}
-	for _, e := range w.workItemEvents(t) {
-		if e.Kind == contracts.EventChangeReviewCommented {
-			t.Errorf("a comment on a person's pull request is sent: %+v", e)
+	line := map[string]any{"node_id": "PRRC_9", "user": map[string]any{"login": "build-bot[bot]"}, "body": "Off by one.", "html_url": "https://github.com/acme/widgets/pull/3#discussion_r9", "created_at": "2026-12-08T09:02:00Z"}
+	w.deliverDone(t, "pull_request_review_comment", guidOf(4), map[string]any{"action": "created", "comment": line, "pull_request": map[string]any{"number": 3}, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()})
+	var got []string
+	for _, e := range w.eventsSent(t, 3) {
+		if e.Kind != contracts.EventChangeReviewCommented {
+			continue
 		}
+		if e.ChangeRef == nil || *e.ChangeRef != (contracts.EventChangeRef{Collection: widgetsRef, Ref: "#3"}) || e.ChangeRequestID != "" || e.Target != nil || e.Comment == nil {
+			t.Fatalf("event %+v", e)
+		}
+		got = append(got, e.Key+" "+e.Summary+" "+e.Comment.AuthorName+" "+e.Comment.Text+" "+e.Comment.URL)
 	}
+	if want := []string{
+		"IC_9 erin commented on the pull request. erin Nice. https://github.com/acme/widgets/pull/3#issuecomment-9",
+		"PRR_9 erin approved the pull request. erin  https://github.com/acme/widgets/pull/3#pullrequestreview-9",
+		"PRRC_9 build-bot[bot] commented on the pull request. build-bot[bot] Off by one. https://github.com/acme/widgets/pull/3#discussion_r9",
+	}; !slices.Equal(got, want) {
+		t.Errorf("comments %q, want %q", got, want)
+	}
+	w.deliverDone(t, "issue_comment", guidOf(5), map[string]any{"action": "created", "issue": map[string]any{"number": 3, "pull_request": map[string]any{}}, "comment": comment, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()})
+	w.eventsSent(t, 3)
 }
 
 // TestTheRoundListsTheOpenPullRequestsAndWatchesPeoples has the round list acme/widgets's
 // open pull requests: a watched one a change_request entry opened, and dana's. Changes
 // seen has both in one complete part; dana's is watched from then on, read from the
-// listing with no read of the pull request alone and no read of its comments, as the
-// other's are read, and its
-// conflict is sent under change_ref. A merge of dana's pull request, which the next
+// listing with no read of the pull request alone, its comments read as the other's are,
+// and its conflict is sent under change_ref. A merge of dana's pull request, which the next
 // listing leaves out, is read alone and sends change.accepted.
 func TestTheRoundListsTheOpenPullRequestsAndWatchesPeoples(t *testing.T) {
 	w, p, clock := sweeping(t)
@@ -207,8 +221,9 @@ func TestTheRoundListsTheOpenPullRequestsAndWatchesPeoples(t *testing.T) {
 	}; !slices.Equal(briefs(got), want) {
 		t.Errorf("events %q, want %q", briefs(got), want)
 	}
-	if w.ghRequests("/pulls/3") != 0 || w.ghRequests("/issues/3/comments") != 0 || w.ghRequests("/pulls/1/reviews") != 1 {
-		t.Errorf("reads of 3 alone %d, of its comments %d, of 1's reviews %d", w.ghRequests("/pulls/3"), w.ghRequests("/issues/3/comments"), w.ghRequests("/pulls/1/reviews"))
+	alone := w.ghRequests("/pulls/3") - w.ghRequests("/pulls/3/")
+	if alone != 0 || w.ghRequests("/issues/3/comments") != 1 || w.ghRequests("/pulls/3/reviews") != 1 || w.ghRequests("/pulls/1/reviews") != 1 {
+		t.Errorf("reads of 3 alone %d, of its comments %d, of its reviews %d, of 1's reviews %d", alone, w.ghRequests("/issues/3/comments"), w.ghRequests("/pulls/3/reviews"), w.ghRequests("/pulls/1/reviews"))
 	}
 	w.setPull(3, func(p *ghPullRec) { p.merged, p.mergeSHA = true, sha(903) })
 	roundAt(p, clock, time.Hour)
@@ -441,7 +456,7 @@ func TestTheRoundReadsAgainAPersonsPullRequestWhoseConflictsAreUnknown(t *testin
 	}; !slices.Equal(briefs(got), want) {
 		t.Errorf("events %q, want %q", briefs(got), want)
 	}
-	if n := w.ghRequests("GET /repos/acme/widgets/pulls/3"); n != 1 {
+	if n := w.ghRequests("GET /repos/acme/widgets/pulls/3") - w.ghRequests("GET /repos/acme/widgets/pulls/3/"); n != 1 {
 		t.Errorf("%d reads of the pull request alone", n)
 	}
 }
@@ -470,5 +485,48 @@ func TestTheRoundComparesAPersonsPullRequestOnlyOnceItMoves(t *testing.T) {
 	roundAt(p, clock, 2*time.Hour)
 	if compares() != 2 {
 		t.Errorf("after main moved: %d compares", compares())
+	}
+}
+
+// TestTheRoundSendsTheCommentsOfAPersonsPullRequest has the round read dana's pull
+// request with one comment in its conversation and one approval: each sends one
+// change.review_commented under change_ref. The next round reads them again and sends
+// nothing more; a comment made after it is sent.
+func TestTheRoundSendsTheCommentsOfAPersonsPullRequest(t *testing.T) {
+	w, p, clock := sweeping(t)
+	pull := personPull()
+	pull.mergeable, pull.draft = isTrue, true
+	approval := map[string]any{"node_id": "PRR_7", "user": map[string]any{"login": "erin"}, "body": "", "state": "APPROVED", "html_url": "https://github.com/acme/widgets/pull/3#pullrequestreview-7", "submitted_at": pullStart.Add(-time.Minute).Format(time.RFC3339)}
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.pulls = append(f.pulls, pull)
+		f.tips["main"] = sha(6)
+		f.pullComments["issues/3/comments"] = []map[string]any{issueCommentOn(3, "IC_7", pullStart.Add(-2*time.Minute))}
+		f.pullComments["pulls/3/reviews"] = []map[string]any{approval}
+	})
+	comments := func(es []contracts.WorkItemEvent) []string {
+		var out []string
+		for _, e := range es {
+			if e.Kind != contracts.EventChangeReviewCommented {
+				continue
+			}
+			if e.ChangeRef == nil || *e.ChangeRef != (contracts.EventChangeRef{Collection: widgetsRef, Ref: "#3"}) || e.ChangeRequestID != "" {
+				t.Fatalf("event %+v", e)
+			}
+			out = append(out, e.Key+": "+e.Summary)
+		}
+		return out
+	}
+	roundAt(p, clock, 0)
+	if got, want := comments(w.eventsSent(t, 2)), []string{"IC_7: dana commented on the pull request.", "PRR_7: erin approved the pull request."}; !slices.Equal(got, want) {
+		t.Fatalf("comments %q, want %q", got, want)
+	}
+	roundAt(p, clock, time.Hour)
+	w.eventsSent(t, 2)
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.pullComments["issues/3/comments"] = append(f.pullComments["issues/3/comments"], issueCommentOn(3, "IC_8", pullStart.Add(90*time.Minute)))
+	})
+	roundAt(p, clock, 2*time.Hour)
+	if got := comments(w.eventsSent(t, 3)[2:]); !slices.Equal(got, []string{"IC_8: dana commented on the pull request."}) {
+		t.Errorf("the next comment %q", got)
 	}
 }
