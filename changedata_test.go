@@ -63,7 +63,7 @@ func pullData(mutate func(m map[string]any)) json.RawMessage {
 
 // TestParsePullRequestDataReadsTheMembers: the branch, the base, the commits and the
 // draft are read from the members of the pull-request type; the members of the envelope
-// that the data repeats are ignored.
+// that the data repeats are ignored. Data without draft asks for a draft.
 func TestParsePullRequestDataReadsTheMembers(t *testing.T) {
 	d, err := ParsePullRequestData(pullData(nil))
 	if err != nil {
@@ -75,6 +75,17 @@ func TestParsePullRequestDataReadsTheMembers(t *testing.T) {
 	d, err = ParsePullRequestData(pullData(func(m map[string]any) { m["draft"] = false }))
 	if err != nil || d.Draft {
 		t.Errorf("no draft wanted: %+v, %v", d, err)
+	}
+	d, err = ParsePullRequestData(pullData(func(m map[string]any) { delete(m, "draft") }))
+	if err != nil || !d.Draft {
+		t.Errorf("no draft member: %+v, %v", d, err)
+	}
+	for _, doc := range []string{`{"draft" : false ,`, `{"draft":true,`} {
+		data := string(pullData(func(m map[string]any) { delete(m, "draft") }))
+		d, err = ParsePullRequestData(json.RawMessage(doc + data[1:]))
+		if err != nil || d.Draft != strings.Contains(doc, "true") {
+			t.Errorf("%s: %+v, %v", doc, d, err)
+		}
 	}
 }
 
@@ -184,9 +195,10 @@ func TestParsePullRequestDataRefusesEachBrokenRule(t *testing.T) {
 		{"earlier_commits as a string", many(100, set("earlier_commits", "3")), "", "data.earlier_commits"},
 		{"earlier_commits null", many(100, set("earlier_commits", nil)), "", "data.earlier_commits"},
 		{"earlier_commits 0.5", many(100, set("earlier_commits", json.RawMessage("0.5"))), "", "data.earlier_commits"},
-		{"no draft", set("draft", nil), "", "data.draft is not true or false"},
-		{"a draft that is a string", set("draft", "true"), "", "not a JSON object"},
-		{"a draft that is an object", set("draft", map[string]any{"action": "open"}), "", "not a JSON object"},
+		{"a draft that is null", set("draft", nil), "", "data.draft is not true or false"},
+		{"a draft that is a number", set("draft", 1), "", "data.draft is not true or false"},
+		{"a draft that is a string", set("draft", "true"), "", "data.draft is not true or false"},
+		{"a draft that is an object", set("draft", map[string]any{"action": "open"}), "", "data.draft is not true or false"},
 		{"data that is an array", nil, `[]`, "not a JSON object"},
 		{"data that is null", nil, `null`, "not a JSON object"},
 		{"a branch that is a number", nil, `{"branch": 5}`, "not a JSON object"},
@@ -327,7 +339,8 @@ func TestDataMembersMatchTheMembersParsePullRequestDataReads(t *testing.T) {
 
 // TestParsePullRequestDataMatchesMemberNamesInExactCase has data with Branch beside
 // branch: the member in other case is ignored, whichever comes first, and a name in other
-// case alone is a member that is missing.
+// case alone is a member that is missing. A missing branch or base branch is refused, and
+// Draft false without draft asks for a draft.
 func TestParsePullRequestDataMatchesMemberNamesInExactCase(t *testing.T) {
 	data := string(pullData(nil))
 	for name, doc := range map[string]string{
@@ -341,12 +354,15 @@ func TestParsePullRequestDataMatchesMemberNamesInExactCase(t *testing.T) {
 	}
 	for _, mutate := range []func(m map[string]any){
 		func(m map[string]any) { m["Branch"] = m["branch"]; delete(m, "branch") },
-		func(m map[string]any) { m["Draft"] = m["draft"]; delete(m, "draft") },
 		func(m map[string]any) { m["base_Branch"] = m["base_branch"]; delete(m, "base_branch") },
 	} {
 		if _, err := ParsePullRequestData(pullData(mutate)); err == nil {
 			t.Error("a name in other case is the member")
 		}
+	}
+	d, err := ParsePullRequestData(pullData(func(m map[string]any) { m["Draft"] = false; delete(m, "draft") }))
+	if err != nil || !d.Draft {
+		t.Errorf("Draft false is the member draft: %+v, %v", d, err)
 	}
 }
 

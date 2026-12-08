@@ -12,8 +12,7 @@
     "base",
     "branch",
     "base_branch",
-    "steps",
-    "draft"
+    "steps"
   ],
   "additionalProperties": false,
   "properties": {

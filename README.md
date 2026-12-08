@@ -321,11 +321,12 @@ For each entry, the adapter:
   at most 1024 commits and the reply to Qory Apiary at most 1024 commit addresses; a reply
   of more than 1 MiB is not sent, and the log has the error); `steps`, a list, each with a
   full commit id and a `step` of 1 to 128 characters on one line; `earlier_commits`, a
-  whole number from 1; and `draft`, `true` or `false`. One line has no control character,
-  no U+2028 or U+2029, and no format character other than U+200C and U+200D. The `target`,
-  `title` and `text` of the data are ignored: the adapter uses those of the entry. Data
-  that breaks a rule gets a failure report with the reason `refused`, and a `detail` that
-  has the member and, for a stopped character, its code point.
+  whole number from 1; and `draft`, `true` or `false` when the data has it. One line has
+  no control character, no U+2028 or U+2029, and no format character other than U+200C
+  and U+200D. The `target`, `title` and `text` of the data are ignored: the adapter uses
+  those of the entry. Data that breaks a rule gets a failure report with the reason
+  `refused`, and a `detail` that has the member and, for a stopped character, its code
+  point.
 - Checks the entry's `title` and `text` before it sends anything to GitHub. A title that
   has a control character, U+2028, U+2029, or a format character other than U+200C and
   U+200D, or has no character that is not a space, U+200C or U+200D, gets a failure report
@@ -350,13 +351,14 @@ For each entry, the adapter:
   lacks (422), the entry gets a failure report with the reason `refused` and the fix "Push
   a commit that the base branch lacks, then submit again."
 - Opens a pull request from the branch into the entry's `base_branch` when it finds none,
-  as a draft when `draft` is `true`. If GitHub refuses the draft because the repository
-  cannot have draft pull requests (422 "Draft pull requests are not supported in this
-  repository.", as for a private repository on GitHub Free or GitHub Pro), it opens a
-  ready pull request with the same title and text, and reports the state `open` with the
-  action `created`. It never changes the base branch of an existing pull request, so a
-  later entry with another `base_branch` edits the same pull request and leaves its base
-  as the person set it. It never changes whether an existing pull request is a draft.
+  as a draft when `draft` is `true` or the data has no `draft`. If GitHub refuses the
+  draft because the repository cannot have draft pull requests (422 "Draft pull requests
+  are not supported in this repository.", as for a private repository on GitHub Free or
+  GitHub Pro), it opens a ready pull request with the same title and text, and reports
+  the state `open` with the action `created`. It never changes the base branch of an
+  existing pull request, so a later entry with another `base_branch` edits the same pull
+  request and leaves its base as the person set it. It never changes whether an existing
+  pull request is a draft.
 - Changes nothing in a pull request at `previous.address` that is closed or merged, and
   reports its state (`closed` or `merged`) with the action `kept`.
 - Changes an open or draft pull request only where something differs, and reports

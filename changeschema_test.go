@@ -14,8 +14,9 @@ import (
 
 // pullRequestSchema is testdata/pull-request.schema.json compiled: the schema of the
 // pull-request artifact type, a copy of the pull-request schema of the Qory harness
-// (modules/software-factory/skills/running-a-software-workflow/schemas/). Copy it again
-// when the schema changes.
+// (modules/software-factory/skills/running-a-software-workflow/schemas/) in which draft is
+// not required, since the adapter opens a draft when the data has none. Copy it again
+// when the schema changes, and leave draft out of the required members.
 func pullRequestSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
 	b, err := os.ReadFile("testdata/pull-request.schema.json")

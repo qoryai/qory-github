@@ -303,6 +303,11 @@ change what the program does, and notes it under Upgrading.
   request with the same title and text, and replies with the state `open` and the action
   `created`. Any other 422 is handled as before. Before, the entry got a failure report
   with the reason `refused`, and the repository got no pull request.
+- A `change_request` entry's `data.draft` is optional. Without it,
+  `qory-github-server serve` opens a draft pull request, or a ready one where the
+  repository cannot have drafts. A `data.draft` that is not `true` or `false`, such as
+  `null` or `"true"`, is still refused. Before, an entry without `data.draft` got a
+  failure report with the reason `refused`.
 
 ### Upgrading
 
