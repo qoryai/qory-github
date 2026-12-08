@@ -117,6 +117,12 @@
       "change_kinds": [
         "pull-request"
       ],
+      "change_nouns": {
+        "pull-request": {
+          "one": "pull request",
+          "other": "pull requests"
+        }
+      },
       "event_kinds": [
         {
           "kind": "change.conflicted",

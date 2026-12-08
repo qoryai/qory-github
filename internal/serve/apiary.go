@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -517,6 +518,10 @@ func errNotTheFeedsDocument(what string) error {
 	return fmt.Errorf("%s: the answer is not the feed's document: it is not one JSON object, repeats a member, has a member of the wrong type or has text that is not UTF-8", what)
 }
 
+// pointerHandedOver is the must_understand pointer to handed_over of a change_request
+// entry, which [checkChanges] refuses.
+const pointerHandedOver = "/handed_over"
+
 // checkChanges reads a page of the change feed, whose signature is checked already,
 // and refuses one that is not of the version and the revision serve implements, or
 // whose cursor is not one: a cursor is never taken from a page refused. The revision
@@ -572,6 +577,12 @@ func checkChanges(body []byte) (changesPage, error) {
 			ch = contracts.Change(entry.change)
 			// An error here means that unmet has the error already.
 			_ = json.Unmarshal(entry.MustUnderstand, &ch.MustUnderstand)
+			// The contract defines handed_over, but the adapter does not apply it yet, so
+			// an entry that lists it is refused with the contract's text for a member the
+			// adapter does not define.
+			if unmet == nil && ch.Kind == contracts.ChangeRequest && slices.Contains(ch.MustUnderstand, pointerHandedOver) {
+				unmet = errors.New(`Use an adapter that defines "` + pointerHandedOver + `". The entry lists it in must_understand, and this adapter does not define it.`)
+			}
 		}
 		page.Changes = append(page.Changes, ch)
 		page.unmet = append(page.unmet, unmet)

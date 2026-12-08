@@ -61,7 +61,8 @@ type CredentialRole struct {
 // SourceRole is the source adapter, qory-github-server: the lines Qory Apiary shows,
 // verbatim and as plain text, to set it up, start it, install it, change which
 // repositories it reaches and uninstall it, the steps of its guide, and the words it
-// names the source's items and collections by, as description.json holds them.
+// names the source's items, collections and change requests by, as description.json
+// holds them.
 // [Describe] always holds it; qory-github describe prints it only where QORY_FEATURES
 // names factory, and qory-github-server serve sends it in the description it declares
 // at each start.
@@ -81,6 +82,10 @@ type SourceRole struct {
 	// draft pull request with the address of each commit, so Qory Apiary writes a
 	// change_request entry of that kind to the change feed for each target it stores.
 	ChangeKinds []string `json:"change_kinds,omitempty"`
+	// ChangeNouns are GitHub's words for a change request of a kind of ChangeKinds, one
+	// and many, which Qory Apiary shows in place of change request: for pull-request,
+	// pull request and pull requests.
+	ChangeNouns map[string]Noun `json:"change_nouns,omitempty"`
 	// EventKinds are the kinds of work item event the adapter sends Qory Apiary, POST
 	// /v1/work-item-events, about a pull request it opened and about its base branch, each
 	// with the line Qory Apiary shows for it.
@@ -113,7 +118,8 @@ type SourceRole struct {
 }
 
 // Noun is the source's words for one thing, One, and for more than one, Other, which
-// Qory Apiary shows where it names those things: the source's items or its collections.
+// Qory Apiary shows where it names those things: the source's items, its collections or
+// its change requests.
 type Noun struct {
 	One   string `json:"one"`
 	Other string `json:"other"`

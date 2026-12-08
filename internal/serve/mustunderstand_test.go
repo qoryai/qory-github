@@ -175,6 +175,33 @@ func TestAChangeRequestWithAPointerOfTheEntryItDoesNotDefineIsRefused(t *testing
 	checkMustUnderstandDetail(t, w, "/target/extra", entry, nil)
 }
 
+// TestAChangeRequestThatMustUnderstandHandedOverIsRefused lists /handed_over, which the
+// contract defines and the adapter does not apply: the entry is reported refused with the
+// contract's text for a member that the adapter does not define, and is not applied.
+func TestAChangeRequestThatMustUnderstandHandedOverIsRefused(t *testing.T) {
+	w := newChangeWired(t)
+	entry := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 2, openDraft))
+	entry.MustUnderstand = []string{"/handed_over"}
+	w.apiary.add(entry)
+	w.stepOK(t)
+	if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) {
+		t.Errorf("reports %v", r)
+	}
+	unknown := entry
+	unknown.MustUnderstand = []string{"/zz"}
+	b, err := json.Marshal(unknown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := contracts.CheckChangeMustUnderstand(b)
+	if want == nil || detailOf(w, 0) != strings.Replace(want.Error(), `"/zz"`, `"/handed_over"`, 1) {
+		t.Errorf("detail %q, want the contract's text for /zz with /handed_over: %v", detailOf(w, 0), want)
+	}
+	if len(w.gh.requests) != 0 || len(w.apiary.replies()) != 0 || !cursorIs(w, "c_1") {
+		t.Errorf("GitHub was asked %v, replies %+v", w.gh.requests, w.apiary.replies())
+	}
+}
+
 // TestTheDetailOfARefusedPointerIsOneShortLine lists a pointer of 250 control characters,
 // below data and not: the detail has at most 1000 characters, no control character and no
 // line break.
