@@ -38,21 +38,20 @@ change what the program does, and notes it under Upgrading.
   head branch and repository, and never by its base branch. Found by the branch, only an
   open pull request counts, so an entry with no `previous.address`, or with one that is
   unusable or gone, gets a new pull request, with the action `created`, when the branch
-  has only closed or merged ones. It opens a pull request when it finds none, as a draft
-  when `draft` is `true` or missing, and changes only the text between the lines
-  `<!-- qory:start -->` and `<!-- qory:end -->` of the description, and the title only
-  while it equals `previous.title`. It never changes whether a pull request is a draft,
-  and does not change a closed or merged pull request. The adapter reads the members of
-  the `pull-request` artifact type (its schema in the Qory harness is the source):
-  `branch`, `base_branch`, `head`, `base`, `commits`, `steps`, `earlier_commits` and
-  `draft`, and checks each: a branch name that git accepts and that is one line, a full
+  has only closed or merged ones. It opens a pull request when it finds none, and changes
+  only the text between the lines `<!-- qory:start -->` and `<!-- qory:end -->` of the
+  description, and the title only while it equals `previous.title`. The entry's
+  `handed_over` decides whether the pull request is a draft, see Changed. It does not
+  change a closed or merged pull request. The adapter reads the members of the
+  `pull-request` artifact type (its schema in the Qory harness is the source): `branch`,
+  `base_branch`, `head`, `base`, `commits`, `steps` and `earlier_commits`, and checks
+  each: a branch name that git accepts and that is one line, a full
   commit id as the address path of each commit and a collection of one line of 1 to 200
   characters, at least 1 commit and no limit from the adapter on their number (the
   contract limits an array in `data` to 1024 items, so the reply has at most 1024 commit
   addresses), a list of steps, each with a `step` of 1 to 128 characters on one line,
-  `earlier_commits` as a whole number from 1, and `draft`, when the data has it, as `true`
-  or `false`; data that breaks a rule is reported as `refused`, with the code point of a stopped character in
-  the `detail`. A title that has a control character, U+2028, U+2029 or a format character
+  and `earlier_commits` as a whole number from 1; data that breaks a rule is reported as
+  `refused`, with the code point of a stopped character in the `detail`. A title that has a control character, U+2028, U+2029 or a format character
   other than U+200C and U+200D, or no character that is not a space, U+200C or U+200D, is
   reported as `refused` before any request to GitHub, with a `detail` that starts with the
   fix; so is a `text` that has a line that is `<!-- qory:start -->` or
@@ -252,8 +251,8 @@ change what the program does, and notes it under Upgrading.
   is reported as `refused`, with a `detail` that starts with the fix. A pointer below
   `data` is defined when it points to a member of the `pull-request` data: `target`,
   `title`, `text`, `branch`, `base_branch`, `head`, `base` and each of `commits` with
-  their `collection` and `address`, `steps` with `commit` and `step` for each,
-  `earlier_commits`, and `draft`. An entry with a status of its kind that the adapter
+  their `collection` and `address`, `steps` with `commit` and `step` for each, and
+  `earlier_commits`. An entry with a status of its kind that the adapter
   does not know still stops its answer.
 - `qory-github-server serve` matches the name of a member of a document from Qory Apiary
   in exact case: the change feed and its entries, the calls to the adapter, the data of
@@ -303,14 +302,31 @@ change what the program does, and notes it under Upgrading.
   request with the same title and text, and replies with the state `open` and the action
   `created`. Any other 422 is handled as before. Before, the entry got a failure report
   with the reason `refused`, and the repository got no pull request.
-- A `change_request` entry's `data.draft` is optional. Without it,
-  `qory-github-server serve` opens a draft pull request, or a ready one where the
-  repository cannot have drafts. A `data.draft` that is not `true` or `false`, such as
-  `null` or `"true"`, is still refused. Before, an entry without `data.draft` got a
-  failure report with the reason `refused`.
+- A `change_request` entry's `handed_over` decides whether its pull request is a draft,
+  and `data.draft` is no longer read. `qory-github-server serve` opens the pull request as
+  a draft when `handed_over` is `false`, or a ready one where the repository cannot have
+  drafts, and ready for review when it is `true`. An update of a pull request at
+  `previous.address` also marks a draft ready for review when `handed_over` is `true`,
+  and turns a ready pull request into a draft when it is `false`, with GitHub's GraphQL
+  mutations `markPullRequestReadyForReview` and `convertPullRequestToDraft`. Where the
+  repository cannot have drafts, the pull request stays ready, and the action is `kept`
+  when nothing else changed. The reply's action is `updated` when the state, the title
+  or the description changed, and `kept` when nothing changed. An entry without
+  `handed_over`, or with a value that is not `true` or `false`, is reported as `refused`
+  before any request to GitHub, with a `detail` that starts with the fix. `draft` in
+  `data` is a member that the adapter does not define: it is ignored, and a
+  `must_understand` that lists `/data/draft` is reported as `refused`. Before, the
+  adapter opened a draft when `data.draft` was `true` or missing, refused a `data.draft`
+  that was not `true` or `false`, and never changed whether an existing pull request was
+  a draft.
 
 ### Upgrading
 
+- Deploy this `qory-github-server` after a Qory Apiary that writes `handed_over` on each
+  `change_request` entry. This adapter reports an entry without `handed_over` as
+  `refused`, and opens no pull request for it. An earlier `qory-github-server` ignores
+  `handed_over`, unless the entry's `must_understand` lists `/handed_over`: then it reports
+  the entry as `refused`.
 - Deploy this `qory-github-server` together with, or before, a Qory Apiary that sends
   `organisation_slug` in its set-up pass. An earlier `qory-github-server` refuses such a
   pass as a link that is not valid.

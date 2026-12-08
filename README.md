@@ -297,8 +297,9 @@ under the same `ref`. Each issue is an item whose target has the same `ref` and 
 `qory-github-server serve` opens or updates the pull request for each
 `change_request` entry of the kind `pull-request` that Qory Apiary writes to its change
 feed, one entry and so one repository at a time. The description of the adapter lists that
-kind in `roles.source.change_kinds`. It calls GitHub's REST API with an installation token
-of the App for that one repository, which has `pull_requests: write` and no other
+kind in `roles.source.change_kinds`. It calls GitHub's REST API, and GitHub's GraphQL API
+to mark a draft ready for review or turn a pull request into a draft, with an installation
+token of the App for that one repository, which has `pull_requests: write` and no other
 permission. The App needs the permission Pull requests:
 read and write on its installation; an App that `qory-github setup` creates has it. The run
 and its machine hold no token for this.
@@ -312,6 +313,11 @@ For each entry, the adapter:
   the shape `owner/name`; an entry with any other address is logged and passed. An
   entry whose `must_understand` the adapter cannot meet (see below) is reported as
   `refused` before the adapter checks its address.
+- Checks the entry's `handed_over`, which decides whether the pull request is a draft:
+  `false` while the change request is being worked on, `true` once it is handed over for
+  people to review. An entry without `handed_over`, or with a value that is not `true` or
+  `false`, gets a failure report with the reason `refused` and a `detail` that starts with
+  the fix, and nothing is sent to GitHub.
 - Checks the entry's `data`, which has the members of the `pull-request` artifact type
   (the type's schema in the Qory harness is the source of the members): `branch` and
   `base_branch`, names that git accepts, each one line; `head`, `base` and each of
@@ -320,8 +326,8 @@ For each entry, the adapter:
   on their number (the contract limits an array in `data` to 1024 items, so an entry has
   at most 1024 commits and the reply to Qory Apiary at most 1024 commit addresses; a reply
   of more than 1 MiB is not sent, and the log has the error); `steps`, a list, each with a
-  full commit id and a `step` of 1 to 128 characters on one line; `earlier_commits`, a
-  whole number from 1; and `draft`, `true` or `false` when the data has it. One line has
+  full commit id and a `step` of 1 to 128 characters on one line; and `earlier_commits`,
+  a whole number from 1. A `draft` in the data is ignored. One line has
   no control character, no U+2028 or U+2029, and no format character other than U+200C
   and U+200D. The `target`, `title` and `text` of the data are ignored: the adapter uses
   those of the entry. Data that breaks a rule gets a failure report with the reason
@@ -351,18 +357,27 @@ For each entry, the adapter:
   lacks (422), the entry gets a failure report with the reason `refused` and the fix "Push
   a commit that the base branch lacks, then submit again."
 - Opens a pull request from the branch into the entry's `base_branch` when it finds none,
-  as a draft when `draft` is `true` or the data has no `draft`. If GitHub refuses the
+  as a draft when `handed_over` is `false`, and ready for review when it is `true`. If
+  GitHub refuses the
   draft because the repository cannot have draft pull requests (422 "Draft pull requests
   are not supported in this repository.", as for a private repository on GitHub Free or
   GitHub Pro), it opens a ready pull request with the same title and text, and reports
   the state `open` with the action `created`. It never changes the base branch of an
   existing pull request, so a later entry with another `base_branch` edits the same pull
-  request and leaves its base as the person set it. It never changes whether an existing
-  pull request is a draft.
+  request and leaves its base as the person set it.
 - Changes nothing in a pull request at `previous.address` that is closed or merged, and
   reports its state (`closed` or `merged`) with the action `kept`.
 - Changes an open or draft pull request only where something differs, and reports
-  `updated`, or `kept` when nothing differs.
+  `updated`, or `kept` when nothing differs. It changes the title and the description
+  first. Then it marks a draft ready for review when `handed_over` is `true`
+  (`markPullRequestReadyForReview`), and turns a ready pull request into a draft when
+  `handed_over` is `false` (`convertPullRequestToDraft`). Qory Apiary writes an entry again
+  when only `handed_over` changed, and the adapter updates the pull request at its
+  `previous.address` the same way. Where the repository cannot have draft pull requests,
+  the pull request stays ready, with no failure report. A GraphQL error of the type
+  `FORBIDDEN` or `NOT_FOUND` gets a failure report with the reason `not_permitted`, and
+  any other error with a type gets one with the reason `refused`, except `RATE_LIMITED`:
+  the adapter applies the entry again, as for a 5xx status.
 
 The adapter reads the change feed as a reader that may be older than Qory Apiary:
 
@@ -377,7 +392,7 @@ The adapter reads the change feed as a reader that may be older than Qory Apiary
   starts with the fix. A pointer below `data` is defined when it points to a member of
   the `pull-request` data: `target`, `title`, `text`, `branch`, `base_branch`, `head`,
   `base` and each of `commits` with their `collection` and `address`, `steps` with `commit`
-  and `step` for each, `earlier_commits`, and `draft`.
+  and `step` for each, and `earlier_commits`.
 
 The adapter reads the other documents that Qory Apiary sends it the same way: the
 connect pass, the setup pass, the answer to the grants, the answer to the secrets
@@ -464,7 +479,7 @@ header and no address with a password.
 | `not_permitted` | GitHub returned 404 for a request about the pull request, or 302 or 307 to the lookup of the installation, or 403 for something other than a rate limit, or the App has no installation on the repository, or the installation is suspended, or GitHub returned 401 until the retries ended, also for the token of the installation. The fix is to give the App the Pull requests permission and access to the repository. |
 | `target_gone` | GitHub returned 404, 410, 301 or 308 for the read of the repository by its id, or 301 or 308 for the lookup of its installation or for a pull request call. The fix for the read by id is to check that the repository exists and the App's installation reaches it. The fix for the lookup or a pull request call is to link the repository by its new name. |
 | `too_long` | The run's title or description is over 256 or 20000 characters, or the description of the pull request would pass 65536 characters, or GitHub's 422 says a text is too long. The fix names the text to shorten. |
-| `refused` | The entry's `change_kind` is not `pull-request`, or its `must_understand` lists a pointer that the adapter does not define or is not a list of JSON Pointers, or its `data` breaks a rule of the kind, or its `title` has a character that the title rule stops or no character that is not a space, U+200C or U+200D, or its `text` has a marker line, or GitHub's 422 says the head branch or the base branch does not exist (the fix is to push the branch again, or to create the base branch), or GitHub returned 400, or 422 for any other cause than a length limit (a 422 for a draft in a repository that cannot have draft pull requests is not refused: the adapter opens a ready pull request), or another 4xx status that a retry does not change, also from the lookup of the installation, or an answer that arrived but cannot be used (it is no JSON of the documented shape, or it is larger than the limit), or an error that is neither an answer nor a failure to reach GitHub, or a 422 that says a pull request exists when none is found, after the retries ended: the same request fails again. The `detail` has GitHub's status and message, except for a `must_understand` that the adapter cannot meet: that `detail` starts with the fix, has the pointer when there is one, and has no GitHub status or message. |
+| `refused` | The entry's `change_kind` is not `pull-request`, or its `must_understand` lists a pointer that the adapter does not define or is not a list of JSON Pointers, or its `handed_over` is missing or is not `true` or `false`, or its `data` breaks a rule of the kind, or its `title` has a character that the title rule stops or no character that is not a space, U+200C or U+200D, or its `text` has a marker line, or GitHub's 422 says the head branch or the base branch does not exist (the fix is to push the branch again, or to create the base branch), or GitHub returned 400, or 422 for any other cause than a length limit (a 422 for a draft in a repository that cannot have draft pull requests is not refused: the adapter opens a ready pull request), or another 4xx status that a retry does not change, also from the lookup of the installation, or an answer that arrived but cannot be used (it is no JSON of the documented shape, or it is larger than the limit), or an error that is neither an answer nor a failure to reach GitHub, or a 422 that says a pull request exists when none is found, after the retries ended: the same request fails again. The `detail` has GitHub's status and message, or for a GraphQL error its type and message, except for a `must_understand` that the adapter cannot meet and a `handed_over` that is missing or not `true` or `false`: that `detail` starts with the fix, has the pointer when there is one, and has no GitHub status or message. |
 | `unreachable` | GitHub timed out, did not connect, closed the connection while its answer was read, was busy, rate limited or returned 5xx for a day. Each entry is reported by the last error of its tries. |
 
 ### Token expiry
