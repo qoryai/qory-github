@@ -124,6 +124,9 @@ type Adapter struct {
 	// request, by its collection and ref, see [Adapter.seenAgain].
 	seenMu   sync.Mutex
 	seenLast map[string]seenBody
+	// seenSleep, when set, waits out Qory Apiary's 429 to changes seen; nil waits on a
+	// timer.
+	seenSleep func(ctx context.Context, d time.Duration) error
 }
 
 func (a *Adapter) log() *slog.Logger {

@@ -398,3 +398,10 @@ func (p *ghPullRec) seenNode() map[string]any {
 		"commits": map[string]any{"nodes": commits},
 	}
 }
+
+// seenAskedNow is how many reads for changes seen GitHub was asked for.
+func (f *fakeGitHub) seenAskedNow() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.seenAsked
+}

@@ -558,6 +558,9 @@ func (o *outbox) applyWatch(ref string, reads watchReads) error {
 				}
 				d.BaseBranch = base
 				events = append(events, pullEvents(ref, n, d, w.base(base), r, pulls[n], now)...)
+				if r.Behind != nil {
+					d.BehindAt = d.HeadSHA + "/" + w.base(base).Tip
+				}
 			}
 			// A person's pull request sends no comment.
 			var comments []eventEntry
@@ -724,8 +727,9 @@ func watchRefused(o *outbox, log *slog.Logger) func(eventEntry, bool) {
 }
 
 // watchSubjectOf is the sender's subject hook: the newest change_request_id and target
-// of a watched pull request, see [watchedSubject], or for a person's pull request its
-// change_ref, the repository's collection and #number, as changes seen sent its ref.
+// of a watched pull request, see [watchedSubject], or for a person's pull request, one
+// first watched as a person's included, see [watchedDraft.Person], its change_ref, the
+// repository's collection and #number, as changes seen sent its ref.
 func watchSubjectOf(st *store.Store) func(string, int) (eventSubject, bool, error) {
 	return func(ref string, number int) (eventSubject, bool, error) {
 		id, target, ok, err := watchedSubject(st, ref, number)

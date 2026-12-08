@@ -39,7 +39,10 @@ type watched struct {
 // entry, or one of a person, see [watchSeen]. ChangeRequestID and Target are those of
 // the newest entry applied to it, as the entry wrote them: every event about the pull
 // request names them. A person's pull request has none, see [watchedDraft.byRun], and
-// its events name it by change_ref. Installation is the installation that reached the
+// its events name it by change_ref. Person says the pull request was first watched as
+// a person's, see [watchSeen]: it keeps change_ref, and no entry gives it a
+// change_request_id, so it is never sent under both subjects. BehindAt is the head and
+// the base tip, head/tip, of the compare applied last. Installation is the installation that reached the
 // repository then. HeadBranch and BaseBranch are the entry's branch and base branch,
 // or for a person's pull request the branches GitHub returned; a head branch in a fork
 // is empty, since a branch of that name in the repository is another. HeadSHA is the
@@ -77,6 +80,8 @@ type watchedDraft struct {
 	Refused         map[string]string   `json:"refused,omitempty"`
 	CommentsSince   time.Time           `json:"comments_since,omitzero"`
 	Seen            map[string]int64    `json:"seen,omitempty"`
+	Person          bool                `json:"person,omitempty"`
+	BehindAt        string              `json:"behind_at,omitempty"`
 }
 
 // watchedBase is a base branch that a watched pull request goes into. Tip is its head
@@ -93,8 +98,16 @@ type watchedBase struct {
 
 // byRun is whether a change_request entry opened or updated the pull request: its
 // events name the entry's change_request_id and target, and it has comments and a
-// change.base_failed of its base. A person's pull request has neither.
-func (d *watchedDraft) byRun() bool { return d.ChangeRequestID != "" }
+// change.base_failed of its base. A person's pull request has neither, even once an
+// entry updates it, see [watchedDraft.Person].
+func (d *watchedDraft) byRun() bool { return d.ChangeRequestID != "" && !d.Person }
+
+// unmoved is whether the person's pull request d, read open as pr into a base whose
+// tip is tip, has the head and the base tip that the compare applied last was read
+// for, see [watchedDraft.BehindAt], so how far it is behind is as that compare had it.
+func (d *watchedDraft) unmoved(pr github.PullRead, tip string) bool {
+	return d != nil && !d.byRun() && tip != "" && d.BehindAt == pr.HeadSHA+"/"+tip
+}
 
 // seenKept is how long before comments_since a comment key seen is kept: a read of the
 // comments starts [commentsOverlap] before comments_since, so it never reads again a
@@ -535,6 +548,9 @@ func watchedSubject(st *store.Store, ref string, number int) (changeRequestID st
 	if d == nil {
 		return "", contracts.Target{}, false, nil
 	}
+	if d.Person {
+		return "", contracts.Target{}, true, nil
+	}
 	return d.ChangeRequestID, d.Target, true, nil
 }
 
@@ -571,7 +587,7 @@ func watchSeen(st *store.Store, now time.Time, ref string, installation int64, p
 			if p.ByApp || w.Drafts[n] != nil || p.Pull.State != "open" {
 				continue
 			}
-			d := &watchedDraft{Installation: installation, BaseBranch: p.Pull.BaseRef, HeadSHA: p.Pull.HeadSHA}
+			d := &watchedDraft{Installation: installation, BaseBranch: p.Pull.BaseRef, HeadSHA: p.Pull.HeadSHA, Person: true}
 			if !p.Fork {
 				d.HeadBranch = p.Pull.HeadRef
 			}
@@ -592,13 +608,9 @@ func watchSeen(st *store.Store, now time.Time, ref string, installation int64, p
 // its head at once, and now, when the answer was read, becomes its read time, so a read
 // that began before is not applied, see [watchReads.At]; with none returned, or with a
 // read applied that began after now, the head and the read time kept stay. What Qory
-// Apiary took as open and the comments' state stay as kept, unless the record watched
-// the pull request as a person's, see [watchedDraft.byRun]: it then starts again as the
-// entry's, so no key Qory Apiary took under change_ref is cleared under the entry's
-// subject.
-//
-// shortcut: what Qory Apiary took as open under change_ref stays open there, and an
-// event about it that waits in the outbox is sent under the entry's subject.
+// Apiary took as open and the comments' state stay as kept. A pull request first
+// watched as a person's, see [watchedDraft.Person], keeps change_ref: the entry's
+// change_request_id and target are not kept for it.
 func watchDraft(st *store.Store, now time.Time, ch contracts.Change, installation int64, data github.PullRequestData, got github.DraftResult) error {
 	target := *ch.Target
 	if target.Address != nil {
@@ -607,11 +619,14 @@ func watchDraft(st *store.Store, now time.Time, ch contracts.Change, installatio
 	}
 	return updateWatched(st, target.Collection, now, func(w *watched) error {
 		d := w.Drafts[got.Number]
-		if d == nil || !d.byRun() {
+		if d == nil {
 			d = &watchedDraft{}
 			w.Drafts[got.Number] = d
 		}
-		d.ChangeRequestID, d.Target, d.Installation = ch.ChangeRequestID, target, installation
+		if !d.Person {
+			d.ChangeRequestID, d.Target = ch.ChangeRequestID, target
+		}
+		d.Installation = installation
 		d.HeadBranch, d.BaseBranch = data.Branch, data.BaseBranch
 		if got.HeadSHA != "" && !d.ReadAt.After(now) {
 			d.HeadSHA, d.ReadAt = got.HeadSHA, now

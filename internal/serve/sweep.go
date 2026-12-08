@@ -65,6 +65,12 @@ func (p *puller) sweep(ctx context.Context, installation int64, targets []pullTa
 //     the checks of its head; and for one a change_request entry opened, its comments
 //     and reviews from [commentsOverlap] before comments_since.
 //
+// A person's pull request read at the head and base tip of the compare applied last has
+// its checks read alone, with no compare, so how far it is behind stays, see
+// [watchedDraft.unmoved]. One whose
+// merge conflicts GitHub had not yet worked out is read again at the end, see
+// [puller.mergeableAgain].
+//
 // A failed listing is logged, and each person's open pull request is then read alone. A failed
 // read of a pull request, or of the base it goes into, is logged and leaves that pull
 // request as it is this round; the others go on. The reads have the time before the
@@ -147,9 +153,6 @@ func (p *puller) sweepCollection(ctx context.Context, installation int64, ref st
 	}
 	checked := map[string]bool{}
 	for _, n := range numbers {
-		// shortcut: a person's pull request whose listing has merge conflicts not yet
-		// worked out keeps change.conflicted as it is, with no read again after a wait,
-		// so a base that moves before each periodic check may never show its conflicts.
 		pr, ok := listed[n]
 		if !ok || rec.Drafts[n].byRun() {
 			if pr, err = w.Pull(ctx, n); err != nil {
@@ -181,7 +184,14 @@ func (p *puller) sweepCollection(ctx context.Context, installation int64, ref st
 		if !ok {
 			continue
 		}
-		r, err := readHead(ctx, w, pr, base.Tip)
+		var r pullReads
+		if rec.Drafts[n].unmoved(pr, base.Tip) {
+			var checks github.ChecksRead
+			checks, err = w.Checks(ctx, pr.HeadSHA)
+			r = pullReads{Pull: &pr, Checks: &checks}
+		} else {
+			r, err = readHead(ctx, w, pr, base.Tip)
+		}
 		if err == nil && rec.Drafts[n].byRun() {
 			var since time.Time
 			if s := rec.Drafts[n].CommentsSince; !s.IsZero() {
@@ -203,5 +213,53 @@ func (p *puller) sweepCollection(ctx context.Context, installation int64, ref st
 	if ok, err := collectionLinked(p.store, ref); err != nil || !ok {
 		return err
 	}
-	return a.applyRead(t, reads)
+	if err := a.applyRead(t, reads); err != nil {
+		return err
+	}
+	return p.mergeableAgain(ctx, t, w, rec, reads, failed)
+}
+
+// mergeableWait is how long the periodic check waits before it reads again a person's
+// pull request whose merge conflicts GitHub had not yet worked out, see
+// [puller.mergeableAgain].
+const mergeableWait = 10 * time.Second
+
+// mergeableAgain reads again, after [mergeableWait], each person's open pull request of
+// reads, the periodic check's, whose merge conflicts GitHub had not yet worked out: 1
+// read each, which also has GitHub work them out. A pull request read at the same head
+// with the result is applied, so change.conflicted follows it at this check; one still
+// not worked out, or with a new head, waits for its webhook or the next check. A
+// failed read is logged.
+func (p *puller) mergeableAgain(ctx context.Context, t watchRepo, w github.Watch, rec *watched, reads watchReads, failed func(string, error, ...slog.Attr)) error {
+	var unknown []int
+	for _, n := range sortedKeys(reads.Pulls) {
+		r := reads.Pulls[n]
+		if d := rec.Drafts[n]; d != nil && !d.byRun() && r.Pull != nil && r.Pull.State == "open" && r.Pull.Mergeable == nil {
+			unknown = append(unknown, n)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	if err := p.wait(ctx, mergeableWait); err != nil {
+		return err
+	}
+	again := watchReads{Pulls: map[int]pullReads{}, At: p.adapter.clock()}
+	for _, n := range unknown {
+		pr, err := w.Pull(ctx, n)
+		if err != nil {
+			failed("checking a pull request serve watches", err, slog.Int("number", n))
+			continue
+		}
+		if pr.State == "open" && pr.Mergeable != nil && pr.HeadSHA == reads.Pulls[n].Pull.HeadSHA && pr.BaseRef == reads.Pulls[n].Pull.BaseRef {
+			again.Pulls[n] = pullReads{Pull: &pr}
+		}
+	}
+	if len(again.Pulls) == 0 {
+		return ctx.Err()
+	}
+	if ok, err := collectionLinked(p.store, t.ref); err != nil || !ok {
+		return err
+	}
+	return p.adapter.applyRead(t, again)
 }

@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -246,35 +247,78 @@ func TestWatchSeenAddsOnlyAPersonsPullRequestNotWatched(t *testing.T) {
 	}
 }
 
-// TestChangesSeenIsSentOnce has Qory Apiary answer 429, then 409
-// collection_not_linked: each body is sent once, since a body sent again would be a
-// replay with old data, the 429 is the error, and the 409 unlinks the collection.
-func TestChangesSeenIsSentOnce(t *testing.T) {
+// TestChangesSeenAfterA429IsReadAndSentAgain has Qory Apiary answer 429 twice with
+// Retry-After 1 to dana's opened pull request: serve waits a second each time, reads the
+// pull request again and sends it again, three sends in all, and watches it after the
+// third is taken. A 409 collection_not_linked unlinks the collection.
+func TestChangesSeenAfterA429IsReadAndSentAgain(t *testing.T) {
 	w := newWatchWired(t)
 	linkCollection(w.st, widgetsRef)
+	w.gh.mu.Lock()
+	w.gh.pulls = append(w.gh.pulls, personPull())
+	w.gh.mu.Unlock()
+	w.fake(func(f *watchFake) { f.tips["main"] = sha(6) })
+	var waits []time.Duration
+	w.adapter.seenSleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
 	w.apiary.mu.Lock()
 	w.apiary.retryAfter = "1"
 	w.apiary.refuse = func(route string, n int) (int, string) {
-		if route != routeChangesSeen {
-			return 0, ""
-		}
-		if n == 1 {
+		if route == routeChangesSeen && n <= 2 {
 			return 429, `{"error":"rate_limited"}`
 		}
-		return 409, `{"error":"collection_not_linked"}`
+		return 0, ""
 	}
 	w.apiary.mu.Unlock()
-	req := contracts.ChangesSeen{Version: contracts.Version, Time: contracts.FormatTime(time.Now()), CollectionRef: widgetsRef, Changes: []contracts.SeenChange{{Ref: "#3", URL: "https://github.com/acme/widgets/pull/3", ChangeKind: "pull-request", Title: "Three"}}}
-	if _, limited := retryWait(w.client.ChangesSeen(t.Context(), req)); !limited || len(w.apiary.sent(routeChangesSeen)) != 1 {
-		t.Fatalf("a 429: limited %v, sent %d", limited, len(w.apiary.sent(routeChangesSeen)))
+	asked := w.gh.seenAskedNow()
+	w.deliverDone(t, "pull_request", guidOf(1), pullEvent("opened", 3))
+	if n := len(w.apiary.sent(routeChangesSeen)); n != 3 || !slices.Equal(waits, []time.Duration{time.Second, time.Second}) || w.gh.seenAskedNow()-asked != 3 {
+		t.Fatalf("sent %d, waits %v, reads %d", n, waits, w.gh.seenAskedNow()-asked)
 	}
-	if err := w.client.ChangesSeen(t.Context(), req); !IsPermanent(err) {
-		t.Fatalf("a 409: %v", err)
+	if d := watchedDraftOf(t, w.st, widgetsRef, 3); d.byRun() {
+		t.Errorf("the record %+v", d)
 	}
+
+	w.apiary.mu.Lock()
+	w.apiary.refuse = func(route string, _ int) (int, string) {
+		if route == routeChangesSeen {
+			return 409, `{"error":"collection_not_linked"}`
+		}
+		return 0, ""
+	}
+	w.apiary.mu.Unlock()
+	w.setPull(3, func(p *ghPullRec) { p.title = "Delivery date, edited" })
+	w.deliverDone(t, "pull_request", guidOf(2), pullEvent("edited", 3))
 	eventually(t, "the collection unlinked", func() bool {
 		ok, err := collectionLinked(w.st, widgetsRef)
 		return err == nil && !ok
 	})
+}
+
+// TestAWatchedPullRequestIsReadWhenChangesSeenFails has Qory Apiary answer 503 to
+// changes seen for synchronize of a pull request a change_request entry opened: the
+// handler still reads the pull request and sends its conflict, and returns the error,
+// so the delivery is handled again.
+func TestAWatchedPullRequestIsReadWhenChangesSeenFails(t *testing.T) {
+	w := newWatchWired(t)
+	linkCollection(w.st, widgetsRef)
+	w.watchPull(t, 1, sha(5), "main", isFalse)
+	w.fake(func(f *watchFake) { f.tips["main"] = sha(6) })
+	w.apiary.mu.Lock()
+	w.apiary.refuse = func(route string, _ int) (int, string) {
+		if route == routeChangesSeen {
+			return 503, `{"error":"unavailable"}`
+		}
+		return 0, ""
+	}
+	w.apiary.mu.Unlock()
+	body, _ := json.Marshal(pullEvent("synchronize", 1))
+	err := w.adapter.pullRequest(context.Background(), Delivery{Event: "pull_request", Action: "synchronize", InstallationID: 42, Body: body})
+	if err == nil || IsPermanent(err) {
+		t.Errorf("the error %v", err)
+	}
+	if got := w.eventsSent(t, 1); brief(got[0]) != "change.conflicted open "+sha(5)+"/"+sha(6)+": The pull request has merge conflicts with main." {
+		t.Errorf("event %q", brief(got[0]))
+	}
 }
 
 // TestEachActionThatChangesAPullRequestSendsIt delivers edited, reopened and synchronize
@@ -338,11 +382,12 @@ func TestTheSameChangeInOneSecondIsSentOnce(t *testing.T) {
 	}
 }
 
-// TestAPersonsPullRequestAnEntryUpdatesStartsAgainAsTheEntrys watches pull request 2 as
-// a person's into release, with a conflict Qory Apiary took, then has a change_request
-// entry update it: the record holds it as the entry's with nothing taken as open, and
-// release's tip, which only the person's pull request went into, is not watched before.
-func TestAPersonsPullRequestAnEntryUpdatesStartsAgainAsTheEntrys(t *testing.T) {
+// TestAPersonsPullRequestAnEntryUpdatesKeepsChangeRef watches pull request 2 as a
+// person's into release, with a conflict Qory Apiary took, then has a change_request
+// entry update it: the record keeps it as the person's, with the conflict, and its
+// events still name it by change_ref. release's tip, which only that pull request goes
+// into, is not watched.
+func TestAPersonsPullRequestAnEntryUpdatesKeepsChangeRef(t *testing.T) {
 	w := newWatchWired(t)
 	if _, err := watchSeen(w.st, time.Now(), widgetsRef, 42, []github.SeenPull{{Pull: github.PullRead{Number: 2, State: "open", HeadSHA: sha(6), HeadRef: "topic", BaseRef: "release"}}}); err != nil {
 		t.Fatal(err)
@@ -354,15 +399,74 @@ func TestAPersonsPullRequestAnEntryUpdatesStartsAgainAsTheEntrys(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	w.watchPull(t, 2, sha(7), "release", isTrue)
+	d := watchedDraftOf(t, w.st, widgetsRef, 2)
+	if d.byRun() || !d.Person || d.ChangeRequestID != "" || len(d.Open) != 1 || d.HeadSHA != sha(7) {
+		t.Errorf("the record %+v", d)
+	}
+	subject, ok, err := watchSubjectOf(w.st)(widgetsRef, 2)
+	if err != nil || !ok || subject.ChangeRef == nil || subject.ChangeRef.Ref != "#2" || subject.ChangeRequestID != "" {
+		t.Errorf("the subject %+v, %v, %v", subject, ok, err)
+	}
 	if watchedSha(w.st, widgetsRef, sha(8)) {
 		t.Error("the tip of a base only a person's pull request goes into is watched")
 	}
-	w.watchPull(t, 2, sha(7), "release", isTrue)
-	d := watchedDraftOf(t, w.st, widgetsRef, 2)
-	if !d.byRun() || len(d.Open) != 0 || d.HeadSHA != sha(7) {
-		t.Errorf("the record %+v", d)
+}
+
+// TestTheRoundReadsAgainAPersonsPullRequestWhoseConflictsAreUnknown has the listing
+// answer dana's pull request with its merge conflicts not yet worked out, and GitHub
+// work them out by the read again at the end of the round: the round reads it alone
+// once and sends its conflict.
+func TestTheRoundReadsAgainAPersonsPullRequestWhoseConflictsAreUnknown(t *testing.T) {
+	w, p, clock := sweeping(t)
+	pull := personPull()
+	pull.mergeable = nil
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.pulls = append(f.pulls, pull)
+		f.tips["main"] = sha(6)
+		f.answered = func(f *fakeGitHub, request string, body []byte) {
+			if request == "POST /graphql" && strings.Contains(string(body), "pullRequests(") {
+				f.answered = nil
+				pull.mergeable = isFalse
+			}
+		}
+	})
+	roundAt(p, clock, 0)
+	got := w.eventsSent(t, 2)
+	if want := []string{
+		"change.conflicted open " + sha(30) + "/" + sha(6) + ": The pull request has merge conflicts with main.",
+		"change.handed_over open " + sha(30) + ": The pull request is ready for review.",
+	}; !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
 	}
-	if !watchedSha(w.st, widgetsRef, sha(8)) {
-		t.Error("the tip of a base a change_request entry's pull request goes into is not watched")
+	if n := w.ghRequests("GET /repos/acme/widgets/pulls/3"); n != 1 {
+		t.Errorf("%d reads of the pull request alone", n)
+	}
+}
+
+// TestTheRoundComparesAPersonsPullRequestOnlyOnceItMoves runs three rounds over dana's
+// pull request: the second, with its head and main's tip as the first read them, reads
+// its checks and no compare; the third, after main moved, compares again.
+func TestTheRoundComparesAPersonsPullRequestOnlyOnceItMoves(t *testing.T) {
+	w, p, clock := sweeping(t)
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.pulls = append(f.pulls, personPull())
+		f.tips["main"] = sha(6)
+	})
+	compares := func() int { return w.ghRequests("..." + sha(30)) }
+	checks := func() int { return w.ghRequests("/commits/" + sha(30) + "/check-runs") }
+	roundAt(p, clock, 0)
+	w.eventsSent(t, 2)
+	if compares() != 1 || checks() != 1 {
+		t.Fatalf("the first round: %d compares, %d check reads", compares(), checks())
+	}
+	roundAt(p, clock, time.Hour)
+	if compares() != 1 || checks() != 2 {
+		t.Errorf("the second round: %d compares, %d check reads", compares(), checks())
+	}
+	setGitHub(w.gh, func(f *fakeGitHub) { f.tips["main"] = sha(7) })
+	roundAt(p, clock, 2*time.Hour)
+	if compares() != 2 {
+		t.Errorf("after main moved: %d compares", compares())
 	}
 }

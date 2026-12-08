@@ -347,10 +347,10 @@ func (a *Apiary) Items(ctx context.Context, req contracts.SourceItems) error {
 	return a.unlinkOn(err, req.CollectionRef, began)
 }
 
-// ChangesSeen sends POST /v1/changes-seen once: its time is when the change requests
-// were read, so a try again would send old data with a time no later, and the same
-// body twice is a replay Qory Apiary refuses. A 429 is the error, not waited out: the
-// caller reads the pull requests again and sends a new body. When Qory Apiary answers
+// ChangesSeen sends POST /v1/changes-seen once: its time is when the pull requests were
+// read, and a retry needs a later time, which only a read again gives. A 429 is the
+// error, not waited out here: the caller waits, reads the pull requests again and sends
+// the new body, see [Adapter.seePull]. When Qory Apiary answers
 // 409 collection_not_linked, [Apiary.Unlinked] is called with the collection's ref, as
 // for [Apiary.Items], and the error is [Permanent].
 func (a *Apiary) ChangesSeen(ctx context.Context, req contracts.ChangesSeen) error {

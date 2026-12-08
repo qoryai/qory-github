@@ -132,8 +132,9 @@ func (a *Adapter) watchFailed(t watchRepo, err error) error {
 // its base branch changed, for a pull request serve watches, see [watchDraft] and
 // [watchSeen], read the pull request and what goes with it, see [Adapter.recheckPull],
 // and apply what they read, see [Adapter.applyRead]; so does any of the four for a
-// pull request watched from then on. A pull request serve does not watch, and every
-// other action, change nothing and read nothing more.
+// pull request watched from then on. The read of a watched pull request is made even
+// when changes seen fails. A pull request serve does not watch, and every other
+// action, change nothing and read nothing more.
 func (a *Adapter) pullRequest(ctx context.Context, d Delivery) error {
 	var ev struct {
 		Action  string `json:"action"`
@@ -157,25 +158,43 @@ func (a *Adapter) pullRequest(ctx context.Context, d Delivery) error {
 	if !ok || ev.Number <= 0 {
 		return nil
 	}
+	var seen error
 	switch ev.Action {
 	case "opened", "edited", "reopened", "synchronize":
 		added, err := a.seePull(ctx, t, ev.Number)
-		if err != nil {
-			return err
-		}
+		seen = err
 		read = read || added
 	}
+	return firstToRetry(seen, a.watchPullRead(ctx, t, ev.Number, read))
+}
+
+// watchPullRead reads the pull request number of the repository t again and applies
+// what it read, see [Adapter.recheckPull], when read and serve watches it.
+func (a *Adapter) watchPullRead(ctx context.Context, t watchRepo, number int, read bool) error {
 	if a.events == nil || !read {
 		return nil
 	}
-	if _, _, watched, err := watchedSubject(a.Store, t.ref, ev.Number); err != nil || !watched {
+	if _, _, watched, err := watchedSubject(a.Store, t.ref, number); err != nil || !watched {
 		return err
 	}
-	reads, err := a.recheckPull(ctx, t, ev.Number)
+	reads, err := a.recheckPull(ctx, t, number)
 	if err != nil {
 		return a.watchFailed(t, err)
 	}
 	return a.applyRead(t, reads)
+}
+
+// firstToRetry is the error of a delivery whose two parts failed with seen and watch:
+// one that a try again may change before a [Permanent] one, so the delivery is handled
+// again while either may still pass.
+func firstToRetry(seen, watch error) error {
+	switch {
+	case seen == nil:
+		return watch
+	case watch == nil || IsPermanent(watch):
+		return seen
+	}
+	return watch
 }
 
 // recheckPull reads the pull request number of the repository t, which serve watches,

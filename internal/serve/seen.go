@@ -96,11 +96,15 @@ type seenBody struct {
 // seePull sends Qory Apiary the pull request number of the repository t in changes
 // seen, as an event of one change, when the collection is linked: it reads the pull
 // request, see [github.Watch.SeenPull], with the time before the read, and sends it
-// while it is open, unless it is the body sent last, see [Adapter.seenAgain]. Once Qory Apiary takes it, a person's pull request serve does not
-// watch is watched from then on, see [watchSeen], and added says so. A pull request
-// GitHub no longer has, one that is closed, and one Qory Apiary would refuse, logged by
-// its number, send nothing. An error that a try again may change is returned, so the
-// delivery is handled again and reads the pull request again.
+// while it is open, unless it is the body sent last, see [Adapter.seenAgain]. Once
+// Qory Apiary takes it, a person's pull request serve does not watch is watched from
+// then on, see [watchSeen], and added says so. A pull request GitHub no longer has, one
+// that is closed, and one Qory Apiary would refuse, logged by its number, send nothing.
+//
+// Qory Apiary's 429 is waited out for its Retry-After, and the pull request is read and
+// sent again, [rateLimitedTries] sends in all: the contract builds a retry anew, with a
+// later time, and a read again gives that time. An error that a try again may change is
+// returned, so the delivery is handled again and reads the pull request again.
 func (a *Adapter) seePull(ctx context.Context, t watchRepo, number int) (added bool, err error) {
 	sink := a.seenSink()
 	if sink == nil {
@@ -113,34 +117,58 @@ func (a *Adapter) seePull(ctx context.Context, t watchRepo, number int) (added b
 	if err != nil {
 		return false, a.watchFailed(t, err)
 	}
-	p, err := w.SeenPull(ctx, t.id, number, a.Slug)
-	switch {
-	case github.Gone(err):
-		return false, nil
-	case err != nil:
-		return false, a.watchFailed(t, err)
-	case p.Pull.State != "open":
-		return false, nil
-	case p.Skip != "":
-		a.log().Info("the pull request is not sent in changes seen", slog.String("collection", t.ref), slog.Int("number", number), slog.String("why", p.Skip))
-		return false, nil
-	}
-	req := contracts.ChangesSeen{Version: contracts.Version, Time: contracts.FormatTime(p.At), CollectionRef: t.ref, Changes: []contracts.SeenChange{p.Change}}
-	if a.seenAgain(t.ref, req) {
-		return false, nil
-	}
-	if err := sink.ChangesSeen(ctx, req); err != nil {
-		a.seenForget(t.ref, req)
-		if a.seenRefused(t.ref, err) {
+	for try := 1; ; try++ {
+		p, err := w.SeenPull(ctx, t.id, number, a.Slug)
+		switch {
+		case github.Gone(err):
+			return false, nil
+		case err != nil:
+			return false, a.watchFailed(t, err)
+		case p.Pull.State != "open":
+			return false, nil
+		case p.Skip != "":
+			a.log().Info("the pull request is not sent in changes seen", slog.String("collection", t.ref), slog.Int("number", number), slog.String("why", p.Skip))
 			return false, nil
 		}
-		return false, err
+		req := contracts.ChangesSeen{Version: contracts.Version, Time: contracts.FormatTime(p.At), CollectionRef: t.ref, Changes: []contracts.SeenChange{p.Change}}
+		if a.seenAgain(t.ref, req) {
+			return false, nil
+		}
+		if err := sink.ChangesSeen(ctx, req); err != nil {
+			a.seenForget(t.ref, req)
+			if wait, ok := retryWait(err); ok && try < rateLimitedTries {
+				if err := a.seenWait(ctx, wait); err != nil {
+					return false, err
+				}
+				continue
+			}
+			if a.seenRefused(t.ref, err) {
+				return false, nil
+			}
+			return false, err
+		}
+		if a.events == nil {
+			return false, nil
+		}
+		got, err := watchSeen(a.Store, a.clock(), t.ref, t.installation, []github.SeenPull{p})
+		return len(got) > 0, err
 	}
-	if a.events == nil {
-		return false, nil
+}
+
+// seenWait waits d before changes seen is sent again, or until ctx is done, with
+// seenSleep when set.
+func (a *Adapter) seenWait(ctx context.Context, d time.Duration) error {
+	if a.seenSleep != nil {
+		return a.seenSleep(ctx, d)
 	}
-	got, err := watchSeen(a.Store, a.clock(), t.ref, t.installation, []github.SeenPull{p})
-	return len(got) > 0, err
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // listSeen sends Qory Apiary the open pull requests of the repository t in changes
