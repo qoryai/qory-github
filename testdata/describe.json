@@ -143,6 +143,22 @@
         {
           "kind": "change.review_commented",
           "label": "When someone comments on or reviews the pull request"
+        },
+        {
+          "kind": "change.accepted",
+          "label": "When the pull request is merged"
+        },
+        {
+          "kind": "change.closed",
+          "label": "When the pull request is closed without merging"
+        },
+        {
+          "kind": "change.handed_over",
+          "label": "When the pull request is ready for review"
+        },
+        {
+          "kind": "change.checks_running",
+          "label": "When checks run on the pull request"
         }
       ],
       "targets": true,

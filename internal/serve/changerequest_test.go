@@ -1249,7 +1249,7 @@ func TestAPullRequestCallAnswered401DropsTheTokens(t *testing.T) {
 // TestTheDeclarationListsTheKindsAndTheNouns: the start-up body, checked against the
 // contract's adapter.schema.json, has no submit_module, and the source role of its
 // description lists the change kind pull-request with its nouns, pull request and pull
-// requests, and the five kinds of work item event the adapter sends, in the order
+// requests, and the nine kinds of work item event the adapter sends, in the order
 // description.json has them. contracts.CheckDescription finds no key of change_nouns
 // missing from change_kinds, and finds merge-request once the test adds nouns for it.
 func TestTheDeclarationListsTheKindsAndTheNouns(t *testing.T) {
@@ -1276,7 +1276,8 @@ func TestTheDeclarationListsTheKindsAndTheNouns(t *testing.T) {
 		kind, _ := e.(map[string]any)["kind"].(string)
 		kinds = append(kinds, kind)
 	}
-	want := []string{contracts.EventChangeConflicted, contracts.EventChangeOutOfDate, contracts.EventChangeChecksFailed, contracts.EventChangeBaseFailed, contracts.EventChangeReviewCommented}
+	want := []string{contracts.EventChangeConflicted, contracts.EventChangeOutOfDate, contracts.EventChangeChecksFailed, contracts.EventChangeBaseFailed, contracts.EventChangeReviewCommented,
+		contracts.EventChangeAccepted, contracts.EventChangeClosed, contracts.EventChangeHandedOver, contracts.EventChangeChecksRunning}
 	if !slices.Equal(kinds, want) {
 		t.Errorf("the source role's event_kinds list the kinds %v, want %v", kinds, want)
 	}

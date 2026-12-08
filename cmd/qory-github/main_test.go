@@ -458,7 +458,7 @@ func TestDescribeLeavesTheSourceRoleOutWithoutFactory(t *testing.T) {
 // names factory, names the source role, qory-github-server, with every member the
 // integration contract requires, item_noun, issue and issues, collection_noun,
 // repository and repositories, comments, true, change_kinds, pull-request, change_nouns,
-// pull request and pull requests for pull-request, event_kinds, the five kinds of work
+// pull request and pull requests for pull-request, event_kinds, the nine kinds of work
 // item event the adapter sends, each with its label, targets, true, secrets, the four the
 // adapter stores in Qory Apiary, credential_scope, apply, and guide, with steps for setup
 // and for connect in plain text, and that the contract's schema and the contract's
@@ -536,6 +536,10 @@ func TestDescribeHasASourceRoleTheContractAccepts(t *testing.T) {
 		{Kind: contracts.EventChangeChecksFailed, Label: "When checks fail on the pull request"},
 		{Kind: contracts.EventChangeBaseFailed, Label: "When checks fail on the base branch"},
 		{Kind: contracts.EventChangeReviewCommented, Label: "When someone comments on or reviews the pull request"},
+		{Kind: contracts.EventChangeAccepted, Label: "When the pull request is merged"},
+		{Kind: contracts.EventChangeClosed, Label: "When the pull request is closed without merging"},
+		{Kind: contracts.EventChangeHandedOver, Label: "When the pull request is ready for review"},
+		{Kind: contracts.EventChangeChecksRunning, Label: "When checks run on the pull request"},
 	}
 	if got := events.Roles.Source.EventKinds; !slices.Equal(got, wantEvents) {
 		t.Errorf("the source role's event_kinds are %v, want %v: Qory Apiary refuses an event of a kind the list lacks, and shows each label", got, wantEvents)
