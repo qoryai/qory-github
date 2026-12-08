@@ -322,12 +322,9 @@ change what the program does, and notes it under Upgrading.
 
 ### Upgrading
 
-- Deploy this `qory-github-server` after a Qory Apiary that writes `handed_over` on each
-  `change_request` entry. This adapter reports an entry without `handed_over` as
-  `refused`, and opens no pull request for it. That includes an entry that the earlier
-  Qory Apiary wrote and that the adapter has not read when you deploy it. An earlier
-  `qory-github-server` ignores `handed_over`, unless the entry's `must_understand` lists
-  `/handed_over`: then it reports the entry as `refused`.
+- This `qory-github-server` needs a Qory Apiary whose integrations contract has
+  `handed_over` on the `change_request` entry. It reports an entry without
+  `handed_over` as `refused`.
 - Deploy this `qory-github-server` together with, or before, a Qory Apiary that sends
   `organisation_slug` in its set-up pass. An earlier `qory-github-server` refuses such a
   pass as a link that is not valid.
