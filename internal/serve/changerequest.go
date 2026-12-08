@@ -287,9 +287,9 @@ func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, u
 // address that the adapter reported for this change request, read from its ref. The ref
 // has the form #31, "#" then the number, from 1 to 9223372036854775807, as the reply
 // writes it. previousNumber is 0 when the entry has no address or the ref has another
-// form. The number is a hint: [github.Client.SubmitDraft] uses it only when GitHub has a pull
-// request with that number from the entry's branch, and otherwise finds the pull request
-// by the branch.
+// form. The number is a hint: [github.Client.SubmitDraft] uses it only when GitHub has a
+// pull request with that number from the entry's branch, and otherwise finds the pull
+// request by the branch.
 func previousNumber(address *contracts.ChangeAddress) int {
 	// The reply writes "#" and the number as decimal digits, with no sign and no leading
 	// zero.
