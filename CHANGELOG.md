@@ -143,15 +143,24 @@ change what the program does, and notes it under Upgrading.
   `change.checks_failed` and `change.base_failed`, each `open`, and `cleared` when it
   ends. It sends `change.review_commented` for each new comment and for each submitted
   review that has text, approves or requests changes. Comments from bots count too. A
-  merged or closed pull request clears each of its open events. The description lists
-  the kinds in `roles.source.event_kinds`. See
+  merged or closed pull request clears each of its open conditions. The description
+  lists the kinds in `roles.source.event_kinds`. See
   [Events about the pull requests of a change request](README.md#events-about-the-pull-requests-of-a-change-request).
+- The adapter also sends `change.accepted` when a pull request it watches is merged,
+  with the merge commit as the key; `change.closed` when the pull request is closed
+  without a merge, and `cleared` when it is reopened, with the head commit at the close
+  as the key; `change.handed_over` while the pull request is ready for review, and
+  `cleared` when it is converted to a draft, with the head commit at that moment as the
+  key; and `change.checks_running` while a check run on the head commit is queued or in
+  progress or a commit status is pending, and `cleared` when they all finished, with
+  the head commit as the key. The adapter keeps reading a merged or closed pull request
+  until Qory Apiary takes its `change.accepted` or `change.closed`.
 - The adapter sends an event when a webhook from GitHub shows a change, and checks each
   pull request again once per sync interval. It never brings a branch up to date with
   its base, never merges, and starts no run.
 - The App that the setup page of `qory-github-server serve` makes has the permission
-  Commit statuses: read and the events Check suite, Status, Pull request review and Pull
-  request review comment.
+  Commit statuses: read and the events Check suite, Check run, Status, Pull request
+  review and Pull request review comment.
 
 ### Changed
 
@@ -337,9 +346,9 @@ change what the program does, and notes it under Upgrading.
   and logs that at most once a day. After the Qory Apiary upgrade, the next periodic
   check sends what Qory Apiary missed.
 - On an App made on the setup page of an earlier `qory-github-server serve`, add the
-  permission Commit statuses: read and the events Check suite, Status, Pull request
-  review and Pull request review comment, set Administration to No access, then have
-  each installation's owner approve Commit statuses. The steps are in
+  permission Commit statuses: read and the events Check suite, Check run, Status, Pull
+  request review and Pull request review comment, set Administration to No access, then
+  have each installation's owner approve Commit statuses. The steps are in
   [An App made on an earlier setup page](README.md#an-app-made-on-an-earlier-setup-page).
   Until the App has the events, the adapter finds those changes at the next periodic
   check, once per sync interval. Until an installation's owner approves, it reads no

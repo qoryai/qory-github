@@ -175,7 +175,7 @@ permissions on GitHub and accept the change on the installation.
 
 If you made the App on the setup page of `qory-github-server serve`, and the App has no
 **Commit statuses** permission or still has the **Administration** permission, change the
-App's permissions and events. `qory-github-server serve` needs Commit statuses and four
+App's permissions and events. `qory-github-server serve` needs Commit statuses and five
 events for the
 [events about the pull requests of a change request](#events-about-the-pull-requests-of-a-change-request).
 
@@ -188,8 +188,8 @@ events for the
    before the events: GitHub shows the event Status only when the App has this
    permission. Then set **Administration** to **No access**: `qory-github-server serve`
    does not use it.
-4. Under **Subscribe to events**, tick **Check suite**, **Status**, **Pull request
-   review** and **Pull request review comment**.
+4. Under **Subscribe to events**, tick **Check suite**, **Check run**, **Status**,
+   **Pull request review** and **Pull request review comment**.
 5. Click **Save changes**.
 
 GitHub removes Administration when you save. It asks the owner of each installation to
@@ -205,6 +205,8 @@ change request:
   and of its base branch's newest commit.
 - Check suite: to read the checks of a pull request and of its base branch again when
   the checks on a commit complete.
+- Check run: to read the checks of a pull request again when a check starts on its
+  newest commit.
 - Status: to read the checks of a pull request and of its base branch again when a commit
   status changes.
 - Pull request review: to send each review submitted on a pull request to Qory Apiary.
@@ -511,7 +513,8 @@ header and no address with a password.
 ### Events about the pull requests of a change request
 
 `qory-github-server serve` tells Qory Apiary when a pull request of a change request
-needs attention, and when that ends. The adapter watches each pull request that it
+needs attention, is merged or closed, is ready for review, or has checks running, and
+when each of these ends. The adapter watches each pull request that it
 opened or updated from a `change_request` entry, and the base branch that the pull
 request goes into. It sends Qory Apiary a work item event about each: a signed
 `POST /v1/work-item-events`.
@@ -525,6 +528,10 @@ pull request, and starts no run.
 | `change.checks_failed` | A check failed on the pull request's newest commit. | The checks pass, the pull request gets new commits, or the pull request is merged or closed. |
 | `change.base_failed` | A check failed on the newest commit of the base branch. | The checks on the base branch's newest commit pass. |
 | `change.review_commented` | Someone comments on the pull request or submits a review. | Never: each comment is one event. |
+| `change.accepted` | The pull request is merged. | Never: a merge is one event. |
+| `change.closed` | The pull request is closed without a merge. | The pull request is reopened, or merged after it is reopened. |
+| `change.handed_over` | The pull request is ready for review. | The pull request is converted to a draft. |
+| `change.checks_running` | A check runs on the pull request's newest commit. | Every check on that commit finished, the pull request gets new commits, or the pull request is merged or closed. |
 
 - Each event has a summary, one line that a person reads in Qory Apiary, such as "The
   pull request is 3 commits behind main." An event that ends is sent again with the
@@ -541,12 +548,25 @@ pull request, and starts no run.
   seconds and 5 minutes, then every 15 minutes until GitHub has the result.
 - A check fails when a check run ends as `failure` or `timed_out`, or a commit status is
   `failure` or `error`. A cancelled, skipped or neutral check run is not a failure.
+- A check runs while a check run is queued or in progress, or a commit status is
+  `pending`. When one check fails while others still run, both `change.checks_failed`
+  and `change.checks_running` are open.
+- The key of each event says which state of the pull request it is about. For
+  `change.accepted` it is the merge commit. For `change.closed` and
+  `change.handed_over` it is the pull request's newest commit when it was closed or
+  became ready for review; new commits after that do not change it. For
+  `change.checks_running` it is the newest commit, as for `change.checks_failed`.
+- A pull request that the adapter opens ready for review, not as a draft, gets
+  `change.handed_over` at the first check.
+- The adapter keeps checking a merged or closed pull request until Qory Apiary takes its
+  `change.accepted` or `change.closed`. `change.handed_over` stays as it was when the
+  pull request is merged or closed.
 - The adapter sends each comment in the pull request's conversation, each comment on a
   line of its changes, and each review submitted on it, from people and bots alike. A
   review with no text is sent only when it approves or requests changes. The event has
   the comment's text, its author's GitHub login and a link to the comment. An edited or
   deleted comment sends nothing.
-- The description of the adapter lists the five kinds in `roles.source.event_kinds`,
+- The description of the adapter lists the nine kinds in `roles.source.event_kinds`,
   each with the line that Qory Apiary shows for it.
 
 The adapter sends an event when a webhook from GitHub shows a change. It also checks
@@ -559,7 +579,7 @@ to it, whether the entry opened, updated or kept the pull request. A pull reques
 earlier `qory-github-server` opened is checked once the next entry for it is applied.
 
 The adapter needs the permission Commit statuses: read and the events Check suite,
-Status, Pull request review and Pull request review comment. The setup page of an
+Check run, Status, Pull request review and Pull request review comment. The setup page of an
 earlier `qory-github-server serve` did not give them to the App. An App made on the
 setup page of this `qory-github-server serve` has them all. To add them to
 an App made earlier, follow
