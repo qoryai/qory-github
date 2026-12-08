@@ -810,6 +810,29 @@ func TestWithNoAddressANewPullRequestThatGitHubRefusesForNoCommitsIsReported(t *
 	}
 }
 
+// TestWithNoAddressAClosedOrMergedPullRequestGetsANewOne: an entry with no previous
+// address, for a branch whose only pull request is closed or merged, opens a new pull
+// request from the same branch, and the reply has the action created and the new
+// number as its address's ref.
+func TestWithNoAddressAClosedOrMergedPullRequestGetsANewOne(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		w := newChangeWired(t)
+		setGitHub(w.gh, func(f *fakeGitHub) {
+			f.pulls = []*ghPullRec{{repo: "acme/widgets", head: testBranch, base: "main", number: 4, title: "Four", closed: true, merged: merged}}
+		})
+		w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft)))
+		w.stepOK(t)
+		pulls := w.gh.pullRequests("acme/widgets")
+		if len(pulls) != 2 || pulls[1].number != 5 || pulls[1].head != testBranch || pulls[1].closed {
+			t.Errorf("merged %t: pull requests %+v", merged, pulls)
+		}
+		replies := w.apiary.replies()
+		if len(replies) != 1 || replies[0].Action != "created" || replies[0].Address == nil || replies[0].Address.Ref != "5" {
+			t.Errorf("merged %t: replies %+v", merged, replies)
+		}
+	}
+}
+
 // TestAPullRequestFromAForkIsNotTheDraft: a pull request with the head branch's name
 // from another repository is not the draft, so a draft is opened.
 func TestAPullRequestFromAForkIsNotTheDraft(t *testing.T) {
