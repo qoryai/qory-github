@@ -1246,10 +1246,12 @@ func TestAPullRequestCallAnswered401DropsTheTokens(t *testing.T) {
 	}
 }
 
-// TestTheDeclarationHasNoSubmitModuleAndListsTheChangeKind: the start-up body, checked
-// against the contract's adapter.schema.json, has no submit_module, and the source role
-// of its description lists the change kind pull-request.
-func TestTheDeclarationHasNoSubmitModuleAndListsTheChangeKind(t *testing.T) {
+// TestTheDeclarationListsTheChangeKindAndItsNouns: the start-up body, checked against the
+// contract's adapter.schema.json, has no submit_module, and the source role of its
+// description lists the change kind pull-request with its nouns, pull request and pull
+// requests. contracts.CheckDescription finds no key of change_nouns missing from
+// change_kinds, and finds merge-request once the test adds nouns for it.
+func TestTheDeclarationListsTheChangeKindAndItsNouns(t *testing.T) {
 	access := newKey(t)
 	apiary := newFakeApiary(t, access)
 	if err := apiary.client(access).Declare(context.Background(), "https://qory-github.example.com", ""); err != nil {
@@ -1266,6 +1268,24 @@ func TestTheDeclarationHasNoSubmitModuleAndListsTheChangeKind(t *testing.T) {
 	source := declared[0].body["description"].(map[string]any)["roles"].(map[string]any)["source"].(map[string]any)
 	if got := fmt.Sprint(source["change_kinds"]); got != "["+github.ChangeKindPullRequest+"]" || source["submissions"] != nil {
 		t.Errorf("the source role is %v", source)
+	}
+	if got := fmt.Sprint(source["change_nouns"]); got != "map["+github.ChangeKindPullRequest+":map[one:pull request other:pull requests]]" {
+		t.Errorf("the source role's change_nouns is %s, want pull request and pull requests for pull-request", got)
+	}
+	description := declared[0].body["description"]
+	b, err := json.Marshal(description)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := contracts.CheckDescription(b); err != nil {
+		t.Errorf("CheckDescription refuses the declared description: %v", err)
+	}
+	source["change_nouns"].(map[string]any)["merge-request"] = map[string]any{"one": "merge request", "other": "merge requests"}
+	if b, err = json.Marshal(description); err != nil {
+		t.Fatal(err)
+	}
+	if err := contracts.CheckDescription(b); err == nil || !strings.Contains(err.Error(), `"merge-request"`) {
+		t.Errorf("CheckDescription takes nouns for merge-request, which change_kinds does not list: %v", err)
 	}
 }
 
