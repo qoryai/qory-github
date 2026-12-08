@@ -9,6 +9,21 @@ change what the program does, and notes it under Upgrading.
 
 ### Added
 
+- `qory-github-server serve` sends Qory Apiary each open pull request of a linked
+  repository, opened by a run or by a person, from a fork too, with
+  `POST /v1/changes-seen`: its `ref`, such as `#34`, its address, title, the addresses of
+  the issues that GitHub records it as closing, the https addresses in its description,
+  and its head branch and commit subjects, newest first. It reads a pull request with
+  one GraphQL request on the webhook `pull_request` with `opened`, `edited`, `reopened`
+  or `synchronize`, and sends a listing of the open pull requests at each periodic check.
+  See [Pull requests in Qory Apiary](README.md#pull-requests-in-qory-apiary).
+- `qory-github-server serve` sends `change.conflicted`, `change.out_of_date`,
+  `change.checks_failed`, `change.checks_running`, `change.accepted`, `change.closed` and
+  `change.handed_over` for each pull request of a person that Qory Apiary took in changes
+  seen, named by `change_ref`, by the rules of the pull requests of a change request. It
+  sends no comment of such a pull request and never writes to it. See
+  [Events about the pull requests of people](README.md#events-about-the-pull-requests-of-people).
+
 - A run credential call for `work` with access `read` may list several repositories in
   `resources`, all of one connection and one installation. `qory-github-server serve`
   mints one token for them, with `contents: read`, and answers one credential with the
@@ -346,6 +361,10 @@ change what the program does, and notes it under Upgrading.
 
 ### Upgrading
 
+- You can deploy this `qory-github-server` before a Qory Apiary that takes
+  `POST /v1/changes-seen`. Until then, `qory-github-server serve` sends no pull request
+  there, watches no pull request of a person, and logs that at most once a day. The
+  App needs no new permission or event for changes seen.
 - An entry whose `previous.address.ref` was written before this version, such as `31`,
   is no longer read by number: the adapter finds the pull request by its branch. If a
   person closed or merged that pull request and the branch has no open one, the adapter

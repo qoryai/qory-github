@@ -334,6 +334,37 @@ target is that `ref` and, as optional data, the address of the repository: `syst
 `github.com` and `path` `owner/name`. After a rename, the next listing has the new `path`
 under the same `ref`. Each issue is an item whose target has the same `ref` and address.
 
+### Pull requests in Qory Apiary
+
+`qory-github-server serve` sends Qory Apiary each open pull request of each repository
+that Qory Apiary links, whether a run or a person opened it, and one from a fork too,
+with a signed `POST /v1/changes-seen`. Qory Apiary uses them to link a pull request to a
+work item. The adapter decides no link.
+
+Each pull request is sent with:
+
+- `ref`: its number as GitHub shows it, such as `#34`, and `url`, its page on GitHub;
+- `change_kind`: `pull-request`;
+- `title`: the first line of its title, cut to 256 characters;
+- `links`: the addresses of the issues that GitHub records the pull request as closing,
+  such as one that its description names with `Fixes #12`, 32 at most;
+- `urls`: the https addresses in its description, 32 at most;
+- `texts`: its head branch, then the first line of each of its 64 newest commit
+  messages, newest first, 64 texts at most. A text longer than 300 characters is left
+  out, never cut, since a cut text can end inside a ticket's key.
+
+The adapter reads a pull request with one GraphQL request when GitHub sends the webhook
+`pull_request` with `opened`, `edited`, `reopened` or `synchronize`, and sends it while
+it is open. Each periodic check sends a listing of the repository's open pull requests:
+one GraphQL request for each 25 pull requests, and parts of at most 100 pull requests
+and 1 MiB. The last part says that the listing is complete, unless a pull request was
+left out, such as one whose title has no visible character.
+
+If Qory Apiary does not take `POST /v1/changes-seen` yet, its endpoint returns 404: the
+adapter sends nothing more, and logs at most once a day that Qory Apiary does not take
+changes seen yet. The next periodic check after the upgrade of Qory Apiary sends every
+open pull request.
+
 ### Pull requests of a change request
 
 `qory-github-server serve` opens or updates the pull request for each
@@ -606,6 +637,44 @@ The adapter records an event as sent only once Qory Apiary takes it. Until then:
 - If Qory Apiary returns an error that says the event is not valid, such as 400, the
   adapter drops the event, and the log has its kind and key. The adapter does not send
   an event with the same key again, so a comment in such an event is not sent again.
+
+### Events about the pull requests of people
+
+`qory-github-server serve` also watches each pull request that a person opened in a
+repository that Qory Apiary links, once Qory Apiary took the pull request in changes seen
+(see [Pull requests in Qory Apiary](#pull-requests-in-qory-apiary)). It sends the events
+`change.conflicted`, `change.out_of_date`, `change.checks_failed`,
+`change.checks_running`, `change.accepted`, `change.closed` and `change.handed_over` for
+such a pull request, by the rules, keys and summaries of
+[Events about the pull requests of a change request](#events-about-the-pull-requests-of-a-change-request).
+It differs from a pull request of a change request in four ways:
+
+- The event names the pull request by `change_ref`: the repository's collection and the
+  pull request's number, such as `#34`. Qory Apiary returns 204 and changes nothing for
+  a pull request that it does not hold.
+- The adapter sends no `change.review_commented`, and no `change.base_failed` for a
+  base branch that only people's pull requests go into.
+- A push to the base branch does not read each person's pull request into it again. The
+  adapter reads a person's pull request again when GitHub sends a webhook about the pull
+  request or about the checks on its newest commit, and at each periodic check.
+- The adapter never writes to a person's pull request.
+
+A pull request that the App opened is watched as a pull request of a change request
+only, so its events are never sent under both subjects.
+
+At each periodic check the adapter reads, for each open pull request of a person:
+
+- nothing more for the pull request itself, which the listing of changes seen read, or
+  1 request when that listing failed;
+- 1 request for how far it is behind its base branch;
+- 1 request for its check runs, and 1 more for its commit statuses on an installation
+  that approved Commit statuses, each with one more request for each further 100
+  check runs or statuses.
+
+The adapter also reads, once per repository, its name, and once per base branch, its
+newest commit. A pull request that a run opened costs what it cost before: 1 request
+for the pull request, 1 for how far it is behind, 2 for its checks and 3 for its
+comments and reviews.
 
 ### Token expiry
 
