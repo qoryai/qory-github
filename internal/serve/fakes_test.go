@@ -219,6 +219,7 @@ var bodySchemas = sync.OnceValue(func() map[string]*jsonschema.Schema {
 		routeGrants:                "grant.schema.json",
 		routeGrantsEnd:             "grant-end.schema.json",
 		routeWorkItemEvents:        "work-item-events.schema.json",
+		routeChangesSeen:           "changes-seen.schema.json",
 	} {
 		s, err := contracts.CompileClosed(name)
 		if err != nil {
@@ -921,6 +922,8 @@ type fakeGitHub struct {
 	gqlFail   string
 	onPage    func(page int, r *http.Request)
 	gqlPages  int
+	// seenAsked counts GraphQL's reads for changes seen, see [fakeGitHub.seenPulls].
+	seenAsked int
 	// readStatus, when set, answers the read of acme/widgets by its id, GET
 	// /repositories/{id}, with that status and no repository. gqlIDSet makes GraphQL
 	// answer gqlID as acme/widgets's fullDatabaseId, nil for none, or another
@@ -1272,12 +1275,17 @@ func checkedID(path string) int64 {
 // GraphQL cannot resolve. f.mu is held.
 func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request, b []byte) {
 	var env struct {
+		Query     string `json:"query"`
 		Variables struct {
 			IDs []string `json:"ids"`
 		} `json:"variables"`
 	}
 	if json.Unmarshal(b, &env); env.Variables.IDs != nil {
 		f.environments(w, env.Variables.IDs)
+		return
+	}
+	if strings.Contains(env.Query, "fragment seen on PullRequest") {
+		f.seenPulls(w, b)
 		return
 	}
 	var req struct {

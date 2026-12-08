@@ -1,0 +1,278 @@
+package serve
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/qoryai/qory-github"
+
+	"github.com/qoryai/integrations/contracts"
+)
+
+// personPull is dana's pull request 3 of acme/widgets from the branch
+// shop-12-delivery-date into main, at sha(30), which conflicts with main: it closes the
+// issue 12, links a ticket in its text and has two commits.
+func personPull() *ghPullRec {
+	return &ghPullRec{
+		repo: "acme/widgets", head: "shop-12-delivery-date", base: "main", number: 3, sha: sha(30), mergeable: isFalse,
+		author: "dana", title: "Delivery date on the order page", body: "For [SHOP-12](https://tracker.example.com/browse/SHOP-12).",
+		closing: []string{"https://github.com/acme/widgets/issues/12"},
+		commits: []string{"Show the delivery date on the order page", "Add a test for the delivery date\n\nMore."},
+	}
+}
+
+// changesSeen are the bodies of POST /v1/changes-seen the fake Qory Apiary took.
+func (w *wired) changesSeen(t *testing.T) []contracts.ChangesSeen {
+	t.Helper()
+	var out []contracts.ChangesSeen
+	for _, r := range w.apiary.sent(routeChangesSeen) {
+		var c contracts.ChangesSeen
+		if err := json.Unmarshal(r.raw, &c); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// TestAPersonsPullRequestOpenedIsSentAndWatched delivers opened for dana's pull request
+// in a linked repository: changes seen has it, with its closing issue, the address in
+// its text, its branch and its commit subjects newest first; the record watches it with
+// no change_request_id, and its conflict is sent under change_ref, not under a
+// change_request_id, and it is handed over, since it is no draft.
+func TestAPersonsPullRequestOpenedIsSentAndWatched(t *testing.T) {
+	w := newWatchWired(t)
+	linkCollection(w.st, widgetsRef)
+	w.gh.mu.Lock()
+	w.gh.pulls = append(w.gh.pulls, personPull())
+	w.gh.mu.Unlock()
+	w.fake(func(f *watchFake) { f.tips["main"] = sha(6) })
+	w.deliverDone(t, "pull_request", guidOf(1), pullEvent("opened", 3))
+	seen := w.changesSeen(t)
+	if len(seen) != 1 || seen[0].Listing != nil || seen[0].CollectionRef != widgetsRef || len(seen[0].Changes) != 1 {
+		t.Fatalf("changes seen %+v", seen)
+	}
+	want := contracts.SeenChange{
+		Ref: "#3", URL: "https://github.com/acme/widgets/pull/3", ChangeKind: "pull-request", Title: "Delivery date on the order page",
+		Links: []string{"https://github.com/acme/widgets/issues/12"}, URLs: []string{"https://tracker.example.com/browse/SHOP-12"},
+		Texts: []string{"shop-12-delivery-date", "Add a test for the delivery date", "Show the delivery date on the order page"},
+	}
+	if got, _ := json.Marshal(seen[0].Changes[0]); string(got) != string(must(json.Marshal(want))) {
+		t.Errorf("change\n got %s\nwant %s", got, must(json.Marshal(want)))
+	}
+	if d := watchedDraftOf(t, w.st, widgetsRef, 3); d.byRun() || d.HeadBranch != "shop-12-delivery-date" || d.BaseBranch != "main" || d.HeadSHA != sha(30) {
+		t.Errorf("the record %+v", d)
+	}
+	got := w.eventsSent(t, 2)
+	if want := []string{
+		"change.conflicted open " + sha(30) + "/" + sha(6) + ": The pull request has merge conflicts with main.",
+		"change.handed_over open " + sha(30) + ": The pull request is ready for review.",
+	}; !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
+	}
+	for _, e := range got {
+		if e.ChangeRef == nil || *e.ChangeRef != (contracts.EventChangeRef{Collection: widgetsRef, Ref: "#3"}) || e.ChangeRequestID != "" || e.Target != nil {
+			t.Errorf("the event's subject %+v", e)
+		}
+	}
+	if w.ghRequests("/statuses") != 0 || w.ghRequests("/commits/"+sha(6)+"/") != 0 {
+		t.Error("the checks of main are read, which only people's pull requests go into")
+	}
+}
+
+// TestThePullRequestOfTheAppIsSentAndNotWatchedAsAPersons delivers opened for a pull
+// request the App's bot opened before serve recorded it: changes seen has it, and the
+// record does not watch it, so its events never name it by change_ref.
+func TestThePullRequestOfTheAppIsSentAndNotWatchedAsAPersons(t *testing.T) {
+	w := newWatchWired(t)
+	linkCollection(w.st, widgetsRef)
+	p := personPull()
+	p.author = ""
+	w.gh.mu.Lock()
+	w.gh.pulls = append(w.gh.pulls, p)
+	w.gh.mu.Unlock()
+	w.deliverDone(t, "pull_request", guidOf(1), pullEvent("opened", 3))
+	if seen := w.changesSeen(t); len(seen) != 1 {
+		t.Fatalf("changes seen %+v", seen)
+	}
+	if rec, err := loadWatched(w.st, widgetsRef); err != nil || rec.Drafts[3] != nil {
+		t.Errorf("the App's pull request is watched as a person's: %v", err)
+	}
+}
+
+// TestAPullRequestOfARepositoryNotLinkedIsNotSent delivers opened, edited and
+// synchronize for a repository Qory Apiary has not linked: nothing is read or sent.
+func TestAPullRequestOfARepositoryNotLinkedIsNotSent(t *testing.T) {
+	w := newWatchWired(t)
+	w.gh.mu.Lock()
+	w.gh.pulls = append(w.gh.pulls, personPull())
+	w.gh.mu.Unlock()
+	for i, action := range []string{"opened", "edited", "synchronize"} {
+		w.deliverDone(t, "pull_request", guidOf(i+1), pullEvent(action, 3))
+	}
+	if len(w.changesSeen(t)) != 0 || w.ghRequests("POST /graphql") != 0 {
+		t.Errorf("changes seen %d, GraphQL %d", len(w.changesSeen(t)), w.ghRequests("POST /graphql"))
+	}
+}
+
+// TestChangesSeenNotServedWatchesNothing has Qory Apiary answer 404 to changes seen, as
+// one that does not take it yet: the delivery is done, nothing is watched, and one line
+// says so for two deliveries.
+func TestChangesSeenNotServedWatchesNothing(t *testing.T) {
+	w := newWatchWired(t)
+	linkCollection(w.st, widgetsRef)
+	w.gh.mu.Lock()
+	w.gh.pulls = append(w.gh.pulls, personPull())
+	w.gh.mu.Unlock()
+	w.apiary.mu.Lock()
+	w.apiary.refuse = func(route string, _ int) (int, string) {
+		if route == routeChangesSeen {
+			return 404, `{"error":"not_found"}`
+		}
+		return 0, ""
+	}
+	w.apiary.mu.Unlock()
+	w.deliverDone(t, "pull_request", guidOf(1), pullEvent("opened", 3))
+	w.deliverDone(t, "pull_request", guidOf(2), pullEvent("edited", 3))
+	if rec, err := loadWatched(w.st, widgetsRef); err != nil || rec.Drafts[3] != nil {
+		t.Errorf("a pull request Qory Apiary did not take is watched: %v", err)
+	}
+	if n := strings.Count(w.log.String(), "Qory Apiary does not take changes seen yet"); n != 1 {
+		t.Errorf("%d lines: %s", n, w.log.String())
+	}
+}
+
+// TestACommentOnAPersonsPullRequestSendsNothing delivers a comment, a review and a review
+// comment on dana's watched pull request: no change.review_commented is sent.
+func TestACommentOnAPersonsPullRequestSendsNothing(t *testing.T) {
+	w := newWatchWired(t)
+	linkCollection(w.st, widgetsRef)
+	p := personPull()
+	p.mergeable = isTrue
+	p.draft = true
+	w.gh.mu.Lock()
+	w.gh.pulls = append(w.gh.pulls, p)
+	w.gh.mu.Unlock()
+	w.fake(func(f *watchFake) { f.tips["main"] = sha(6) })
+	w.deliverDone(t, "pull_request", guidOf(1), pullEvent("opened", 3))
+	if d := watchedDraftOf(t, w.st, widgetsRef, 3); d.byRun() {
+		t.Fatalf("the record %+v", d)
+	}
+	comment := map[string]any{"node_id": "IC_9", "user": map[string]any{"login": "erin"}, "body": "Nice.", "html_url": "https://github.com/acme/widgets/pull/3#issuecomment-9", "created_at": "2026-12-08T09:00:00Z"}
+	w.deliverDone(t, "issue_comment", guidOf(2), map[string]any{"action": "created", "issue": map[string]any{"number": 3, "pull_request": map[string]any{}}, "comment": comment, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()})
+	review := map[string]any{"node_id": "PRR_9", "user": map[string]any{"login": "erin"}, "body": "Fine.", "state": "APPROVED", "html_url": "https://github.com/acme/widgets/pull/3#pullrequestreview-9", "submitted_at": "2026-12-08T09:00:00Z"}
+	w.deliverDone(t, "pull_request_review", guidOf(3), map[string]any{"action": "submitted", "review": review, "pull_request": map[string]any{"number": 3}, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()})
+	if waiting, _, err := w.adapter.events.waiting(); err != nil || len(waiting) != 0 {
+		t.Errorf("events wait: %+v, %v", waiting, err)
+	}
+	for _, e := range w.workItemEvents(t) {
+		if e.Kind == contracts.EventChangeReviewCommented {
+			t.Errorf("a comment on a person's pull request is sent: %+v", e)
+		}
+	}
+}
+
+// TestTheRoundListsTheOpenPullRequestsAndWatchesPeoples has the round list acme/widgets's
+// open pull requests: a watched one a change_request entry opened, and dana's. Changes
+// seen has both in one complete part; dana's is watched from then on, read from the
+// listing with no read of the pull request alone and no read of its comments, as the
+// other's are read, and its
+// conflict is sent under change_ref. A merge of dana's pull request, which the next
+// listing leaves out, is read alone and sends change.accepted.
+func TestTheRoundListsTheOpenPullRequestsAndWatchesPeoples(t *testing.T) {
+	w, p, clock := sweeping(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	w.gh.mu.Lock()
+	w.gh.pulls = append(w.gh.pulls, personPull())
+	w.gh.tips["main"] = sha(6)
+	w.gh.mu.Unlock()
+	roundAt(p, clock, 0)
+	seen := w.changesSeen(t)
+	if len(seen) != 1 || seen[0].Listing == nil || !seen[0].Listing.Complete || seen[0].Listing.Part != 1 || len(seen[0].Changes) != 2 || seen[0].Changes[1].Ref != "#3" {
+		t.Fatalf("changes seen %+v", seen)
+	}
+	if d := watchedDraftOf(t, w.st, widgetsRef, 3); d.byRun() {
+		t.Fatalf("the record %+v", d)
+	}
+	got := w.eventsSent(t, 2)
+	if want := []string{
+		"change.conflicted open " + sha(30) + "/" + sha(6) + ": The pull request has merge conflicts with main.",
+		"change.handed_over open " + sha(30) + ": The pull request is ready for review.",
+	}; !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
+	}
+	if w.ghRequests("/pulls/3") != 0 || w.ghRequests("/issues/3/comments") != 0 || w.ghRequests("/pulls/1/reviews") != 1 {
+		t.Errorf("reads of 3 alone %d, of its comments %d, of 1's reviews %d", w.ghRequests("/pulls/3"), w.ghRequests("/issues/3/comments"), w.ghRequests("/pulls/1/reviews"))
+	}
+	w.setPull(3, func(p *ghPullRec) { p.merged, p.mergeSHA = true, sha(903) })
+	roundAt(p, clock, time.Hour)
+	got = w.eventsSent(t, 4)[2:]
+	if want := []string{
+		"change.accepted open " + sha(903) + ": The pull request was merged.",
+		"change.conflicted cleared " + sha(30) + "/" + sha(6) + ": The pull request was merged.",
+	}; !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
+	}
+	if seen := w.changesSeen(t); len(seen) != 2 || len(seen[1].Changes) != 1 || !seen[1].Listing.Complete {
+		t.Errorf("changes seen %+v", seen)
+	}
+}
+
+// TestWatchSeenAddsOnlyAPersonsPullRequestNotWatched adds dana's open pull request, from
+// a fork with no head branch, and leaves out the App's, a closed one, and one the record
+// watches as a change_request entry's.
+func TestWatchSeenAddsOnlyAPersonsPullRequestNotWatched(t *testing.T) {
+	w := newWatchWired(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	pulls := []github.SeenPull{
+		{Pull: github.PullRead{Number: 1, State: "open", HeadSHA: sha(5), HeadRef: "topic", BaseRef: "main"}},
+		{Pull: github.PullRead{Number: 2, State: "open", HeadSHA: sha(6), HeadRef: "main", BaseRef: "main"}, Fork: true},
+		{Pull: github.PullRead{Number: 3, State: "open", HeadSHA: sha(7), HeadRef: "topic", BaseRef: "main"}, ByApp: true},
+		{Pull: github.PullRead{Number: 4, State: "closed", HeadSHA: sha(8), HeadRef: "topic", BaseRef: "main"}},
+	}
+	added, err := watchSeen(w.st, time.Now(), widgetsRef, 42, pulls)
+	if err != nil || !slices.Equal(added, []int{2}) {
+		t.Fatalf("added %v, %v", added, err)
+	}
+	rec, _ := loadWatched(w.st, widgetsRef)
+	if d := rec.Drafts[2]; d.byRun() || d.HeadBranch != "" || d.HeadSHA != sha(6) || d.Installation != 42 || !rec.Drafts[1].byRun() || len(rec.Drafts) != 2 {
+		t.Errorf("the record %+v", rec.Drafts)
+	}
+	if !watchedSha(w.st, widgetsRef, sha(6)) {
+		t.Error("the head of a person's pull request is not in the index")
+	}
+}
+
+// TestChangesSeenIsSentOnce has Qory Apiary answer 429, then 409
+// collection_not_linked: each body is sent once, since a body sent again would be a
+// replay with old data, the 429 is the error, and the 409 unlinks the collection.
+func TestChangesSeenIsSentOnce(t *testing.T) {
+	w := newWatchWired(t)
+	linkCollection(w.st, widgetsRef)
+	w.apiary.mu.Lock()
+	w.apiary.retryAfter = "1"
+	w.apiary.refuse = func(route string, n int) (int, string) {
+		if route != routeChangesSeen {
+			return 0, ""
+		}
+		if n == 1 {
+			return 429, `{"error":"rate_limited"}`
+		}
+		return 409, `{"error":"collection_not_linked"}`
+	}
+	w.apiary.mu.Unlock()
+	req := contracts.ChangesSeen{Version: contracts.Version, Time: contracts.FormatTime(time.Now()), CollectionRef: widgetsRef, Changes: []contracts.SeenChange{{Ref: "#3", URL: "https://github.com/acme/widgets/pull/3", ChangeKind: "pull-request", Title: "Three"}}}
+	if _, limited := retryWait(w.client.ChangesSeen(t.Context(), req)); !limited || len(w.apiary.sent(routeChangesSeen)) != 1 {
+		t.Fatalf("a 429: limited %v, sent %d", limited, len(w.apiary.sent(routeChangesSeen)))
+	}
+	if err := w.client.ChangesSeen(t.Context(), req); !IsPermanent(err) {
+		t.Fatalf("a 409: %v", err)
+	}
+	eventually(t, "the collection unlinked", func() bool {
+		ok, err := collectionLinked(w.st, widgetsRef)
+		return err == nil && !ok
+	})
+}

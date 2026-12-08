@@ -1890,12 +1890,19 @@ func roundAt(p *puller, clock *pullClock, at time.Duration) {
 }
 
 // listPagesAfterRefusal are the pages of the installation's repositories GitHub was
-// asked for after its last answer to a mint, in order.
+// asked for after its last answer to a mint before the last such page, in order: the
+// periodic check of the pull requests mints after it.
 func (f *fakeGitHub) listPagesAfterRefusal() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	last := -1
+	lastPage := len(f.requests)
 	for i, r := range f.requests {
+		if strings.HasPrefix(r, "GET /installation/repositories") {
+			lastPage = i
+		}
+	}
+	last := -1
+	for i, r := range f.requests[:lastPage] {
 		if strings.HasSuffix(r, "/access_tokens") {
 			last = i
 		}

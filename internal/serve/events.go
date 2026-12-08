@@ -55,7 +55,8 @@ func (a *Apiary) WorkItemEvent(ctx context.Context, req contracts.WorkItemEvent)
 // eventEntry is one work item event that waits in the outbox, with what serve needs to
 // build its request when it sends it. Repository is the repository's collection ref.
 // The event of a pull request has Number, the pull request's number, and is sent with
-// the newest change_request_id and target of the pull request, read as it is sent; the
+// the newest change_request_id and target of the pull request, or the change_ref of a
+// person's pull request, read as it is sent; the
 // event of a base branch has Base, the branch's name, and is sent with Repository as
 // its collection_ref. Comment is set for the kind change.review_commented alone.
 // CommentAt is when the comment was made, for change.review_commented; it is not sent.
@@ -86,10 +87,13 @@ func (e eventEntry) outboxKey() string {
 }
 
 // eventSubject is the subject of a pull request's events: the change_request_id of the
-// newest version that serve applied to the pull request, and that entry's target.
+// newest version that serve applied to the pull request, and that entry's target; or,
+// for a person's pull request, ChangeRef, its collection and its ref as changes seen
+// sent it, such as #34.
 type eventSubject struct {
 	ChangeRequestID string
 	Target          contracts.Target
+	ChangeRef       *contracts.EventChangeRef
 }
 
 // outbox is the store's outbox of work item events. One outbox serves the process: its
@@ -356,7 +360,11 @@ func (s *eventSender) send(ctx context.Context, e eventEntry) {
 				slog.String("repository", e.Repository), slog.Int("number", e.Number), slog.String("kind", e.Kind), slog.String("key", e.Key))
 			return
 		}
-		req.ChangeRequestID, req.Target = sub.ChangeRequestID, &sub.Target
+		if sub.ChangeRef != nil {
+			req.ChangeRef = sub.ChangeRef
+		} else {
+			req.ChangeRequestID, req.Target = sub.ChangeRequestID, &sub.Target
+		}
 	} else {
 		req.CollectionRef = e.Repository
 	}

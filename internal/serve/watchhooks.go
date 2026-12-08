@@ -125,13 +125,15 @@ func (a *Adapter) watchFailed(t watchRepo, err error) error {
 	return err
 }
 
-// pullRequest handles the pull_request event's opened, reopened, synchronize, closed,
-// ready_for_review, converted_to_draft, and edited when its base branch changed, for a
-// pull request serve watches, see
-// [watchDraft]: it reads the pull request and what goes with it, see
-// [Adapter.recheckPull], and applies what it read, see [Adapter.applyRead]. A pull
-// request serve does not watch, and every other action, change nothing and read
-// nothing.
+// pullRequest handles the pull_request event. Its opened, edited, reopened and
+// synchronize send the pull request to Qory Apiary in changes seen, see
+// [Adapter.seePull], which may watch a person's pull request from then on. Its opened,
+// reopened, synchronize, closed, ready_for_review, converted_to_draft, and edited when
+// its base branch changed, for a pull request serve watches, see [watchDraft] and
+// [watchSeen], read the pull request and what goes with it, see [Adapter.recheckPull],
+// and apply what they read, see [Adapter.applyRead]; so does any of the four for a
+// pull request watched from then on. A pull request serve does not watch, and every
+// other action, change nothing and read nothing more.
 func (a *Adapter) pullRequest(ctx context.Context, d Delivery) error {
 	var ev struct {
 		Action  string `json:"action"`
@@ -144,17 +146,26 @@ func (a *Adapter) pullRequest(ctx context.Context, d Delivery) error {
 	if err := json.Unmarshal(d.Body, &ev); err != nil {
 		return Permanent(errors.New("the pull_request event is not JSON GitHub sends"))
 	}
+	read := false
 	switch ev.Action {
 	case "opened", "reopened", "synchronize", "closed", "ready_for_review", "converted_to_draft":
+		read = true
 	case "edited":
-		if len(ev.Changes.Base) == 0 || string(ev.Changes.Base) == "null" {
-			return nil
-		}
-	default:
-		return nil
+		read = len(ev.Changes.Base) > 0 && string(ev.Changes.Base) != "null"
 	}
 	t, ok := watchRepoOf(d, ev.Repository)
-	if a.events == nil || !ok || ev.Number <= 0 {
+	if !ok || ev.Number <= 0 {
+		return nil
+	}
+	switch ev.Action {
+	case "opened", "edited", "reopened", "synchronize":
+		added, err := a.seePull(ctx, t, ev.Number)
+		if err != nil {
+			return err
+		}
+		read = read || added
+	}
+	if a.events == nil || !read {
 		return nil
 	}
 	if _, _, watched, err := watchedSubject(a.Store, t.ref, ev.Number); err != nil || !watched {
@@ -192,7 +203,11 @@ func (a *Adapter) recheckPull(ctx context.Context, t watchRepo, number int) (wat
 	if p.State != "open" {
 		return reads, nil
 	}
-	base, err := readBase(ctx, w, p.BaseRef, "")
+	_, waitBases, err := waitingOf(a.Store, t.ref)
+	if err != nil {
+		return watchReads{}, err
+	}
+	base, err := readBase(ctx, w, p.BaseRef, "", rec.baseChecked(p.BaseRef, waitBases[p.BaseRef]) || rec.Drafts[number].byRun())
 	if err != nil {
 		return watchReads{}, err
 	}
@@ -207,19 +222,22 @@ func (a *Adapter) recheckPull(ctx context.Context, t watchRepo, number int) (wat
 }
 
 // readBase reads the base branch name: its tip, unless tip is given, and the checks of
-// the tip.
-func readBase(ctx context.Context, w github.Watch, name, tip string) (baseReads, error) {
+// the tip when checks, see [watched.baseChecked].
+func readBase(ctx context.Context, w github.Watch, name, tip string, checks bool) (baseReads, error) {
 	if tip == "" {
 		var err error
 		if tip, err = w.BranchTip(ctx, name); err != nil {
 			return baseReads{}, err
 		}
 	}
-	checks, err := w.Checks(ctx, tip)
+	if !checks {
+		return baseReads{Tip: tip}, nil
+	}
+	read, err := w.Checks(ctx, tip)
 	if err != nil {
 		return baseReads{}, err
 	}
-	return baseReads{Tip: tip, Checks: &checks}, nil
+	return baseReads{Tip: tip, Checks: &read}, nil
 }
 
 // readHead is the reads of the open pull request p: p, how far its head is behind tip,
@@ -238,17 +256,19 @@ func readHead(ctx context.Context, w github.Watch, p github.PullRead, tip string
 
 // readOthers adds to reads each open pull request of the record rec into the base branch
 // name that reads has not, as [outbox.applyWatch] wants of a caller that read a base.
-// When moved, the base's tip is tip, new to the record, so each is read, the pull
-// request, and how far its head is behind tip while it is open and still goes into
-// name; else each is added with nothing read, which moves only what the base's reads
-// move.
+// When moved, the base's tip is tip, new to the record, so each that a change_request
+// entry opened is read, the pull request, and how far its head is behind tip while it
+// is open and still goes into name; else, and for a person's pull request, each is
+// added with nothing read, which moves only what the base's reads move. A person's pull
+// request is read again on its own events and by the periodic check, so a push to a
+// busy base reads none of them.
 func readOthers(ctx context.Context, w github.Watch, rec *watched, reads watchReads, name, tip string, moved bool) error {
 	for _, n := range sortedKeys(rec.Drafts) {
 		d := rec.Drafts[n]
 		if _, ok := reads.Pulls[n]; ok || !d.ClosedAt.IsZero() || d.BaseBranch != name {
 			continue
 		}
-		if !moved {
+		if !moved || !d.byRun() {
 			reads.Pulls[n] = pullReads{}
 			continue
 		}
@@ -278,12 +298,24 @@ func (a *Adapter) applyRead(t watchRepo, reads watchReads) error {
 
 // applyReadOf is [Adapter.applyRead] for the run of reads of the pull request own, 0 for
 // none: that run goes on as it is, and another pull request whose mergeable GitHub had
-// not computed is read again soon.
+// not computed is read again soon, but for a person's pull request read by the
+// periodic check, which the next check reads again, so a first check of many pull
+// requests starts no run of reads for each.
 func (a *Adapter) applyReadOf(t watchRepo, reads watchReads, own int) error {
 	if err := a.events.applyWatch(t.ref, reads); err != nil {
 		return err
 	}
+	var rec *watched
+	if reads.Sweep {
+		var err error
+		if rec, err = loadWatched(a.Store, collectionKey(t.ref)); err != nil {
+			return err
+		}
+	}
 	for _, n := range sortedKeys(reads.Pulls) {
+		if rec != nil && (rec.Drafts[n] == nil || !rec.Drafts[n].byRun()) {
+			continue
+		}
 		if n != own && mergeableUnknown(reads.Pulls[n]) {
 			a.recheckSoon(t, n)
 		}
@@ -469,7 +501,11 @@ func (a *Adapter) pushWatched(ctx context.Context, d Delivery) error {
 	if b := rec.Bases[branch]; b != nil && b.Tip != "" && b.Tip != ev.Before {
 		tip = ""
 	}
-	base, err := readBase(ctx, w, branch, tip)
+	_, waitBases, err := waitingOf(a.Store, t.ref)
+	if err != nil {
+		return err
+	}
+	base, err := readBase(ctx, w, branch, tip, rec.baseChecked(branch, waitBases[branch]))
 	if err != nil {
 		return a.watchFailed(t, err)
 	}
@@ -557,12 +593,14 @@ func (a *Adapter) wanted(event string, body []byte) bool {
 
 // commitChecks handles the check_suite event's completed, the check_run event's created
 // and the status event about a commit that is the head of an open pull request serve
-// watches or the tip of one of their base branches: for each such base, except for a
-// check_run, whose check has not ended, it reads the commit's checks, and adds each
+// watches or the tip of one of their base branches: for each such base whose checks
+// serve reads, see [watched.baseChecked], except for a check_run, whose check has not
+// ended, it reads the commit's checks, and adds each
 // open pull request into that base with nothing read, see [Adapter.readOthers]; for
 // each such pull request, it reads the pull request and the checks of its head as read,
 // which is the commit unless the head moved meanwhile. A commit that is neither, on the
-// head branch of an open pull request serve watches, is taken as that pull request's
+// head branch of an open pull request serve watches, not in a fork, is taken as that
+// pull request's
 // new head, which serve has not read yet, and the pull request is read the same way;
 // any other commit reads nothing. Then it applies what it read. A check_run reads
 // nothing for a pull request whose change.checks_running is open or waits for the
@@ -581,11 +619,9 @@ func (a *Adapter) commitChecks(ctx context.Context, d Delivery) error {
 	if err != nil {
 		return err
 	}
-	var pulls map[int]waiting
-	if d.Event == "check_run" {
-		if pulls, _, err = waitingOf(a.Store, t.ref); err != nil {
-			return err
-		}
+	pulls, waitBases, err := waitingOf(a.Store, t.ref)
+	if err != nil {
+		return err
 	}
 	var heads []int
 	running := false
@@ -601,14 +637,14 @@ func (a *Adapter) commitChecks(ctx context.Context, d Delivery) error {
 	}
 	var bases []string
 	for _, name := range sortedKeys(rec.Bases) {
-		if d.Event != "check_run" && rec.Bases[name].Tip == sha {
+		if d.Event != "check_run" && rec.Bases[name].Tip == sha && rec.baseChecked(name, waitBases[name]) {
 			bases = append(bases, name)
 		}
 	}
 	if len(heads) == 0 && len(bases) == 0 && !running {
 		branches := ev.branches(d.Event)
 		for _, n := range sortedKeys(rec.Drafts) {
-			if dr := rec.Drafts[n]; dr.ClosedAt.IsZero() && slices.Contains(branches, dr.HeadBranch) {
+			if dr := rec.Drafts[n]; dr.ClosedAt.IsZero() && dr.HeadBranch != "" && slices.Contains(branches, dr.HeadBranch) {
 				heads = append(heads, n)
 			}
 		}
@@ -696,13 +732,15 @@ func (c ghWatchComment) read(kind, at string) github.CommentRead {
 
 // pullComment queues the change.review_commented event of the comment c on the pull
 // request number of the repository t, built from the delivery alone, see
-// [commentEvents], when serve watches the pull request; it reads nothing on GitHub.
+// [commentEvents], when serve watches the pull request and a change_request entry
+// opened it, see [watchedDraft.byRun]; it reads nothing on GitHub.
 func (a *Adapter) pullComment(d Delivery, repo ghWatchRepo, number int, c github.CommentRead) error {
 	t, ok := watchRepoOf(d, repo)
 	if a.events == nil || !ok || number <= 0 {
 		return nil
 	}
-	if _, _, watched, err := watchedSubject(a.Store, t.ref, number); err != nil || !watched {
+	// A person's pull request, which has no change_request_id, sends no comment.
+	if id, _, watched, err := watchedSubject(a.Store, t.ref, number); err != nil || !watched || id == "" {
 		return err
 	}
 	return a.events.applyWatch(t.ref, watchReads{Pulls: map[int]pullReads{number: {Comments: []github.CommentRead{c}}}})

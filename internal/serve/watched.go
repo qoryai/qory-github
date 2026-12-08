@@ -14,8 +14,11 @@ import (
 
 // nsWatched is the store's namespace of the pull requests serve watches: one record of
 // a repository, [watched], by its collection's key, holding each pull request serve
-// opened or updated there from a change_request entry, and the base branches they go
-// into. Every change of a record goes through [updateWatched]. A record is dropped with
+// opened or updated there from a change_request entry, each pull request of a person
+// that Qory Apiary took in changes seen, see [watchSeen], and the base branches they go
+// into. shortcut: one record holds every watched pull request of a repository, and each
+// change writes it whole; split it by pull request if a repository's open pull requests
+// make it slow. Every change of a record goes through [updateWatched]. A record is dropped with
 // the repository's other records, see [dropRepositoryRecords], when its collection is
 // unlinked, see [dropWatched], and with the adapter record's state, see [recordState].
 const nsWatched = "watched"
@@ -33,10 +36,13 @@ type watched struct {
 }
 
 // watchedDraft is one pull request serve opened or updated from a change_request
-// entry. ChangeRequestID and Target are those of the newest entry applied to it, as the
-// entry wrote them: every event about the pull request names them. Installation is the
-// installation that reached the repository then. HeadBranch and BaseBranch are the
-// entry's branch and base branch. HeadSHA is the head commit as GitHub last returned
+// entry, or one of a person, see [watchSeen]. ChangeRequestID and Target are those of
+// the newest entry applied to it, as the entry wrote them: every event about the pull
+// request names them. A person's pull request has none, see [watchedDraft.byRun], and
+// its events name it by change_ref. Installation is the installation that reached the
+// repository then. HeadBranch and BaseBranch are the entry's branch and base branch,
+// or for a person's pull request the branches GitHub returned; a head branch in a fork
+// is empty, since the repository's own branch of that name is another. HeadSHA is the head commit as GitHub last returned
 // it, to the call that opened, updated or kept the pull request or to a read of it,
 // empty while neither returned one. ClosedAt is when serve saw the
 // pull request closed or merged, zero while it is open, and Merged whether it was merged. ReadAt is when the newest read
@@ -84,6 +90,11 @@ type watchedBase struct {
 	Open    []string  `json:"open,omitempty"`
 	Refused string    `json:"refused,omitempty"`
 }
+
+// byRun is whether a change_request entry opened or updated the pull request: its
+// events name the entry's change_request_id and target, and it has comments and a
+// change.base_failed of its base. A person's pull request has neither.
+func (d *watchedDraft) byRun() bool { return d.ChangeRequestID != "" }
 
 // seenKept is how long before comments_since a comment key seen is kept: a read of the
 // comments starts [commentsOverlap] before comments_since, so it never reads again a
@@ -213,10 +224,12 @@ func (w *watched) keptFor(now time.Time, pulls map[int]waiting, bases map[string
 	return max(newest.Add(closedKept).Sub(now), time.Second), true
 }
 
-// hasOpen is whether the record has an open pull request.
+// hasOpen is whether the record has an open pull request that a change_request entry
+// opened, see [watchedDraft.byRun]: the deliveries of a commit of its repository are
+// kept, see [watchedOpen]. A person's pull request is watched by its head alone.
 func (w *watched) hasOpen() bool {
 	for _, d := range w.Drafts {
-		if d.ClosedAt.IsZero() {
+		if d.ClosedAt.IsZero() && d.byRun() {
 			return true
 		}
 	}
@@ -484,8 +497,9 @@ func watchedSha(st *store.Store, ref, sha string) bool {
 	return watchStateOf(st).lookup(st, func(s *watchState) bool { return s.index[collectionKey(ref)][sha] })
 }
 
-// watchedOpen is whether an open pull request is watched in the repository of the
-// collection ref, from memory, as [watchedSha] reads it.
+// watchedOpen is whether an open pull request that a change_request entry opened is
+// watched in the repository of the collection ref, from memory, as [watchedSha] reads
+// it.
 func watchedOpen(st *store.Store, ref string) bool {
 	return watchStateOf(st).lookup(st, func(s *watchState) bool { return s.open[collectionKey(ref)] })
 }
@@ -508,8 +522,9 @@ func (s *watchState) lookup(st *store.Store, found func(*watchState) bool) bool 
 }
 
 // watchedSubject is what the events about the pull request number of the collection
-// ref name: the newest change_request_id applied to it and that entry's target. ok is
-// false when serve watches no such pull request.
+// ref name: the newest change_request_id applied to it and that entry's target, or
+// both empty for a person's pull request, see [watchedDraft.byRun]. ok is false when
+// serve watches no such pull request.
 func watchedSubject(st *store.Store, ref string, number int) (changeRequestID string, target contracts.Target, ok bool, err error) {
 	w, err := loadWatched(st, collectionKey(ref))
 	if err != nil {
@@ -520,6 +535,51 @@ func watchedSubject(st *store.Store, ref string, number int) (changeRequestID st
 		return "", contracts.Target{}, false, nil
 	}
 	return d.ChangeRequestID, d.Target, true, nil
+}
+
+// baseChecked is whether serve reads the checks of the base branch name, for its
+// change.base_failed: an open pull request that a change_request entry opened goes into
+// it, or a change.base_failed of it is held, see [conditionHeld], with the states of
+// its events that wait in the outbox, states. A base that only people's pull requests
+// go into has its tip read alone.
+func (w *watched) baseChecked(name string, states map[string]string) bool {
+	if b := w.Bases[name]; b != nil && conditionHeld(b.Open, states) {
+		return true
+	}
+	for _, d := range w.Drafts {
+		if d.ClosedAt.IsZero() && d.byRun() && d.BaseBranch == name {
+			return true
+		}
+	}
+	return false
+}
+
+// watchSeen records as watched each pull request of pulls, which Qory Apiary took in
+// changes seen in the repository of the collection ref, reached through the
+// installation, unless the App's bot opened it, see [github.SeenPull.ByApp], or the
+// record has it: a pull request a change_request entry opened keeps its subject, and
+// one watched already stays as it is. It returns the numbers it added. A pull request
+// added has the head commit and the branches GitHub returned, and no read time, so the
+// next read is applied.
+func watchSeen(st *store.Store, now time.Time, ref string, installation int64, pulls []github.SeenPull) ([]int, error) {
+	var added []int
+	err := updateWatched(st, ref, now, func(w *watched) error {
+		added = nil
+		for _, p := range pulls {
+			n := p.Pull.Number
+			if p.ByApp || w.Drafts[n] != nil || p.Pull.State != "open" {
+				continue
+			}
+			d := &watchedDraft{Installation: installation, BaseBranch: p.Pull.BaseRef, HeadSHA: p.Pull.HeadSHA}
+			if !p.Fork {
+				d.HeadBranch = p.Pull.HeadRef
+			}
+			w.Drafts[n] = d
+			added = append(added, n)
+		}
+		return nil
+	})
+	return added, err
 }
 
 // watchDraft records the pull request got, which the change_request entry ch opened,

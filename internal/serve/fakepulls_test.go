@@ -23,6 +23,12 @@ type ghPullRec struct {
 	sha                        string
 	mergeable                  *bool
 	mergeSHA                   string
+	// author is the login of the person who opened the pull request, empty for the
+	// App's bot; closing are the addresses of the issues GitHub records it as closing,
+	// and commits its commit messages, oldest first.
+	author  string
+	closing []string
+	commits []string
 }
 
 // pullStore is the stand-in GitHub's pull requests, under f.mu, with what a test may
@@ -285,4 +291,110 @@ func (f *fakeGitHub) pullCalls() []string {
 		}
 	}
 	return out
+}
+
+// seenPulls answers GraphQL's reads for changes seen, see [github.Watch.SeenPull] and
+// [github.Watch.ListSeen]: one pull request of acme/widgets by its number, or a page of
+// its open pull requests, first to a page after the cursor, which is the place in
+// f.pulls. A pull request with no title is answered with "Change" and its number.
+// pullFail("POST", "/graphql") answers with its status. f.mu is held.
+func (f *fakeGitHub) seenPulls(w http.ResponseWriter, b []byte) {
+	var req struct {
+		Query     string `json:"query"`
+		Variables struct {
+			Owner, Name string
+			Number      int
+			First       int
+			After       *string
+		} `json:"variables"`
+	}
+	json.Unmarshal(b, &req)
+	f.seenAsked++
+	if f.pullFail != nil {
+		if status, body := f.pullFail(http.MethodPost, "/graphql"); status != 0 {
+			w.WriteHeader(status)
+			io.WriteString(w, body)
+			return
+		}
+	}
+	name := req.Variables.Owner + "/" + req.Variables.Name
+	repo := map[string]any{"fullDatabaseId": strconv.FormatInt(repoID(name), 10)}
+	if !strings.Contains(req.Query, "pullRequests(") {
+		var found any
+		for _, p := range f.pulls {
+			if p.repo == name && p.number == req.Variables.Number {
+				found = p.seenNode()
+			}
+		}
+		repo["pullRequest"] = found
+		json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": repo}})
+		return
+	}
+	from := 0
+	if req.Variables.After != nil {
+		from, _ = strconv.Atoi(*req.Variables.After)
+	}
+	nodes := []any{}
+	more := false
+	end := strconv.Itoa(from)
+	for i, p := range f.pulls {
+		if i < from || p.repo != name || p.closed || p.merged {
+			continue
+		}
+		if len(nodes) == req.Variables.First {
+			more = true
+			break
+		}
+		nodes = append(nodes, p.seenNode())
+		end = strconv.Itoa(i + 1)
+	}
+	repo["pullRequests"] = map[string]any{"pageInfo": map[string]any{"hasNextPage": more, "endCursor": end}, "nodes": nodes}
+	json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": repo}})
+}
+
+// seenNode is the pull request as GraphQL answers the reads for changes seen.
+func (p *ghPullRec) seenNode() map[string]any {
+	state := "OPEN"
+	switch {
+	case p.merged:
+		state = "MERGED"
+	case p.closed:
+		state = "CLOSED"
+	}
+	mergeable := "UNKNOWN"
+	if p.mergeable != nil {
+		mergeable = map[bool]string{true: "MERGEABLE", false: "CONFLICTING"}[*p.mergeable]
+	}
+	title := p.title
+	if title == "" {
+		title = "Change " + strconv.Itoa(p.number)
+	}
+	head := p.sha
+	if head == "" {
+		head = strings.Repeat("0", 40)
+	}
+	author := map[string]any{"login": testSlug, "__typename": "Bot"}
+	if p.author != "" {
+		author = map[string]any{"login": p.author, "__typename": "User"}
+	}
+	closing := []any{}
+	for _, u := range p.closing {
+		closing = append(closing, map[string]any{"url": u})
+	}
+	commits := []any{}
+	for _, m := range p.commits {
+		commits = append(commits, map[string]any{"commit": map[string]any{"message": m}})
+	}
+	var mergeCommit any
+	if p.merged && p.mergeSHA != "" {
+		mergeCommit = map[string]any{"oid": p.mergeSHA}
+	}
+	return map[string]any{
+		"number": p.number, "url": "https://github.com/" + p.repo + "/pull/" + strconv.Itoa(p.number),
+		"title": title, "body": p.body, "state": state, "isDraft": p.draft, "mergeable": mergeable, "merged": p.merged,
+		"isCrossRepository": p.headRepo != "" && p.headRepo != p.repo,
+		"headRefName":       p.head, "headRefOid": head, "baseRefName": p.base, "mergeCommit": mergeCommit,
+		"author": author, "closingIssuesReferences": map[string]any{"nodes": closing},
+		"commits": map[string]any{"nodes": commits},
+	}
 }

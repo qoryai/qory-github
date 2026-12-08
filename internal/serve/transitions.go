@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -496,7 +497,9 @@ func eventText(body string) string {
 // its save. It sets the tip of each base in reads.Bases, adding a base the record has
 // not, and runs [baseEvents]; then for each pull request in reads.Pulls that the record
 // watches, it sets the base branch that the pull request read has, and runs [pullEvents]
-// and [commentEvents]. A pull request the record does not watch is left out. A condition is moved only for a pull request in reads.Pulls, so a
+// and [commentEvents], the latter for a pull request a change_request entry opened
+// alone, see [watchedDraft.byRun]. A pull request the record does not watch is left
+// out. A condition is moved only for a pull request in reads.Pulls, so a
 // caller that read a base passes each open pull request into that base, with what it
 // read about each.
 //
@@ -556,7 +559,11 @@ func (o *outbox) applyWatch(ref string, reads watchReads) error {
 				d.BaseBranch = base
 				events = append(events, pullEvents(ref, n, d, w.base(base), r, pulls[n], now)...)
 			}
-			comments := commentEvents(ref, n, d, r.Comments)
+			// A person's pull request sends no comment.
+			var comments []eventEntry
+			if d.byRun() {
+				comments = commentEvents(ref, n, d, r.Comments)
+			}
 			events = append(events, comments...)
 			if r.AllComments && !reads.At.IsZero() {
 				// The next read starts at the oldest comment read whose event Qory Apiary
@@ -717,10 +724,14 @@ func watchRefused(o *outbox, log *slog.Logger) func(eventEntry, bool) {
 }
 
 // watchSubjectOf is the sender's subject hook: the newest change_request_id and target
-// of a watched pull request, see [watchedSubject].
+// of a watched pull request, see [watchedSubject], or for a person's pull request its
+// change_ref, the repository's collection and #number, as changes seen sent its ref.
 func watchSubjectOf(st *store.Store) func(string, int) (eventSubject, bool, error) {
 	return func(ref string, number int) (eventSubject, bool, error) {
 		id, target, ok, err := watchedSubject(st, ref, number)
+		if ok && id == "" {
+			return eventSubject{ChangeRef: &contracts.EventChangeRef{Collection: ref, Ref: "#" + strconv.Itoa(number)}}, true, err
+		}
 		return eventSubject{ChangeRequestID: id, Target: target}, ok, err
 	}
 }

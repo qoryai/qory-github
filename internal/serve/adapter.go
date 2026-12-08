@@ -116,6 +116,10 @@ type Adapter struct {
 	cuts     *throttle
 	envsOnce sync.Once
 	envs     *throttle
+	// seenOnce makes seenLog, which logs once a day at most that Qory Apiary does not
+	// take changes seen, see [Adapter.seenRefused].
+	seenOnce sync.Once
+	seenLog  *throttle
 }
 
 func (a *Adapter) log() *slog.Logger {
