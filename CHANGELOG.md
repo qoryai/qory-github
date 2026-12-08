@@ -23,7 +23,6 @@ change what the program does, and notes it under Upgrading.
   seen, named by `change_ref`, by the rules of the pull requests of a change request. It
   sends no comment of such a pull request and never writes to it. See
   [Events about the pull requests of people](README.md#events-about-the-pull-requests-of-people).
-
 - A run credential call for `work` with access `read` may list several repositories in
   `resources`, all of one connection and one installation. `qory-github-server serve`
   mints one token for them, with `contents: read`, and answers one credential with the

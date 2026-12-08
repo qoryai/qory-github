@@ -360,6 +360,11 @@ one GraphQL request for each 25 pull requests, and parts of at most 100 pull req
 and 1 MiB. The last part says that the listing is complete, unless a pull request was
 left out, such as one whose title has no visible character.
 
+The adapter sends each body once. When Qory Apiary returns 429, the adapter waits for
+its Retry-After, reads the pull request again and sends it again, 5 times at most. A
+body that does not reach Qory Apiary, or a listing part that fails, is not sent again:
+the next periodic listing reports the pull request.
+
 If Qory Apiary does not take `POST /v1/changes-seen` yet, its endpoint returns 404: the
 adapter sends nothing more, and logs at most once a day that Qory Apiary does not take
 changes seen yet. The next periodic check after the upgrade of Qory Apiary sends every
@@ -656,20 +661,27 @@ It differs from a pull request of a change request in four ways:
   base branch that only people's pull requests go into.
 - A push to the base branch does not read each person's pull request into it again. The
   adapter reads a person's pull request again when GitHub sends a webhook about the pull
-  request or about the checks on its newest commit, and at each periodic check.
+  request or about the checks on its newest commit, and at each periodic check. When
+  GitHub has not yet worked out whether the pull request has merge conflicts, the
+  periodic check reads it once more 10 seconds later; it does not read it again after
+  10 seconds, 30 seconds and so on, as it does for a pull request of a change request.
 - The adapter never writes to a person's pull request.
 
 A pull request that the App opened is watched as a pull request of a change request
-only, so its events are never sent under both subjects.
+only. A person's pull request that a `change_request` entry later updates keeps
+`change_ref`. So the events of one pull request are never sent under both subjects.
 
 At each periodic check the adapter reads, for each open pull request of a person:
 
 - nothing more for the pull request itself, which the listing of changes seen read, or
   1 request when that listing failed;
-- 1 request for how far it is behind its base branch;
+- 1 request for how far it is behind its base branch, only when its newest commit or
+  the base branch's newest commit changed since the last time the adapter read it;
 - 1 request for its check runs, and 1 more for its commit statuses on an installation
   that approved Commit statuses, each with one more request for each further 100
-  check runs or statuses.
+  check runs or statuses;
+- 1 more request for the pull request, 10 seconds later, when GitHub had not yet worked
+  out whether it has merge conflicts.
 
 The adapter also reads, once per repository, its name, and once per base branch, its
 newest commit. A pull request that a run opened costs what it cost before: 1 request
