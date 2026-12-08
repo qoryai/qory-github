@@ -35,10 +35,12 @@ const (
 // seenFields are what the reads for changes seen ask GraphQL of a pull request: what
 // [SeenChange] sends, and what [PullRead] has. commits(last: 64) are its 64 newest
 // commits, oldest first; their message is read whole, since a subject is never cut,
-// see [SeenChange].
+// see [SeenChange]. headRepository is the repository of the head branch, null when
+// GitHub has none, as for a deleted fork, or the token cannot read it.
 const seenFields = `fragment seen on PullRequest {
-  number url title body state isDraft mergeable merged isCrossRepository
+  number url title body state isDraft mergeable merged
   headRefName headRefOid baseRefName
+  headRepository { fullDatabaseId }
   mergeCommit { oid }
   author { login __typename }
   closingIssuesReferences(first: 32) { nodes { url } }
@@ -70,20 +72,22 @@ const seenListQuery = `query($owner: String!, $name: String!, $first: Int!, $aft
 
 // gqlSeenPull is a pull request as [seenFields] reads it.
 type gqlSeenPull struct {
-	Number            int     `json:"number"`
-	URL               string  `json:"url"`
-	Title             string  `json:"title"`
-	Body              string  `json:"body"`
-	State             string  `json:"state"`
-	IsDraft           bool    `json:"isDraft"`
-	Mergeable         string  `json:"mergeable"`
-	Merged            bool    `json:"merged"`
-	IsCrossRepository bool    `json:"isCrossRepository"`
-	HeadRefName       string  `json:"headRefName"`
-	HeadRefOid        string  `json:"headRefOid"`
-	BaseRefName       string  `json:"baseRefName"`
-	MergeCommit       *gqlOID `json:"mergeCommit"`
-	Author            *struct {
+	Number         int    `json:"number"`
+	URL            string `json:"url"`
+	Title          string `json:"title"`
+	Body           string `json:"body"`
+	State          string `json:"state"`
+	IsDraft        bool   `json:"isDraft"`
+	Mergeable      string `json:"mergeable"`
+	Merged         bool   `json:"merged"`
+	HeadRefName    string `json:"headRefName"`
+	HeadRefOid     string `json:"headRefOid"`
+	BaseRefName    string `json:"baseRefName"`
+	HeadRepository *struct {
+		FullDatabaseID json.RawMessage `json:"fullDatabaseId"`
+	} `json:"headRepository"`
+	MergeCommit *gqlOID `json:"mergeCommit"`
+	Author      *struct {
 		Login    string `json:"login"`
 		Typename string `json:"__typename"`
 	} `json:"author"`
@@ -114,7 +118,8 @@ type SeenPull struct {
 	// Skip is why Change cannot be sent, as Qory Apiary would refuse it, such as a title
 	// with no visible character; empty, Change is sent.
 	Skip string
-	// Fork is whether the head branch is in another repository, a fork.
+	// Fork is whether the head branch is in a repository other than the pull request's,
+	// by the repositories' ids, or in one GitHub does not return, see [seenPullOf].
 	Fork bool
 	// ByApp is whether the App's bot opened the pull request, as for a change_request
 	// entry of the change feed.
@@ -158,7 +163,7 @@ func (w Watch) SeenPull(ctx context.Context, repository int64, number int, slug 
 	if r.PullRequest == nil {
 		return SeenPull{}, &answerError{what: what, status: http.StatusNotFound, message: "GitHub answers no pull request with that number"}
 	}
-	p, err := seenPullOf(*r.PullRequest, slug)
+	p, err := seenPullOf(*r.PullRequest, repository, slug)
 	if err != nil || p.Pull.Number != number {
 		return SeenPull{}, fmt.Errorf("%s: %s", what, orAnother(err))
 	}
@@ -263,7 +268,7 @@ func (w Watch) ListSeen(ctx context.Context, repository int64, slug string, send
 			if n == nil {
 				return nil, fmt.Errorf("%s: GitHub answered a pull request as null", what)
 			}
-			sp, err := seenPullOf(*n, slug)
+			sp, err := seenPullOf(*n, repository, slug)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", what, err)
 			}
@@ -343,7 +348,8 @@ func sendSeen(ctx context.Context, listing *contracts.Listing, at, collection st
 // does. errs are the answer's
 // errors: a FORBIDDEN or NOT_FOUND whose path is in a pull request's
 // closingIssuesReferences, as for an issue the token cannot read, leaves those links
-// out, and GraphQL's NOT_FOUND of one
+// out, one in its headRepository, as for a fork the token cannot read, leaves that
+// repository null, and GraphQL's NOT_FOUND of one
 // pull request leaves it null; any other fails the read. Only
 // GitHub's type and message are said, never the query or the token.
 func (w Watch) graphql(ctx context.Context, what, query string, vars map[string]any, out any, errs func() []gqlError) error {
@@ -381,7 +387,10 @@ func (w Watch) graphql(ctx context.Context, what, query string, vars map[string]
 		// An issue the token may not read is FORBIDDEN or NOT_FOUND under
 		// closingIssuesReferences; any other error there fails the read, so links left
 		// out are never sent as the pull request's.
-		unread := (e.Type == "FORBIDDEN" || e.Type == "NOT_FOUND") && slices.Contains(e.Path, any("closingIssuesReferences"))
+		// So is a head repository the token may not read, as a private fork: the pull
+		// request is then sent with no write_path.
+		unread := (e.Type == "FORBIDDEN" || e.Type == "NOT_FOUND") &&
+			(slices.Contains(e.Path, any("closingIssuesReferences")) || slices.Contains(e.Path, any("headRepository")))
 		if !notFound && !unread {
 			fatal = append(fatal, e)
 		}
@@ -392,8 +401,12 @@ func (w Watch) graphql(ctx context.Context, what, query string, vars map[string]
 	return nil
 }
 
-// seenPullOf is the pull request g as [SeenPull] has it.
-func seenPullOf(g gqlSeenPull, slug string) (SeenPull, error) {
+// seenPullOf is the pull request g of the repository whose id is repository as
+// [SeenPull] has it. Its head branch is in that repository when GitHub returns the head
+// repository with that id; a head repository GitHub returns as null, or with a null id,
+// is another, which serve cannot reach. A head repository's id that is not one fails the
+// read, so a change is never sent without its write_path by mistake.
+func seenPullOf(g gqlSeenPull, repository int64, slug string) (SeenPull, error) {
 	state := "open"
 	switch g.State {
 	case "OPEN":
@@ -428,10 +441,32 @@ func seenPullOf(g gqlSeenPull, slug string) (SeenPull, error) {
 			messages = append(messages, n.Commit.Message)
 		}
 	}
+	fork := true
+	if h := g.HeadRepository; h != nil && len(h.FullDatabaseID) > 0 && string(h.FullDatabaseID) != "null" {
+		id, ok := fullDatabaseID(h.FullDatabaseID)
+		if !ok {
+			return SeenPull{}, errors.New("GitHub's answer has a pull request whose head repository has an id that is not one")
+		}
+		fork = id != repository
+	}
 	ch, skip := seenChange(g.Number, g.URL, g.Title, g.Body, g.HeadRefName, messages, closing)
+	if !fork {
+		ch.WritePath = writePath(g.HeadRefName)
+	}
 	byApp := slug != "" && g.Author != nil && g.Author.Typename == "Bot" &&
 		(strings.EqualFold(g.Author.Login, slug) || strings.EqualFold(g.Author.Login, slug+"[bot]"))
-	return SeenPull{Pull: pr, Change: ch, Skip: skip, Fork: g.IsCrossRepository, ByApp: byApp}, nil
+	return SeenPull{Pull: pr, Change: ch, Skip: skip, Fork: fork, ByApp: byApp}, nil
+}
+
+// writePath is the head branch as the write_path of a change, where a run writes to
+// the pull request: the branch when the contract's $defs.write_path takes it, empty
+// when it is longer than the contract's limit or has a character that [LineStopped]
+// stops. The branch is never cut, since a cut name is another branch.
+func writePath(branch string) string {
+	if branch == "" || !utf8.ValidString(branch) || tooLong(branch, contractLimits().seen.writePath) || strings.ContainsFunc(branch, LineStopped) {
+		return ""
+	}
+	return branch
 }
 
 // seenChange is the pull request number as POST /v1/changes-seen sends it, from its

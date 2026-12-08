@@ -41,7 +41,8 @@ func (w *wired) changesSeen(t *testing.T) []contracts.ChangesSeen {
 
 // TestAPersonsPullRequestOpenedIsSentAndWatched delivers opened for dana's pull request
 // in a linked repository: changes seen has it, with its closing issue, the address in
-// its text, its branch and its commit subjects newest first; the record watches it with
+// its text, its branch and its commit subjects newest first, and its branch as
+// write_path; the record watches it with
 // no change_request_id, and its conflict is sent under change_ref, not under a
 // change_request_id, and it is handed over, since it is no draft.
 func TestAPersonsPullRequestOpenedIsSentAndWatched(t *testing.T) {
@@ -59,7 +60,8 @@ func TestAPersonsPullRequestOpenedIsSentAndWatched(t *testing.T) {
 	want := contracts.SeenChange{
 		Ref: "#3", URL: "https://github.com/acme/widgets/pull/3", ChangeKind: "pull-request", Title: "Delivery date on the order page",
 		Links: []string{"https://github.com/acme/widgets/issues/12"}, URLs: []string{"https://tracker.example.com/browse/SHOP-12"},
-		Texts: []string{"shop-12-delivery-date", "Add a test for the delivery date", "Show the delivery date on the order page"},
+		Texts:     []string{"shop-12-delivery-date", "Add a test for the delivery date", "Show the delivery date on the order page"},
+		WritePath: "shop-12-delivery-date",
 	}
 	if got, _ := json.Marshal(seen[0].Changes[0]); string(got) != string(must(json.Marshal(want))) {
 		t.Errorf("change\n got %s\nwant %s", got, must(json.Marshal(want)))

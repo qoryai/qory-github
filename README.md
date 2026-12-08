@@ -351,7 +351,13 @@ Each pull request is sent with:
 - `urls`: the https addresses in its description, 32 at most;
 - `texts`: its head branch, then the first line of each of its 64 newest commit
   messages, newest first, 64 texts at most. A text longer than 300 characters is left
-  out, never cut, since a cut text can end inside a ticket's key.
+  out, never cut, since a cut text can end inside a ticket's key;
+- `write_path`: its head branch, when the head branch is in the same repository, by the
+  repositories' ids. A pull request from a fork has none, and so has one whose head
+  repository GitHub does not return to the App, such as a deleted fork. A branch name
+  longer than 255 characters, or with a control or format character, is not sent as
+  `write_path`. Each body sends `write_path` again, so a body without it removes the
+  one Qory Apiary has.
 
 The adapter reads a pull request with one GraphQL request when GitHub sends the webhook
 `pull_request` with `opened`, `edited`, `reopened` or `synchronize`, and sends it while

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/qoryai/integrations/contracts"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // TestSeenChangeIsThePullRequestAsTheContractTakesIt checks each field of a change: the
@@ -164,8 +165,9 @@ func (f *fakeSeenAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func seenPullJSON(number int, title string) map[string]any {
 	return map[string]any{
 		"number": number, "url": fmt.Sprintf("https://github.com/octo/app/pull/%d", number), "title": title, "body": "",
-		"state": "OPEN", "isDraft": false, "mergeable": "CONFLICTING", "merged": false, "isCrossRepository": false,
+		"state": "OPEN", "isDraft": false, "mergeable": "CONFLICTING", "merged": false,
 		"headRefName": fmt.Sprintf("topic-%d", number), "headRefOid": headSHA, "baseRefName": "main",
+		"headRepository":          map[string]any{"fullDatabaseId": "7"},
 		"author":                  map[string]any{"login": "dana", "__typename": "User"},
 		"closingIssuesReferences": map[string]any{"nodes": []any{}},
 		"commits":                 map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"message": "Add it"}}}},
@@ -261,13 +263,13 @@ func TestListSeenThatFailsSaysNoPartComplete(t *testing.T) {
 func TestSeenPullReadsOnePullRequestAndWhoOpenedIt(t *testing.T) {
 	p := seenPullJSON(5, "Five")
 	p["author"] = map[string]any{"login": "qory", "__typename": "Bot"}
-	p["isCrossRepository"] = true
+	p["headRepository"] = map[string]any{"fullDatabaseId": "9"}
 	w := seenOn(t, &fakeSeenAPI{pulls: []map[string]any{p}}, time.Now())
 	got, err := w.SeenPull(context.Background(), 7, 5, "qory")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.ByApp || !got.Fork || got.Change.Ref != "#5" || got.Pull.Number != 5 {
+	if !got.ByApp || !got.Fork || got.Change.Ref != "#5" || got.Change.WritePath != "" || got.Pull.Number != 5 {
 		t.Errorf("%+v", got)
 	}
 	if got, _ := w.SeenPull(context.Background(), 7, 5, "other"); got.ByApp {
@@ -278,6 +280,71 @@ func TestSeenPullReadsOnePullRequestAndWhoOpenedIt(t *testing.T) {
 	}
 	if _, err := w.SeenPull(context.Background(), 8, 5, "qory"); err == nil {
 		t.Error("a repository with another id is read")
+	}
+}
+
+// TestSeenPullSendsTheHeadBranchAsWritePathInTheSameRepository sends write_path only
+// when GitHub returns the head repository with the pull request's repository's id and
+// the branch fits the contract; a fork, a head repository GitHub returns as null, or
+// one the token may not read sends none. Another error there, or an id that is not one,
+// fails the read. Each body sent fits the schema of POST /v1/changes-seen.
+func TestSeenPullSendsTheHeadBranchAsWritePathInTheSameRepository(t *testing.T) {
+	schema, err := contracts.CompileClosed("changes-seen.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("b", 255)
+	for _, c := range []struct {
+		name   string
+		head   any
+		branch string
+		errs   []any
+		want   string
+		fork   bool
+		fails  bool
+	}{
+		{name: "same repository", head: map[string]any{"fullDatabaseId": "7"}, branch: "topic-5", want: "topic-5"},
+		{name: "255 characters", head: map[string]any{"fullDatabaseId": "7"}, branch: long, want: long},
+		{name: "joiner U+200D", head: map[string]any{"fullDatabaseId": "7"}, branch: "a‍b", want: "a‍b"},
+		{name: "256 characters", head: map[string]any{"fullDatabaseId": "7"}, branch: long + "b"},
+		{name: "format character U+200B", head: map[string]any{"fullDatabaseId": "7"}, branch: "a​b"},
+		{name: "control character U+0085", head: map[string]any{"fullDatabaseId": "7"}, branch: "ab"},
+		{name: "fork with the same branch name", head: map[string]any{"fullDatabaseId": "9"}, branch: "topic-5", fork: true},
+		{name: "head repository null", head: nil, branch: "topic-5", fork: true},
+		{name: "head repository's id null", head: map[string]any{"fullDatabaseId": nil}, branch: "topic-5", fork: true},
+		{name: "head repository not readable", head: nil, branch: "topic-5", fork: true,
+			errs: []any{map[string]any{"type": "FORBIDDEN", "message": "Resource not accessible by integration", "path": []any{"repository", "pullRequest", "headRepository"}}}},
+		{name: "another error at the head repository", head: nil, branch: "topic-5", fails: true,
+			errs: []any{map[string]any{"type": "INTERNAL", "message": "Something went wrong", "path": []any{"repository", "pullRequest", "headRepository"}}}},
+		{name: "head repository's id not one", head: map[string]any{"fullDatabaseId": 7}, branch: "topic-5", fails: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := seenPullJSON(5, "Five")
+			p["headRepository"], p["headRefName"] = c.head, c.branch
+			answer := map[string]any{"data": map[string]any{"repository": map[string]any{"fullDatabaseId": "7", "pullRequest": p}}}
+			if c.errs != nil {
+				answer["errors"] = c.errs
+			}
+			b, _ := json.Marshal(answer)
+			got, err := seenOn(t, &fakeSeenAPI{answers: []string{string(b)}}, time.Now()).SeenPull(context.Background(), 7, 5, "qory")
+			if c.fails {
+				if err == nil {
+					t.Fatalf("read: %+v", got.Change)
+				}
+				return
+			}
+			if err != nil || got.Skip != "" {
+				t.Fatalf("err %v, skip %q", err, got.Skip)
+			}
+			if got.Change.WritePath != c.want || got.Fork != c.fork {
+				t.Errorf("write_path %q, fork %v; want %q, %v", got.Change.WritePath, got.Fork, c.want, c.fork)
+			}
+			body, _ := json.Marshal(contracts.ChangesSeen{Version: contracts.Version, Time: "2026-12-08T09:00:00Z", CollectionRef: "7", Changes: []contracts.SeenChange{got.Change}})
+			doc, _ := jsonschema.UnmarshalJSON(strings.NewReader(string(body)))
+			if err := schema.Validate(doc); err != nil {
+				t.Errorf("the body breaks the schema: %v", err)
+			}
+		})
 	}
 }
 
