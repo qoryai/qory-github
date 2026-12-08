@@ -134,10 +134,25 @@ func conditionHeld(delivered []string, states map[string]string) bool {
 }
 
 // heldDraft is whether a condition of the pull request d is held, see [conditionHeld],
-// with the states of its events that wait in the outbox, w.
+// with the states of its events that wait in the outbox, w, or d is closed and Qory
+// Apiary has not taken its end, see [watchedDraft.endTaken]: the periodic check reads it
+// and the record keeps it until then.
 func heldDraft(d *watchedDraft, w waiting) bool {
 	for _, kind := range pullKinds {
 		if conditionHeld(d.Open[kind], w[kind]) {
+			return true
+		}
+	}
+	return !d.ClosedAt.IsZero() && !d.endTaken()
+}
+
+// endTaken is whether Qory Apiary took or refused the event that the merge or the close
+// of d sends: change.accepted or change.closed. shortcut: a change.closed refused before
+// the pull request was reopened counts for a later close too; keep the refused key per
+// close if that shows.
+func (d *watchedDraft) endTaken() bool {
+	for _, kind := range []string{contracts.EventChangeAccepted, contracts.EventChangeClosed} {
+		if len(d.Open[kind]) > 0 || d.Refused[kind] != "" {
 			return true
 		}
 	}

@@ -126,7 +126,8 @@ func newWatchWired(t *testing.T) *wired {
 
 // watchPull records the pull request number of acme/widgets as watched, opened by a
 // change request entry, with its head at head into base, and gives the stand-in GitHub
-// that pull request, with mergeable.
+// that pull request, a draft, with mergeable, and the merge commit sha(900+number) once
+// a test merges it.
 func (w *wired) watchPull(t *testing.T, number int, head, base string, mergeable *bool) {
 	t.Helper()
 	entry := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft))
@@ -140,7 +141,7 @@ func (w *wired) watchPull(t *testing.T, number int, head, base string, mergeable
 	}
 	w.gh.mu.Lock()
 	defer w.gh.mu.Unlock()
-	w.gh.pulls = append(w.gh.pulls, &ghPullRec{repo: "acme/widgets", head: testBranch + "-" + strconv.Itoa(number), base: base, number: number, sha: head, mergeable: mergeable})
+	w.gh.pulls = append(w.gh.pulls, &ghPullRec{repo: "acme/widgets", head: testBranch + "-" + strconv.Itoa(number), base: base, number: number, sha: head, mergeable: mergeable, draft: true, mergeSHA: sha(900 + number)})
 }
 
 // setPull changes the stand-in's pull request number with change.
@@ -250,7 +251,7 @@ var (
 // watched pull request that conflicts with main, is 2 commits behind it, and whose
 // build failed: three events open, each naming the change request. The record has the
 // head and the base's tip. Once they are delivered, closed, for a pull request GitHub
-// returns merged, clears all three.
+// returns merged, clears all three and sends change.accepted with the merge commit.
 func TestAPullRequestEventSendsItsConditionsAndClosedClearsThem(t *testing.T) {
 	w := newWatchWired(t)
 	w.watchPull(t, 1, sha(5), "main", isFalse)
@@ -280,8 +281,9 @@ func TestAPullRequestEventSendsItsConditionsAndClosedClearsThem(t *testing.T) {
 	eventually(t, "the opens kept", func() bool { return len(watchedDraftOf(t, w.st, widgetsRef, 1).Open) == 3 })
 	w.setPull(1, func(p *ghPullRec) { p.merged = true })
 	w.deliverDone(t, "pull_request", guidOf(2), pullEvent("closed", 1))
-	got = w.eventsSent(t, 6)[3:]
+	got = w.eventsSent(t, 7)[3:]
 	want = []string{
+		"change.accepted open " + sha(901) + ": The pull request was merged.",
 		"change.checks_failed cleared " + sha(5) + ": The pull request was merged.",
 		"change.conflicted cleared " + key + ": The pull request was merged.",
 		"change.out_of_date cleared " + key + ": The pull request was merged.",

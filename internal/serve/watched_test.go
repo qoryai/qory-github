@@ -358,7 +358,8 @@ func TestDropsDropTheWatchRecord(t *testing.T) {
 // TestClosedPullRequestsArePrunedAfter30Days: an update drops a pull request closed 30
 // days before and the base no open pull request goes into, and keeps one closed less
 // long; a record whose pull requests are all closed expires 30 days after the newest
-// closed_at, and the store's sweep drops it.
+// closed_at, and the store's sweep drops it. Qory Apiary took the end of each pull
+// request: change.accepted or change.closed.
 func TestClosedPullRequestsArePrunedAfter30Days(t *testing.T) {
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	var clock atomic.Pointer[time.Time]
@@ -369,8 +370,8 @@ func TestClosedPullRequestsArePrunedAfter30Days(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	err = updateWatched(st, widgetsRef, now, func(w *watched) error {
-		w.Drafts[1] = &watchedDraft{ChangeRequestID: testChangeID, BaseBranch: "release", ClosedAt: now.Add(-closedKept)}
-		w.Drafts[2] = &watchedDraft{ChangeRequestID: testChangeID2, BaseBranch: "main", ClosedAt: now.Add(-closedKept + time.Hour)}
+		w.Drafts[1] = &watchedDraft{ChangeRequestID: testChangeID, BaseBranch: "release", ClosedAt: now.Add(-closedKept), Open: map[string][]string{contracts.EventChangeAccepted: {sha(9)}}}
+		w.Drafts[2] = &watchedDraft{ChangeRequestID: testChangeID2, BaseBranch: "main", ClosedAt: now.Add(-closedKept + time.Hour), Open: map[string][]string{contracts.EventChangeClosed: {sha(8)}}}
 		w.Drafts[3] = &watchedDraft{ChangeRequestID: testChangeID3, BaseBranch: "main"}
 		w.Bases["release"] = &watchedBase{Tip: sha(1)}
 		w.Bases["main"] = &watchedBase{Tip: sha(2)}
@@ -385,7 +386,10 @@ func TestClosedPullRequestsArePrunedAfter30Days(t *testing.T) {
 	}
 	// The last open pull request closes: the record expires 30 days after.
 	closed := now.Add(time.Minute)
-	updateWatched(st, widgetsRef, now, func(w *watched) error { w.Drafts[3].ClosedAt = closed; return nil })
+	updateWatched(st, widgetsRef, now, func(w *watched) error {
+		w.Drafts[3].ClosedAt, w.Drafts[3].Refused = closed, map[string]string{contracts.EventChangeClosed: sha(7)}
+		return nil
+	})
 	later := closed.Add(closedKept - time.Second)
 	clock.Store(&later)
 	if _, err := st.Sweep(); err != nil || !watchedThere(t, st, widgetsRef) {

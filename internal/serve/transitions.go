@@ -31,7 +31,9 @@ var summaries = struct {
 	checksPass, newCommits       string
 	baseFailed                   func(base, tip string) string
 	basePass, baseNewCommits     func(base string) string
-	merged, closed               string
+	merged, closed, reopened     string
+	ready, toDraft               string
+	checksRunning, checksEnded   string
 	commented, approved, changes func(author string) string
 }{
 	conflicted:    func(base string) string { return "The pull request has merge conflicts with " + base + "." },
@@ -59,6 +61,11 @@ var summaries = struct {
 	baseNewCommits: func(base string) string { return "The branch " + base + " has new commits." },
 	merged:         "The pull request was merged.",
 	closed:         "The pull request was closed.",
+	reopened:       "The pull request was reopened.",
+	ready:          "The pull request is ready for review.",
+	toDraft:        "The pull request was converted to a draft.",
+	checksRunning:  "Checks are running on the pull request.",
+	checksEnded:    "The checks on the pull request finished.",
 	commented:      func(author string) string { return author + " commented on the pull request." },
 	approved:       func(author string) string { return author + " approved the pull request." },
 	changes:        func(author string) string { return author + " requested changes on the pull request." },
@@ -190,6 +197,20 @@ func moveOf(open []string, known, holds bool, key, refused string) move {
 	return m
 }
 
+// keptMove is the move of a condition whose key is set when it starts and stays while it
+// holds, as the head commit when a pull request is closed: one that holds opens key when
+// no key is open, key is known and Qory Apiary did not refuse it, see [watchRefused]; one
+// that ended clears each open key.
+func keptMove(open []string, holds bool, key, refused string) move {
+	switch {
+	case !holds:
+		return move{cleared: open}
+	case len(open) > 0 || key == "" || key == refused:
+		return move{}
+	}
+	return move{opened: key}
+}
+
 // pullEntry is the event of kind about the pull request number of the repository ref.
 func pullEntry(ref string, number int, kind, state, key, summary string) eventEntry {
 	return eventEntry{Repository: ref, Number: number, Kind: kind, Key: key, State: state, Summary: summaryLine(summary)}
@@ -237,9 +258,9 @@ func baseEvents(ref, name string, b *watchedBase, r baseReads, states map[string
 	}, summaries.baseFailed(name, b.Tip))
 }
 
-// pullKinds are the kinds of a pull request's conditions, in the order their events are
-// queued.
-var pullKinds = []string{contracts.EventChangeConflicted, contracts.EventChangeOutOfDate, contracts.EventChangeChecksFailed}
+// pullKinds are the kinds of a pull request's conditions that its merge or close
+// clears, in the order their events are queued.
+var pullKinds = []string{contracts.EventChangeConflicted, contracts.EventChangeOutOfDate, contracts.EventChangeChecksFailed, contracts.EventChangeChecksRunning}
 
 // pullEvents is the events of the conditions of the pull request number of the
 // repository ref, d, from what serve read, r, at now, with the states of its events that
@@ -254,8 +275,15 @@ var pullKinds = []string{contracts.EventChangeConflicted, contracts.EventChangeO
 //     {head}/{base tip}; a read without how far behind changes nothing.
 //   - change.checks_failed holds when the head's checks failed, key {head}. A new head
 //     clears the old key at once; checks pending or none change nothing else.
-//   - A pull request read closed or merged clears each open condition, and sets
-//     closed_at; one closed before and not read open again sends nothing.
+//   - change.checks_running holds while a check of the head runs, key {head}, whether
+//     or not another check failed. A new head clears the old key at once.
+//   - change.handed_over holds while the pull request read open is no draft, key the
+//     head when it became one, see [keptMove]: new commits keep that key.
+//   - A pull request read merged sends change.accepted, key the merge commit, once, and
+//     one read closed without a merge opens change.closed, key its head then. Either
+//     clears each open condition of [pullKinds], and sets closed_at; a merge also clears
+//     change.closed. A pull request read open again clears change.closed.
+//   - Nothing else is sent for a pull request closed before and not read again.
 func pullEvents(ref string, number int, d *watchedDraft, b *watchedBase, r pullReads, w waiting, now time.Time) []eventEntry {
 	at := func(kind string) func(state, key, summary string) eventEntry {
 		return func(state, key, summary string) eventEntry {
@@ -280,12 +308,31 @@ func pullEvents(ref string, number int, d *watchedDraft, b *watchedBase, r pullR
 					out = append(out, at(kind)(contracts.EventCleared, key, summary))
 				}
 			}
-			return out
+			kind := contracts.EventChangeClosed
+			closed := opens(d.Open[kind], w[kind])
+			if !p.Merged {
+				m := keptMove(closed, true, d.HeadSHA, d.Refused[kind])
+				return append(out, m.entries(at(kind), nil, summaries.closed)...)
+			}
+			out = append(out, move{cleared: closed}.entries(at(kind), func(string) string { return summaries.merged }, "")...)
+			// change.accepted is open alone: it is never cleared.
+			kind = contracts.EventChangeAccepted
+			m := keptMove(opens(d.Open[kind], w[kind]), true, p.MergeCommitSHA, d.Refused[kind])
+			return append(out, m.entries(at(kind), nil, summaries.merged)...)
 		}
 		d.ClosedAt = time.Time{}
 	}
 	if !d.ClosedAt.IsZero() {
 		return nil
+	}
+	var out []eventEntry
+	if p := r.Pull; p != nil {
+		kind := contracts.EventChangeClosed
+		m := keptMove(opens(d.Open[kind], w[kind]), false, "", "")
+		out = append(out, m.entries(at(kind), func(string) string { return summaries.reopened }, "")...)
+		kind = contracts.EventChangeHandedOver
+		m = keptMove(opens(d.Open[kind], w[kind]), !p.Draft, d.HeadSHA, d.Refused[kind])
+		out = append(out, m.entries(at(kind), func(string) string { return summaries.toDraft }, summaries.ready)...)
 	}
 	head, tip, base := d.HeadSHA, b.Tip, d.BaseBranch
 	key := head + "/" + tip
@@ -297,7 +344,6 @@ func pullEvents(ref string, number int, d *watchedDraft, b *watchedBase, r pullR
 		}
 		return summaries.baseNewCommits(base)
 	}
-	var out []eventEntry
 
 	kind := contracts.EventChangeConflicted
 	if r.Pull != nil && r.Pull.Mergeable != nil {
@@ -337,10 +383,34 @@ func pullEvents(ref string, number int, d *watchedDraft, b *watchedBase, r pullR
 			return summaries.checksPass
 		}, summaries.checksFailed(r.Checks.Failed))...)
 	case r.Checks != nil || r.Pull != nil:
-		for _, k := range open {
-			if k != head {
-				out = append(out, at(kind)(contracts.EventCleared, k, summaries.newCommits))
+		out = append(out, newHead(at(kind), open, head)...)
+	}
+
+	kind = contracts.EventChangeChecksRunning
+	open = opens(d.Open[kind], w[kind])
+	switch {
+	case head == "":
+	case r.Checks != nil:
+		m := moveOf(open, true, r.Checks.Running, head, d.Refused[kind])
+		out = append(out, m.entries(at(kind), func(old string) string {
+			if old != head {
+				return summaries.newCommits
 			}
+			return summaries.checksEnded
+		}, summaries.checksRunning)...)
+	case r.Pull != nil:
+		out = append(out, newHead(at(kind), open, head)...)
+	}
+	return out
+}
+
+// newHead is the cleared events of each open key of a kind keyed by the head commit,
+// open, that is not head: the pull request has new commits.
+func newHead(at func(state, key, summary string) eventEntry, open []string, head string) []eventEntry {
+	var out []eventEntry
+	for _, k := range open {
+		if k != head {
+			out = append(out, at(contracts.EventCleared, k, summaries.newCommits))
 		}
 	}
 	return out

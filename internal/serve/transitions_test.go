@@ -30,6 +30,10 @@ const (
 	outOfDateKind  = contracts.EventChangeOutOfDate
 	checksKind     = contracts.EventChangeChecksFailed
 	baseKind       = contracts.EventChangeBaseFailed
+	acceptedKind   = contracts.EventChangeAccepted
+	closedKind     = contracts.EventChangeClosed
+	handedKind     = contracts.EventChangeHandedOver
+	runningKind    = contracts.EventChangeChecksRunning
 	open           = contracts.EventOpen
 	cleared        = contracts.EventCleared
 )
@@ -49,10 +53,35 @@ func ptr[T any](v T) *T { return &v }
 var (
 	head1, head2 = sha(1), sha(2)
 	tip1, tip2   = sha(11), sha(12)
+	merge1       = sha(21)
 )
 
+// pullAt is an open draft pull request at headSHA: a draft sends no change.handed_over.
 func pullAt(headSHA string, mergeable *bool) *github.PullRead {
-	return &github.PullRead{Number: 7, State: "open", Mergeable: mergeable, HeadSHA: headSHA, HeadRef: testBranch, BaseRef: "main"}
+	return &github.PullRead{Number: 7, State: "open", Draft: true, Mergeable: mergeable, HeadSHA: headSHA, HeadRef: testBranch, BaseRef: "main"}
+}
+
+// readyAt is an open pull request at headSHA that is ready for review.
+func readyAt(headSHA string) *github.PullRead {
+	p := pullAt(headSHA, nil)
+	p.Draft = false
+	return p
+}
+
+// closedAt is a pull request at headSHA closed without a merge, or merged with the
+// merge commit mergeSHA when it is set.
+func closedAt(headSHA, mergeSHA string) *github.PullRead {
+	return &github.PullRead{Number: 7, State: "closed", Merged: mergeSHA != "", MergeCommitSHA: mergeSHA, HeadSHA: headSHA, HeadRef: testBranch, BaseRef: "main"}
+}
+
+// runningChecks is the checks of a commit with one still running, beside failed when
+// a name is given.
+func runningChecks(failed ...string) *github.ChecksRead {
+	c := &github.ChecksRead{State: github.ChecksPending, Running: true, StatusesRead: true}
+	if len(failed) > 0 {
+		c.State, c.Failed = github.ChecksFailed, failed
+	}
+	return c
 }
 
 func failedChecks(names ...string) *github.ChecksRead {
@@ -63,7 +92,8 @@ func checksIn(state string) *github.ChecksRead {
 	return &github.ChecksRead{State: state, StatusesRead: true}
 }
 
-// TestTheTransitionsOfAPullRequest runs each condition of a pull request from a record,
+// TestTheTransitionsOfAPullRequest runs each condition of a pull request, and its merge,
+// close, reopen and drafts, from a record,
 // with the head head1 and the base's tip tip1 unless a case says else, and the reads,
 // and checks the events queued and that what Qory Apiary took as open is unchanged.
 func TestTheTransitionsOfAPullRequest(t *testing.T) {
@@ -145,8 +175,55 @@ func TestTheTransitionsOfAPullRequest(t *testing.T) {
 			}},
 		{name: "closed", open: map[string]string{checksKind: head1},
 			r:    pullReads{Pull: &github.PullRead{Number: 7, State: "closed", HeadSHA: head1, BaseRef: "main"}},
-			want: []event{{checksKind, cleared, head1, "The pull request was closed."}}},
+			want: []event{{checksKind, cleared, head1, "The pull request was closed."}, {closedKind, open, head1, "The pull request was closed."}}},
 		{name: "closed, nothing open", r: pullReads{Pull: &github.PullRead{Number: 7, State: "closed", Merged: true, HeadSHA: head1, BaseRef: "main"}}},
+
+		{name: "merged sends the merge commit", r: pullReads{Pull: closedAt(head1, merge1)},
+			want: []event{{acceptedKind, open, merge1, "The pull request was merged."}}},
+		{name: "merged, the merge taken", open: map[string]string{acceptedKind: merge1}, r: pullReads{Pull: closedAt(head1, merge1)}},
+		{name: "merged while closed is open", open: map[string]string{closedKind: head1, runningKind: head1}, r: pullReads{Pull: closedAt(head2, merge1)},
+			want: []event{
+				{runningKind, cleared, head1, "The pull request was merged."},
+				{closedKind, cleared, head1, "The pull request was merged."},
+				{acceptedKind, open, merge1, "The pull request was merged."},
+			}},
+		{name: "closed at its head", r: pullReads{Pull: closedAt(head2, "")},
+			want: []event{{closedKind, open, head2, "The pull request was closed."}}},
+		{name: "closed, the close taken", open: map[string]string{closedKind: head1}, r: pullReads{Pull: closedAt(head2, "")}},
+		{name: "reopened", open: map[string]string{closedKind: head1}, r: pullReads{Pull: pullAt(head1, nil)},
+			want: []event{{closedKind, cleared, head1, "The pull request was reopened."}}},
+		{name: "reopened, checks read alone", open: map[string]string{closedKind: head1}, r: pullReads{Checks: checksIn(github.ChecksPassed)}},
+
+		{name: "ready for review", r: pullReads{Pull: readyAt(head1)},
+			want: []event{{handedKind, open, head1, "The pull request is ready for review."}}},
+		{name: "ready, new commits keep the key", open: map[string]string{handedKind: head1}, r: pullReads{Pull: readyAt(head2)}},
+		{name: "converted to a draft", open: map[string]string{handedKind: head1}, r: pullReads{Pull: pullAt(head2, nil)},
+			want: []event{{handedKind, cleared, head1, "The pull request was converted to a draft."}}},
+		{name: "a draft, never ready", r: pullReads{Pull: pullAt(head1, nil)}},
+		{name: "ready, not read", r: pullReads{Checks: checksIn(github.ChecksPassed)}},
+
+		{name: "checks running", r: pullReads{Checks: runningChecks()},
+			want: []event{{runningKind, open, head1, "Checks are running on the pull request."}}},
+		{name: "checks running beside a failure", r: pullReads{Checks: runningChecks("build")},
+			want: []event{
+				{checksKind, open, head1, "1 check failed on the pull request: build."},
+				{runningKind, open, head1, "Checks are running on the pull request."},
+			}},
+		{name: "checks running with the same key", open: map[string]string{runningKind: head1}, r: pullReads{Checks: runningChecks()}},
+		{name: "checks finished", open: map[string]string{runningKind: head1}, r: pullReads{Checks: checksIn(github.ChecksPassed)},
+			want: []event{{runningKind, cleared, head1, "The checks on the pull request finished."}}},
+		{name: "checks finished with a failure", open: map[string]string{runningKind: head1}, r: pullReads{Checks: failedChecks("lint")},
+			want: []event{
+				{checksKind, open, head1, "1 check failed on the pull request: lint."},
+				{runningKind, cleared, head1, "The checks on the pull request finished."},
+			}},
+		{name: "checks running at a new head", open: map[string]string{runningKind: head1}, r: pullReads{Pull: pullAt(head2, nil), Checks: runningChecks()},
+			want: []event{
+				{runningKind, cleared, head1, "The pull request has new commits."},
+				{runningKind, open, head2, "Checks are running on the pull request."},
+			}},
+		{name: "a new head, running not read", open: map[string]string{runningKind: head1}, r: pullReads{Pull: pullAt(head2, nil)},
+			want: []event{{runningKind, cleared, head1, "The pull request has new commits."}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := &watchedDraft{ChangeRequestID: testChangeID, BaseBranch: "main", HeadSHA: head1, Open: map[string][]string{}}
@@ -622,7 +699,7 @@ func TestWaitingEventsCountAsOpen(t *testing.T) {
 	w := waiting{conflictedKind: {k11: cleared, k21: open}}
 	d := &watchedDraft{BaseBranch: "main", HeadSHA: head2, Open: map[string][]string{conflictedKind: {k11}}}
 	got := pullEvents(octoApp, 7, d, &watchedBase{Tip: tip1}, pullReads{Pull: &github.PullRead{State: "closed", HeadSHA: head2}}, w, time.Now())
-	if !reflect.DeepEqual(eventsOf(got), []event{{conflictedKind, cleared, k21, "The pull request was closed."}}) {
+	if !reflect.DeepEqual(eventsOf(got), []event{{conflictedKind, cleared, k21, "The pull request was closed."}, {closedKind, open, head2, "The pull request was closed."}}) {
 		t.Errorf("closed: %v", eventsOf(got))
 	}
 	d = &watchedDraft{BaseBranch: "main", HeadSHA: head1, Open: map[string][]string{conflictedKind: {k11}}}
@@ -691,6 +768,11 @@ func TestABaseIsKeptWhileItsFailureMayBeOpen(t *testing.T) {
 	if old.Drafts[7] == nil {
 		t.Error("a pull request closed 30 days before with an open event waiting was dropped")
 	}
+	old.prune(now, nil, nil)
+	if old.Drafts[7] == nil {
+		t.Error("a pull request closed 30 days before whose change.closed Qory Apiary has not taken was dropped")
+	}
+	old.Drafts[7].Open = map[string][]string{closedKind: {head1}}
 	old.prune(now, nil, nil)
 	if old.Drafts[7] != nil {
 		t.Error("a pull request closed 30 days before with nothing open is kept")

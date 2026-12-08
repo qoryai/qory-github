@@ -13,7 +13,8 @@ import (
 // ghPullRec is a pull request of the stand-in GitHub: where it is, its head and base,
 // and its state. headRepo is the repository the head branch is in, repo when empty, as
 // for a pull request from a fork. sha is the head commit, left out of the answers when
-// empty; mergeable is GitHub's mergeable, null when nil.
+// empty; mergeable is GitHub's mergeable, null when nil; mergeSHA is GitHub's
+// merge_commit_sha, null when empty.
 type ghPullRec struct {
 	repo, headRepo, head, base string
 	number                     int
@@ -21,6 +22,7 @@ type ghPullRec struct {
 	draft, closed, merged      bool
 	sha                        string
 	mergeable                  *bool
+	mergeSHA                   string
 }
 
 // pullStore is the stand-in GitHub's pull requests, under f.mu, with what a test may
@@ -247,6 +249,10 @@ func (p *ghPullRec) json(full bool) map[string]any {
 	if full {
 		out["merged"] = p.merged
 		out["mergeable"] = p.mergeable
+		out["merge_commit_sha"] = nil
+		if p.mergeSHA != "" {
+			out["merge_commit_sha"] = p.mergeSHA
+		}
 	}
 	return out
 }
