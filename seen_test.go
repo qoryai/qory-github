@@ -99,6 +99,10 @@ type fakeSeenAPI struct {
 	asked int
 	// fail, when set, answers the page numbered fail 502.
 	fail int
+	// answers, when set, are the bodies of the first requests' 200s, in order.
+	answers []string
+	// onAsk, when set, is called with each request's number before it is answered.
+	onAsk func(n int)
 }
 
 func (f *fakeSeenAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +121,13 @@ func (f *fakeSeenAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b, _ := io.ReadAll(r.Body)
 	if r.URL.Path != "/graphql" || json.Unmarshal(b, &req) != nil || req.Variables.Owner != "octo" || req.Variables.Name != "app" {
 		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if f.onAsk != nil {
+		f.onAsk(f.asked)
+	}
+	if f.asked <= len(f.answers) {
+		io.WriteString(w, f.answers[f.asked-1])
 		return
 	}
 	if f.asked == f.fail {
@@ -267,5 +278,85 @@ func TestSeenPullReadsOnePullRequestAndWhoOpenedIt(t *testing.T) {
 	}
 	if _, err := w.SeenPull(context.Background(), 8, 5, "qory"); err == nil {
 		t.Error("a repository with another id is read")
+	}
+}
+
+// seenClock is a test clock that a [Pacer] sleeps on: each sleep moves it on.
+type seenClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *seenClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *seenClock) add(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// seenOnClock is [seenOn] with the clock c, which the Pacer's sleeps move on.
+func seenOnClock(t *testing.T, f *fakeSeenAPI, c *seenClock) Watch {
+	t.Helper()
+	w := seenOn(t, f, time.Time{})
+	w.Pacer = &Pacer{Now: c.now, Sleep: func(_ context.Context, d time.Duration) error { c.add(d); return nil }}
+	return w
+}
+
+// TestSeenPullAfterARateLimitReadsTheNextAnswerAlone has GraphQL answer its rate limit,
+// then the pull request: the read waits, and the second answer is read without the
+// first's errors, so it is not taken as rate limited again.
+func TestSeenPullAfterARateLimitReadsTheNextAnswerAlone(t *testing.T) {
+	c := &seenClock{t: time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)}
+	f := &fakeSeenAPI{pulls: []map[string]any{seenPullJSON(5, "Five")}, answers: []string{`{"data":null,"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`}}
+	got, err := seenOnClock(t, f, c).SeenPull(context.Background(), 7, 5, "qory")
+	if err != nil || got.Pull.Number != 5 || f.asked != 2 {
+		t.Fatalf("%+v, %v, asked %d", got, err, f.asked)
+	}
+}
+
+// TestSeenPullReadsGraphQLsErrors leaves out the links of an error under
+// closingIssuesReferences, reads NOT_FOUND at pullRequest as GitHub's 404, and fails
+// on any other error.
+func TestSeenPullReadsGraphQLsErrors(t *testing.T) {
+	p := seenPullJSON(5, "Five")
+	p["closingIssuesReferences"] = map[string]any{"nodes": []any{nil}}
+	node, _ := json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{"fullDatabaseId": "7", "pullRequest": p}}, "errors": []any{map[string]any{"type": "FORBIDDEN", "message": "Resource not accessible by integration", "path": []any{"repository", "pullRequest", "closingIssuesReferences", "nodes", 0}}}})
+	w := seenOn(t, &fakeSeenAPI{answers: []string{string(node)}}, time.Now())
+	if got, err := w.SeenPull(context.Background(), 7, 5, "qory"); err != nil || len(got.Change.Links) != 0 {
+		t.Errorf("an error under closingIssuesReferences: %+v, %v", got.Change, err)
+	}
+	w = seenOn(t, &fakeSeenAPI{answers: []string{`{"data":{"repository":{"fullDatabaseId":"7","pullRequest":null}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a PullRequest with the number of 5.","path":["repository","pullRequest"]}]}`}}, time.Now())
+	if _, err := w.SeenPull(context.Background(), 7, 5, "qory"); !Gone(err) {
+		t.Errorf("NOT_FOUND at pullRequest: %v", err)
+	}
+	w = seenOn(t, &fakeSeenAPI{answers: []string{`{"data":{"repository":{"fullDatabaseId":"7","pullRequest":null}},"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration","path":["repository","pullRequest"]}]}`}}, time.Now())
+	if _, err := w.SeenPull(context.Background(), 7, 5, "qory"); err == nil || Gone(err) || strings.Contains(err.Error(), fakeToken) {
+		t.Errorf("another error: %v", err)
+	}
+}
+
+// TestASlowReadForChangesSeenIsMadeAgain has the first read of a pull request take 3
+// minutes and the second 1: the time sent is the second's. A listing whose every read
+// of a page is slow fails and sends nothing.
+func TestASlowReadForChangesSeenIsMadeAgain(t *testing.T) {
+	start := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	c := &seenClock{t: start}
+	f := &fakeSeenAPI{pulls: []map[string]any{seenPullJSON(5, "Five")}}
+	f.onAsk = func(n int) { c.add(map[bool]time.Duration{true: 3 * time.Minute, false: time.Minute}[n == 1]) }
+	got, err := seenOnClock(t, f, c).SeenPull(context.Background(), 7, 5, "qory")
+	if err != nil || f.asked != 2 || !got.At.Equal(start.Add(3*time.Minute)) {
+		t.Fatalf("%v, asked %d, at %s", err, f.asked, got.At)
+	}
+	f = &fakeSeenAPI{pulls: []map[string]any{seenPullJSON(5, "Five")}}
+	f.onAsk = func(int) { c.add(3 * time.Minute) }
+	sent := 0
+	_, err = seenOnClock(t, f, c).ListSeen(context.Background(), 7, "qory", func(context.Context, contracts.ChangesSeen, []SeenPull) error { sent++; return nil }, nil)
+	if err == nil || sent != 0 || f.asked != seenTries {
+		t.Fatalf("%v, sent %d, asked %d", err, sent, f.asked)
 	}
 }

@@ -6,23 +6,31 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/qoryai/integrations/contracts"
 )
 
-// ChangeKind is the change_kind of a pull request in POST /v1/changes-seen.
-const ChangeKind = "pull-request"
-
 // seenPerPage is how many pull requests a page of [Watch.ListSeen] has. A page reads
 // each pull request's text, its 64 newest commit messages and 32 closing issues, so it
 // is kept well below GraphQL's 100 to keep an answer small.
 const seenPerPage = 25
+
+// seenFresh is how long a read for changes seen may take, from the time taken before
+// it, which the request sends, and seenTries how many times a slower read is made
+// again. Qory Apiary refuses a time more than 300 seconds from its clock, and a read
+// may wait for GitHub's rate limit, see [Pacer].
+const (
+	seenFresh = 2 * time.Minute
+	seenTries = 3
+)
 
 // seenFields are what the reads for changes seen ask GraphQL of a pull request: what
 // [SeenChange] sends, and what [PullRead] has. commits(last: 64) are its 64 newest
@@ -111,12 +119,15 @@ type SeenPull struct {
 	// ByApp is whether the App's bot opened the pull request, as for a change_request
 	// entry of the change feed.
 	ByApp bool
+	// At is the time taken before the read, which POST /v1/changes-seen sends; set by
+	// [Watch.SeenPull] alone.
+	At time.Time
 }
 
 // SeenPull reads the pull request number of the repository whose id is repository, by
 // GraphQL, for changes seen: one request. slug is the App's, whose bot's pull requests
 // are [SeenPull.ByApp]. A pull request GraphQL does not find is GitHub's 404, which
-// [Gone] reads.
+// [Gone] reads. A read slower than [seenFresh] is made again, see [Watch.freshRead].
 func (w Watch) SeenPull(ctx context.Context, repository int64, number int, slug string) (SeenPull, error) {
 	const what = "reading the pull request for changes seen"
 	if number <= 0 {
@@ -131,7 +142,10 @@ func (w Watch) SeenPull(ctx context.Context, repository int64, number int, slug 
 		} `json:"data"`
 		Errors []gqlError `json:"errors"`
 	}
-	if err := w.graphql(ctx, what, seenPullQuery, map[string]any{"number": number}, &got, func() []gqlError { return got.Errors }); err != nil {
+	at, err := w.freshRead(what, func() error {
+		return w.graphql(ctx, what, seenPullQuery, map[string]any{"number": number}, &got, func() []gqlError { return got.Errors })
+	})
+	if err != nil {
 		return SeenPull{}, err
 	}
 	r := got.Data.Repository
@@ -148,7 +162,28 @@ func (w Watch) SeenPull(ctx context.Context, repository int64, number int, slug 
 	if err != nil || p.Pull.Number != number {
 		return SeenPull{}, fmt.Errorf("%s: %s", what, orAnother(err))
 	}
+	p.At = at
 	return p, nil
+}
+
+// freshRead makes the read read, and makes it again while it takes longer than
+// [seenFresh], [seenTries] times at most. It returns the time taken before the read
+// that was fast enough.
+func (w Watch) freshRead(what string, read func() error) (time.Time, error) {
+	p := w.Pacer
+	if p == nil {
+		p = &Pacer{}
+	}
+	for range seenTries {
+		at := p.now()
+		if err := read(); err != nil {
+			return time.Time{}, err
+		}
+		if p.now().Sub(at) <= seenFresh {
+			return at, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("%s: each of %d reads took longer than %s, too long for Qory Apiary to take the read's time", what, seenTries, seenFresh)
 }
 
 // orAnother is err's text, or that GitHub answered another pull request.
@@ -167,7 +202,8 @@ func orAnother(err error) string {
 // skipped ones too, once the listing is read and sent in full.
 //
 // A part has at most 100 changes and 1 MiB, and only changes of one page, so its time,
-// taken before that page's request, is never later than the read of its changes. The
+// taken before that page's request, is never later than the read of its changes; a
+// page read slower than [seenFresh] is read again, see [Watch.freshRead]. The
 // last part says the listing is complete, since paging by cursor skips no pull
 // request, unless a pull request was skipped, see [SeenPull.Skip], each of which skip
 // gets. A repository with no open pull request sends one part with no changes that says
@@ -189,7 +225,6 @@ func (w Watch) ListSeen(ctx context.Context, repository int64, slug string, send
 		if page > maxIssuePages {
 			return nil, fmt.Errorf("%s: GitHub has more than %d pages, which a listing never reads", what, maxIssuePages)
 		}
-		at := contracts.FormatTime(p.now())
 		vars := map[string]any{"first": seenPerPage, "after": nil}
 		if after != "" {
 			vars["after"] = after
@@ -209,9 +244,13 @@ func (w Watch) ListSeen(ctx context.Context, repository int64, slug string, send
 			} `json:"data"`
 			Errors []gqlError `json:"errors"`
 		}
-		if err := w.graphql(ctx, what, seenListQuery, vars, &got, func() []gqlError { return got.Errors }); err != nil {
+		readAt, err := w.freshRead(what, func() error {
+			return w.graphql(ctx, what, seenListQuery, vars, &got, func() []gqlError { return got.Errors })
+		})
+		if err != nil {
 			return nil, err
 		}
+		at := contracts.FormatTime(readAt)
 		r := got.Data.Repository
 		if r == nil {
 			return nil, fmt.Errorf("%s: GitHub answers no repository by that name", what)
@@ -298,8 +337,10 @@ func sendSeen(ctx context.Context, listing *contracts.Listing, at, collection st
 }
 
 // graphql sends query with vars, whose owner and name are Watch's repository, and reads
-// the answer into out. A rate limit GraphQL answers in the body is waited out and the
-// query sent again, as [Lister.ListOpenIssuesComplete] does. errs are the answer's
+// the answer into out, a pointer, which each try sets to its zero value first, so an
+// answer is never read with an earlier one's errors. A rate limit GraphQL answers in
+// the body is waited out and the query sent again, as [Lister.ListOpenIssuesComplete]
+// does. errs are the answer's
 // errors: an error whose path is in a pull request's closingIssuesReferences, as for an
 // issue the token cannot read, leaves those links out, and GraphQL's NOT_FOUND of one
 // pull request leaves it null; any other fails the read. Only
@@ -322,6 +363,7 @@ func (w Watch) graphql(ctx context.Context, what, query string, vars map[string]
 		if a.status != http.StatusOK {
 			return Scrubbed(a.err(what), w.Token.Token)
 		}
+		reflect.ValueOf(out).Elem().SetZero()
 		if err := json.Unmarshal(a.body, out); err != nil {
 			return unreadableAt(a.status, fmt.Sprintf("%s: GitHub's answer: %v", what, err), err)
 		}
@@ -391,7 +433,7 @@ func seenPullOf(g gqlSeenPull, slug string) (SeenPull, error) {
 // page url, title, body, head branch, the messages of its newest commits, oldest first,
 // and the addresses of the issues GitHub records it as closing, closing, and why it
 // cannot be sent, empty when it can:
-//   - ref is #number, as GitHub shows it, and change_kind [ChangeKind];
+//   - ref is #number, as GitHub shows it, and change_kind [ChangeKindPullRequest];
 //   - title is the first line of title, without the characters a line stops (see
 //     [LineStopped]), cut at a character's boundary to the contract's limit; a title
 //     with no visible character left cannot be sent;
@@ -404,7 +446,7 @@ func seenPullOf(g gqlSeenPull, slug string) (SeenPull, error) {
 //     left out too.
 func seenChange(number int, url, title, body, branch string, messages, closing []string) (contracts.SeenChange, string) {
 	limit := contractLimits().seen
-	ch := contracts.SeenChange{Ref: "#" + strconv.Itoa(number), URL: url, ChangeKind: ChangeKind, Links: []string{}, URLs: bodyURLs(body), Texts: []string{}}
+	ch := contracts.SeenChange{Ref: "#" + strconv.Itoa(number), URL: url, ChangeKind: ChangeKindPullRequest, Links: []string{}, URLs: bodyURLs(body), Texts: []string{}}
 	line, _, _ := strings.Cut(strings.ReplaceAll(strings.ToValidUTF8(title, ""), "\r", "\n"), "\n")
 	ch.Title = cut(strings.Map(func(r rune) rune {
 		if LineStopped(r) {
