@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/qoryai/forager v0.7.1-0.20261203104452-42f0a413d231
-	github.com/qoryai/integrations v0.3.1-0.20261208214608-e97975d519ec
+	github.com/qoryai/integrations v0.3.1-0.20261208221755-e86b5df04668
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	go.etcd.io/bbolt v1.5.0
 	golang.org/x/text v0.14.0
