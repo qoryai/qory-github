@@ -341,8 +341,9 @@ func sendSeen(ctx context.Context, listing *contracts.Listing, at, collection st
 // answer is never read with an earlier one's errors. A rate limit GraphQL answers in
 // the body is waited out and the query sent again, as [Lister.ListOpenIssuesComplete]
 // does. errs are the answer's
-// errors: an error whose path is in a pull request's closingIssuesReferences, as for an
-// issue the token cannot read, leaves those links out, and GraphQL's NOT_FOUND of one
+// errors: a FORBIDDEN or NOT_FOUND whose path is in a pull request's
+// closingIssuesReferences, as for an issue the token cannot read, leaves those links
+// out, and GraphQL's NOT_FOUND of one
 // pull request leaves it null; any other fails the read. Only
 // GitHub's type and message are said, never the query or the token.
 func (w Watch) graphql(ctx context.Context, what, query string, vars map[string]any, out any, errs func() []gqlError) error {
@@ -377,7 +378,11 @@ func (w Watch) graphql(ctx context.Context, what, query string, vars map[string]
 		// A pull request GraphQL does not find is its NOT_FOUND at pullRequest, which
 		// [Watch.SeenPull] reads from the null it answers.
 		notFound := e.Type == "NOT_FOUND" && slices.Contains(e.Path, any("pullRequest"))
-		if !notFound && !slices.Contains(e.Path, any("closingIssuesReferences")) {
+		// An issue the token may not read is FORBIDDEN or NOT_FOUND under
+		// closingIssuesReferences; any other error there fails the read, so links left
+		// out are never sent as the pull request's.
+		unread := (e.Type == "FORBIDDEN" || e.Type == "NOT_FOUND") && slices.Contains(e.Path, any("closingIssuesReferences"))
+		if !notFound && !unread {
 			fatal = append(fatal, e)
 		}
 	}

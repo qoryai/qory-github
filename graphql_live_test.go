@@ -690,3 +690,109 @@ func (lv *live) cleanup() {
 	}
 	lv.t.Logf("cleanup: %d issues created, %d answer gone, %d of the run left open", len(lv.issues()), gone, len(left))
 }
+
+// TestLiveSeenPullReadsClosingIssuesAndNewestCommitsFirst shows against GitHub itself
+// what [Watch.SeenPull] relies on: GraphQL answers a pull request's
+// closingIssuesReferences to the token, and commits(last:) oldest first, so the texts
+// of changes seen have the newest commit subject first.
+//
+// It runs only with the build tag githublive, and only when QORY_GITHUB_LIVE_REPO and
+// QORY_GITHUB_LIVE_TOKEN are set as for [TestLiveCursorListingSkipsNoIssue]; give it an
+// installation token for that repository alone, with the permissions of a watch token,
+// to show the App's case, plus contents, issues and pull requests write to make what
+// it reads. It creates one issue, a branch with two commits and a pull request that
+// says it fixes the issue, and when it ends closes the pull request, deletes the branch
+// and deletes the issue, or closes it, as the other live test does.
+//
+//	QORY_GITHUB_LIVE_REPO=owner/name QORY_GITHUB_LIVE_TOKEN=... \
+//	  go test -tags githublive -run TestLiveSeenPullReadsClosingIssuesAndNewestCommitsFirst -v .
+func TestLiveSeenPullReadsClosingIssuesAndNewestCommitsFirst(t *testing.T) {
+	repos, err := ParseRepositories(os.Getenv("QORY_GITHUB_LIVE_REPO"))
+	token := os.Getenv("QORY_GITHUB_LIVE_TOKEN")
+	if err != nil || len(repos) != 1 || token == "" {
+		t.Skip("QORY_GITHUB_LIVE_REPO, one owner/name, and QORY_GITHUB_LIVE_TOKEN are not set")
+	}
+	ctx := context.Background()
+	lv := &live{t: t, repo: repos[0], token: token, p: &Pacer{}, run: time.Now().UTC().Format("20060102T150405Z")}
+	lv.prefix = "qory-github seen test " + lv.run + " #"
+	dir := os.Getenv("QORY_GITHUB_LIVE_LEDGER")
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	lv.ledger = filepath.Join(dir, "seen-live-"+lv.run+".json")
+	t.Cleanup(lv.cleanup)
+	lv.save()
+	r := "/repos/" + lv.repo.String()
+	var repo struct {
+		ID            int64  `json:"id"`
+		DefaultBranch string `json:"default_branch"`
+	}
+	if err := lv.call(ctx, "reading the repository", http.MethodGet, r, nil, &repo); err != nil || repo.ID <= 0 {
+		t.Fatalf("reading the repository: %v", err)
+	}
+	lv.id = repo.ID
+	var base struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := lv.call(ctx, "reading the default branch", http.MethodGet, r+"/git/ref/heads/"+repo.DefaultBranch, nil, &base); err != nil {
+		t.Fatal(err)
+	}
+	branch := "qory-github-seen-test-" + lv.run
+	if err := lv.call(ctx, "creating the branch", http.MethodPost, r+"/git/refs", map[string]any{"ref": "refs/heads/" + branch, "sha": base.Object.SHA}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := lv.call(context.Background(), "deleting the branch", http.MethodDelete, r+"/git/refs/heads/"+branch, nil, nil); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	})
+	issue := lv.create(ctx, t)
+	path := "qory-github-seen-test-" + lv.run + ".txt"
+	var file struct {
+		Content struct {
+			SHA string `json:"sha"`
+		} `json:"content"`
+	}
+	for i, subject := range []string{"First commit of the seen test", "Second commit of the seen test"} {
+		body := map[string]any{"message": subject + "\n\nMore text.", "branch": branch, "content": base64.StdEncoding.EncodeToString([]byte(strconv.Itoa(i)))}
+		if file.Content.SHA != "" {
+			body["sha"] = file.Content.SHA
+		}
+		if err := lv.call(ctx, "committing", http.MethodPut, r+"/contents/"+path, body, &file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var pull struct {
+		Number int `json:"number"`
+	}
+	if err := lv.call(ctx, "opening the pull request", http.MethodPost, r+"/pulls", map[string]any{"title": lv.prefix + "pull request", "head": branch, "base": repo.DefaultBranch, "body": "Fixes #" + strconv.FormatInt(issue, 10) + "."}, &pull); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := lv.call(context.Background(), "closing the pull request", http.MethodPatch, r+"/pulls/"+strconv.Itoa(pull.Number), map[string]any{"state": "closed"}, nil); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	})
+	w := Watch{Client: lv.client(), Pacer: lv.p, Token: WatchToken{InstallationToken: InstallationToken{Token: token}}, Repository: lv.repo}
+	want := []string{branch, "Second commit of the seen test", "First commit of the seen test"}
+	issueURL := "https://github.com/" + lv.repo.String() + "/issues/" + strconv.FormatInt(issue, 10)
+	var got SeenPull
+	// GitHub links the closing issue shortly after the pull request opens.
+	for try := range 10 {
+		time.Sleep(time.Duration(try+1) * time.Second)
+		if got, err = w.SeenPull(ctx, lv.id, pull.Number, "qory-github-live-test"); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Change.Links) > 0 {
+			break
+		}
+	}
+	if !slices.Equal(got.Change.Links, []string{issueURL}) {
+		t.Errorf("links %q, want %q", got.Change.Links, issueURL)
+	}
+	if !slices.Equal(got.Change.Texts, want) {
+		t.Errorf("texts %q, want %q", got.Change.Texts, want)
+	}
+}

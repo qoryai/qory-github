@@ -319,9 +319,9 @@ func TestSeenPullAfterARateLimitReadsTheNextAnswerAlone(t *testing.T) {
 	}
 }
 
-// TestSeenPullReadsGraphQLsErrors leaves out the links of an error under
-// closingIssuesReferences, reads NOT_FOUND at pullRequest as GitHub's 404, and fails
-// on any other error.
+// TestSeenPullReadsGraphQLsErrors leaves out the links of a FORBIDDEN under
+// closingIssuesReferences, fails on another error there, reads NOT_FOUND at
+// pullRequest as GitHub's 404, and fails on any other error.
 func TestSeenPullReadsGraphQLsErrors(t *testing.T) {
 	p := seenPullJSON(5, "Five")
 	p["closingIssuesReferences"] = map[string]any{"nodes": []any{nil}}
@@ -333,6 +333,11 @@ func TestSeenPullReadsGraphQLsErrors(t *testing.T) {
 	w = seenOn(t, &fakeSeenAPI{answers: []string{`{"data":{"repository":{"fullDatabaseId":"7","pullRequest":null}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a PullRequest with the number of 5.","path":["repository","pullRequest"]}]}`}}, time.Now())
 	if _, err := w.SeenPull(context.Background(), 7, 5, "qory"); !Gone(err) {
 		t.Errorf("NOT_FOUND at pullRequest: %v", err)
+	}
+	other, _ := json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{"fullDatabaseId": "7", "pullRequest": p}}, "errors": []any{map[string]any{"type": "INTERNAL", "message": "Something went wrong", "path": []any{"repository", "pullRequest", "closingIssuesReferences"}}}})
+	w = seenOn(t, &fakeSeenAPI{answers: []string{string(other)}}, time.Now())
+	if _, err := w.SeenPull(context.Background(), 7, 5, "qory"); err == nil {
+		t.Error("another error under closingIssuesReferences leaves the links out")
 	}
 	w = seenOn(t, &fakeSeenAPI{answers: []string{`{"data":{"repository":{"fullDatabaseId":"7","pullRequest":null}},"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration","path":["repository","pullRequest"]}]}`}}, time.Now())
 	if _, err := w.SeenPull(context.Background(), 7, 5, "qory"); err == nil || Gone(err) || strings.Contains(err.Error(), fakeToken) {
