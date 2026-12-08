@@ -73,6 +73,9 @@ change what the program does, and notes it under Upgrading.
   characters that the title rule stops.
 - The description of the adapter lists the change kind `pull-request` in
   `roles.source.change_kinds`.
+- The description of the adapter has `change_nouns` in `roles.source`: `pull request`
+  and `pull requests` for the kind `pull-request`. Qory Apiary shows these words in place
+  of `change request` where it names a change sent for review to GitHub.
 - The harness module `modules/github`, with the program `bin/open-draft`, declared as the
   module's `submit_program`. It is a POSIX `sh` script that uses `gh`. qory runs it on
   your machine, outside the sandbox that a run uses, once for each repository of a run
@@ -328,6 +331,7 @@ change what the program does, and notes it under Upgrading.
 - Deploy this `qory-github-server` together with, or before, a Qory Apiary that sends
   `organisation_slug` in its set-up pass. An earlier `qory-github-server` refuses such a
   pass as a link that is not valid.
+- An earlier Qory Apiary ignores `change_nouns` and says change request.
 - If your runs use the token of `qory-github credential` for pull requests, open them
   with your `gh` login, on your machine and outside the run, as `bin/open-draft` of
   `modules/github` does. `gh pr create`, `gh pr edit`, `gh pr comment` and

@@ -297,9 +297,10 @@ under the same `ref`. Each issue is an item whose target has the same `ref` and 
 `qory-github-server serve` opens or updates the pull request for each
 `change_request` entry of the kind `pull-request` that Qory Apiary writes to its change
 feed, one entry and so one repository at a time. The description of the adapter lists that
-kind in `roles.source.change_kinds`. It calls GitHub's REST API, and GitHub's GraphQL API
-to mark a draft ready for review or turn a pull request into a draft, with an installation
-token of the App for that one repository, which has `pull_requests: write` and no other
+kind in `roles.source.change_kinds`, and its words, `pull request` and `pull requests`, in
+`roles.source.change_nouns`. It calls GitHub's REST API, and GitHub's GraphQL API to mark
+a draft ready for review or turn a pull request into a draft, with an installation token
+of the App for that one repository, which has `pull_requests: write` and no other
 permission. The App needs the permission Pull requests:
 read and write on its installation; an App that `qory-github setup` creates has it. The run
 and its machine hold no token for this.
