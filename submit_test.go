@@ -70,7 +70,7 @@ func TestSubmitDraftStopsATitleOrATextThatBreaksTheRulesBeforeAnyRequest(t *test
 		{"a stopped character", "T\u202e", "D", fixTitleStopped},
 		{"a blank title", " \u200d ", "D", fixTitleBlank},
 	} {
-		_, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, "tok", Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, Branch: "qory/wi_1", Base: "main", Title: tc.title, Description: tc.text})
+		_, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, "tok", Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, App: "qory", Branch: "qory/wi_1", Base: "main", Title: tc.title, Description: tc.text})
 		refused, ok := err.(*SubmitRefused)
 		if !ok || refused.Reason != ReasonRefused || refused.Fix != tc.fix {
 			t.Errorf("%s: %#v", tc.name, err)
@@ -91,7 +91,7 @@ func TestAnAnswerThatEchoesTheTokenDoesNotCarryItInTheRefusal(t *testing.T) {
 		w.Write([]byte(`{"message":"Bad credentials ` + tok + ` sent"}`))
 	}))
 	defer srv.Close()
-	_, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, tok, Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D"})
+	_, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, tok, Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, App: "qory", Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D"})
 	refused, ok := err.(*SubmitRefused)
 	if !ok || refused.Reason != ReasonRefused || refused.Status != 400 || strings.Contains(refused.Message, tok) || !strings.Contains(refused.Detail(), "GitHub returned 400: Bad credentials [removed] sent") {
 		t.Errorf("%#v", err)
@@ -511,7 +511,7 @@ func postedDrafts(t *testing.T, asDraft bool, answer func(draft bool) (int, stri
 		}
 	}))
 	defer srv.Close()
-	d := Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D", AsDraft: asDraft}
+	d := Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, App: "qory", Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D", AsDraft: asDraft}
 	res, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, "tok", d)
 	return res, posted, err
 }
@@ -628,6 +628,24 @@ func TestAReadyPullRequestThatGetsTheDraftRefusalIsRefusedAfterOneRequest(t *tes
 	}
 }
 
+// TestAnotherPullRequestOnTheBranchIsRefused: GitHub returns the 422 that a pull request
+// exists already, as for a person's pull request from the branch into the base, which the
+// listing did not take as the App's: the draft is refused, and the detail is the fix
+// alone.
+func TestAnotherPullRequestOnTheBranchIsRefused(t *testing.T) {
+	_, posted, err := postedDrafts(t, true, func(bool) (int, string) {
+		return 422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for acme:qory/wi_1."}]}`
+	})
+	var refused *SubmitRefused
+	const want = "Another pull request is open on branch qory/wi_1. Close it, then submit again."
+	if !errors.As(err, &refused) || refused.Reason != ReasonRefused || refused.Detail() != want {
+		t.Errorf("%#v", err)
+	}
+	if len(posted) != 1 {
+		t.Errorf("the requests to open are %v", posted)
+	}
+}
+
 // TestSubmitDraftReturnsTheHeadCommitGitHubAnswers: the head commit in GitHub's answer,
 // to the request that opens the pull request or to the read of one that is kept, is the
 // result's HeadSHA; an answer with no commit's id there leaves it empty.
@@ -647,10 +665,10 @@ func TestSubmitDraftReturnsTheHeadCommitGitHubAnswers(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		w.Write([]byte(`{"number":7,"html_url":"https://github.com/acme/widgets/pull/7","state":"closed","merged":true,"title":"T","head":{"ref":"qory/wi_1","sha":"` + sha + `","repo":{"full_name":"acme/widgets"}}}`))
+		w.Write([]byte(`{"number":7,"html_url":"https://github.com/acme/widgets/pull/7","state":"closed","merged":true,"title":"T","user":{"login":"qory[bot]","type":"Bot"},"head":{"ref":"qory/wi_1","sha":"` + sha + `","repo":{"full_name":"acme/widgets"}}}`))
 	}))
 	defer srv.Close()
-	d := Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D", Number: 7}
+	d := Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, App: "qory", Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D", Number: 7}
 	res, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, "tok", d)
 	if err != nil || res.Action != DraftKept || res.HeadSHA != sha {
 		t.Errorf("kept: %+v, %v", res, err)

@@ -190,6 +190,11 @@ change what the program does, and notes it under Upgrading.
 
 ### Changed
 
+- The pull request of a `change_request` entry is only one that the App's bot opened. A
+  person's pull request from the entry's branch is never read as the entry's and never
+  written to. When one is open into the entry's base branch, GitHub refuses the new pull
+  request, and the entry is `refused` with the detail "Another pull request is open on
+  branch qory/x. Close it, then submit again." Before, the adapter updated it.
 - The reply's `address.ref` is the pull request's number as GitHub shows it, such as
   `#31`. Before, it was the bare number, such as `31`. The adapter reads
   `previous.address.ref` only in that form; any other `ref` finds the pull request by its

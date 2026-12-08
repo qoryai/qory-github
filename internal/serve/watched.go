@@ -39,9 +39,9 @@ type watched struct {
 // entry, or one of a person, see [watchSeen]. ChangeRequestID and Target are those of
 // the newest entry applied to it, as the entry wrote them: every event about the pull
 // request names them. A person's pull request has none, see [watchedDraft.byRun], and
-// its events name it by change_ref. Person says the pull request was first watched as
-// a person's, see [watchSeen]: it keeps change_ref, and no entry gives it a
-// change_request_id, so it is never sent under both subjects. BehindAt is the head and
+// its events name it by change_ref. Person says the pull request is a person's, see
+// [watchSeen]: no entry applies to it, see [github.Client.SubmitDraft], so it is never
+// sent under both subjects. BehindAt is the head and
 // the base tip, head/tip, of the compare applied last. Installation is the installation that reached the
 // repository then. HeadBranch and BaseBranch are the entry's branch and base branch,
 // or for a person's pull request the branches GitHub returned; a head branch in a fork
@@ -608,9 +608,8 @@ func watchSeen(st *store.Store, now time.Time, ref string, installation int64, p
 // its head at once, and now, when the answer was read, becomes its read time, so a read
 // that began before is not applied, see [watchReads.At]; with none returned, or with a
 // read applied that began after now, the head and the read time kept stay. What Qory
-// Apiary took as open and the comments' state stay as kept. A pull request first
-// watched as a person's, see [watchedDraft.Person], keeps change_ref: the entry's
-// change_request_id and target are not kept for it.
+// Apiary took as open and the comments' state stay as kept. got is a pull request that
+// the App opened, see [github.Client.SubmitDraft], never a person's.
 func watchDraft(st *store.Store, now time.Time, ch contracts.Change, installation int64, data github.PullRequestData, got github.DraftResult) error {
 	target := *ch.Target
 	if target.Address != nil {
@@ -623,9 +622,7 @@ func watchDraft(st *store.Store, now time.Time, ch contracts.Change, installatio
 			d = &watchedDraft{}
 			w.Drafts[got.Number] = d
 		}
-		if !d.Person {
-			d.ChangeRequestID, d.Target = ch.ChangeRequestID, target
-		}
+		d.ChangeRequestID, d.Target = ch.ChangeRequestID, target
 		d.Installation = installation
 		d.HeadBranch, d.BaseBranch = data.Branch, data.BaseBranch
 		if got.HeadSHA != "" && !d.ReadAt.After(now) {

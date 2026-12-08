@@ -425,17 +425,20 @@ For each entry, the adapter:
   `ref` has the form `#31`, "#" then a pull request number (decimal digits, no sign, no
   leading zero, at most 9223372036854775807), as the adapter's reply writes it, the
   adapter requests that pull request of the repository from GitHub, and uses it,
-  whatever its state, when it is from the entry's branch in that repository. Otherwise,
-  and when GitHub has no such pull request, it lists the open pull requests from the
-  head branch of the entry in that repository, and takes the one with the highest
-  number. It never looks by the base branch: a pull request from a fork is not
+  whatever its state, when it is from the entry's branch in that repository and the
+  App's bot opened it. Otherwise, it lists the open pull requests from the head branch
+  of the entry in that repository, and takes the one with the highest number that the
+  App's bot opened. A person's pull request is never used and never changed. It never looks by the base branch: a pull request from a fork is not
   that pull request, and a pull request into another base branch is. A closed or merged
   pull request found only by the branch is not used: an entry with no `previous.address`,
   or with one that is unusable or gone, makes the change at the target, so a branch with
   only closed or merged pull requests gets a new pull request, with the action `created`.
   If GitHub refuses the new pull request because the branch has no commits that the base
   lacks (422), the entry gets a failure report with the reason `refused` and the fix "Push
-  a commit that the base branch lacks, then submit again."
+  a commit that the base branch lacks, then submit again." If GitHub refuses it because
+  another pull request from the branch into the base branch is open (422), such as a
+  person's, the entry gets the reason `refused` and the detail "Another pull request is
+  open on branch qory/x. Close it, then submit again.", with the entry's branch.
 - Opens a pull request from the branch into the entry's `base_branch` when it finds none,
   as a draft when `draft` is `true` or the data has no `draft`. If GitHub refuses the
   draft because the repository cannot have draft pull requests (422 "Draft pull requests
@@ -551,7 +554,7 @@ header and no address with a password.
 | `not_permitted` | GitHub returned 404 for a request about the pull request, or 302 or 307 to the lookup of the installation, or 403 for something other than a rate limit, or the App has no installation on the repository, or the installation is suspended, or GitHub returned 401 until the retries ended, also for the token of the installation. The fix is to give the App the Pull requests permission and access to the repository. |
 | `target_gone` | GitHub returned 404, 410, 301 or 308 for the read of the repository by its id, or 301 or 308 for the lookup of its installation or for a pull request call. The fix for the read by id is to check that the repository exists and the App's installation reaches it. The fix for the lookup or a pull request call is to link the repository by its new name. |
 | `too_long` | The run's title or description is over 256 or 20000 characters, or the description of the pull request would pass 65536 characters, or GitHub's 422 says a text is too long. The fix names the text to shorten. |
-| `refused` | The entry's `change_kind` is not `pull-request`, or its `must_understand` lists a pointer that the adapter does not define or is not a list of JSON Pointers, or its `data` breaks a rule of the kind, or its `title` has a character that the title rule stops or no character that is not a space, U+200C or U+200D, or its `text` has a marker line, or GitHub's 422 says the head branch or the base branch does not exist (the fix is to push the branch again, or to create the base branch), or GitHub returned 400, or 422 for any other cause than a length limit (a 422 for a draft in a repository that cannot have draft pull requests is not refused: the adapter opens a ready pull request), or another 4xx status that a retry does not change, also from the lookup of the installation, or an answer that arrived but cannot be used (it is no JSON of the documented shape, or it is larger than the limit), or an error that is neither an answer nor a failure to reach GitHub, or a 422 that says a pull request exists when none is found, after the retries ended: the same request fails again. The `detail` has GitHub's status and message, except for a `must_understand` that the adapter cannot meet: that `detail` starts with the fix, has the pointer when there is one, and has no GitHub status or message. |
+| `refused` | The entry's `change_kind` is not `pull-request`, or its `must_understand` lists a pointer that the adapter does not define or is not a list of JSON Pointers, or its `data` breaks a rule of the kind, or its `title` has a character that the title rule stops or no character that is not a space, U+200C or U+200D, or its `text` has a marker line, or GitHub's 422 says the head branch or the base branch does not exist (the fix is to push the branch again, or to create the base branch), or GitHub returned 400, or 422 for any other cause than a length limit (a 422 for a draft in a repository that cannot have draft pull requests is not refused: the adapter opens a ready pull request), or another 4xx status that a retry does not change, also from the lookup of the installation, or an answer that arrived but cannot be used (it is no JSON of the documented shape, or it is larger than the limit), or an error that is neither an answer nor a failure to reach GitHub, after the retries ended, or a 422 that says another pull request from the branch into the base branch is open: the same request fails again. The `detail` has GitHub's status and message, except for a `must_understand` that the adapter cannot meet, whose `detail` starts with the fix, has the pointer when there is one, and has no GitHub status or message, and for another pull request that is open, whose `detail` is the fix alone. |
 | `unreachable` | GitHub timed out, did not connect, closed the connection while its answer was read, was busy, rate limited or returned 5xx for a day. Each entry is reported by the last error of its tries. |
 
 ### Events about the pull requests of a change request
@@ -674,8 +677,7 @@ It differs from a pull request of a change request in four ways:
 - The adapter never writes to a person's pull request.
 
 A pull request that the App opened is watched as a pull request of a change request
-only. A person's pull request that a `change_request` entry later updates keeps
-`change_ref`. So the events of one pull request are never sent under both subjects.
+only, so the events of one pull request are never sent under both subjects.
 
 At each periodic check the adapter reads, for each open pull request of a person:
 

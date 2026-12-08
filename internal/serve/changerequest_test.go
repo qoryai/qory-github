@@ -882,6 +882,41 @@ func TestAPullRequestFromAForkIsNotTheDraft(t *testing.T) {
 	}
 }
 
+// TestAPersonsPullRequestOnTheBranchIsNeverTheDraft: dana's open pull request from the
+// entry's branch into its base is not the App's, with a previous address that points at
+// it and with none: nothing is written to it, and the entry is refused with the fix
+// alone.
+func TestAPersonsPullRequestOnTheBranchIsNeverTheDraft(t *testing.T) {
+	for _, draft := range []*draftAsk{update(1), openDraft} {
+		w := newChangeWired(t)
+		setGitHub(w.gh, func(f *fakeGitHub) {
+			f.pulls = append(f.pulls, &ghPullRec{repo: "acme/widgets", head: testBranch, base: "main", number: 1, author: "dana", title: "Dana's", body: "Dana's text."})
+		})
+		w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, draft)))
+		if err := w.feed.step(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) || len(w.apiary.replies()) != 0 {
+			t.Errorf("number %d: reports %v, replies %d", draft.Number, r, len(w.apiary.replies()))
+		}
+		if d := detailOf(w, 0); d != "Another pull request is open on branch "+testBranch+". Close it, then submit again." {
+			t.Errorf("number %d: the detail is %q", draft.Number, d)
+		}
+		pulls := w.gh.pullRequests("acme/widgets")
+		if len(pulls) != 1 || pulls[0].title != "Dana's" || pulls[0].body != "Dana's text." {
+			t.Errorf("number %d: pull requests %+v", draft.Number, pulls)
+		}
+		for _, c := range w.gh.pullCalls() {
+			if strings.HasPrefix(c, "PATCH ") {
+				t.Errorf("number %d: %s", draft.Number, c)
+			}
+		}
+		if rec, err := loadWatched(w.st, widgetsRef); err != nil || len(rec.Drafts) != 0 {
+			t.Errorf("number %d: watched %+v, %v", draft.Number, rec, err)
+		}
+	}
+}
+
 // TestAChangeRequestThatCannotBePutOnGitHubIsReportedWithItsReason: each case is an entry
 // whose draft a retry cannot open or update; one failure report, which passes the
 // contract's schema, has the change_request_id, the target as the entry has it, the
@@ -2173,9 +2208,9 @@ func TestTheErrorOfTheInstallationLookupHasNoCredentialOrLineBreak(t *testing.T)
 }
 
 // TestWhenTheRetriesEndEachEntryIsReportedByItsLastCause: the first entry of a version
-// fails with 502, the second with a 422 that says a pull request exists though none is
-// found, so each is tried again; at the end the first is unreachable and the second
-// refused, with GitHub's message in its detail, not the first's.
+// fails with 502, the second with an answer that is no JSON, so each is tried again; at
+// the end the first is unreachable and the second refused, with its own cause in its
+// detail, not the first's.
 func TestWhenTheRetriesEndEachEntryIsReportedByItsLastCause(t *testing.T) {
 	w := newChangeWired(t)
 	setGitHub(w.gh, func(f *fakeGitHub) {
@@ -2184,7 +2219,7 @@ func TestWhenTheRetriesEndEachEntryIsReportedByItsLastCause(t *testing.T) {
 			case m == "POST" && p == "/repos/acme/widgets/pulls":
 				return 502, `{"message":"Bad Gateway"}`
 			case m == "POST" && p == "/repos/acme/gadgets/pulls":
-				return 422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for acme:qory/wi_42."}]}`
+				return 201, `<html>Unicorn</html>`
 			}
 			return 0, ""
 		}
@@ -2198,7 +2233,7 @@ func TestWhenTheRetriesEndEachEntryIsReportedByItsLastCause(t *testing.T) {
 	if d := detailOf(w, 0); !strings.HasSuffix(d, "GitHub returned 502: Bad Gateway") {
 		t.Errorf("the first detail is %q", d)
 	}
-	if d := detailOf(w, 1); !strings.Contains(d, "GitHub returned 422: Validation Failed; PullRequest custom A pull request already exists") || strings.Contains(d, "502") {
+	if d := detailOf(w, 1); !strings.Contains(d, "GitHub's answer could not be read") || strings.Contains(d, "502") {
 		t.Errorf("the second detail is %q", d)
 	}
 }

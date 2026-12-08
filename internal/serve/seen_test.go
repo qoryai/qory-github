@@ -399,30 +399,44 @@ func TestTheSameChangeInOneSecondIsSentOnce(t *testing.T) {
 	}
 }
 
-// TestAPersonsPullRequestAnEntryUpdatesKeepsChangeRef watches pull request 2 as a
-// person's into release, with a conflict Qory Apiary took, then has a change_request
-// entry update it: the record keeps it as the person's, with the conflict, and its
-// events still name it by change_ref. release's tip, which only that pull request goes
-// into, is not watched.
-func TestAPersonsPullRequestAnEntryUpdatesKeepsChangeRef(t *testing.T) {
+// TestAnEntryOnTheBranchOfAPersonsPullRequestLeavesItThePersons watches dana's pull
+// request 1 from the entry's branch into main, with a conflict Qory Apiary took, then
+// applies an entry for that branch whose previous address points at it: the entry is
+// refused, nothing is written to the pull request, and the record keeps it as dana's,
+// with the conflict, so its events still name it by change_ref. main's tip, which only
+// that pull request goes into, is not watched.
+func TestAnEntryOnTheBranchOfAPersonsPullRequestLeavesItThePersons(t *testing.T) {
 	w := newWatchWired(t)
-	if _, err := watchSeen(w.st, time.Now(), widgetsRef, 42, []github.SeenPull{{Pull: github.PullRead{Number: 2, State: "open", HeadSHA: sha(6), HeadRef: "topic", BaseRef: "release"}}}); err != nil {
+	linkCollection(w.st, widgetsRef)
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.pulls = append(f.pulls, &ghPullRec{repo: "acme/widgets", head: testBranch, base: "main", number: 1, sha: sha(6), author: "dana", title: "Dana's", body: "Dana's text."})
+	})
+	if _, err := watchSeen(w.st, time.Now(), widgetsRef, 42, []github.SeenPull{{Pull: github.PullRead{Number: 1, State: "open", HeadSHA: sha(6), HeadRef: testBranch, BaseRef: "main"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := updateWatched(w.st, widgetsRef, time.Now(), func(r *watched) error {
-		r.Drafts[2].Open = map[string][]string{contracts.EventChangeConflicted: {sha(6) + "/" + sha(8)}}
-		r.Bases["release"] = &watchedBase{Tip: sha(8)}
+		r.Drafts[1].Open = map[string][]string{contracts.EventChangeConflicted: {sha(6) + "/" + sha(8)}}
+		r.Bases["main"] = &watchedBase{Tip: sha(8)}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	w.watchPull(t, 2, sha(7), "release", isTrue)
-	d := watchedDraftOf(t, w.st, widgetsRef, 2)
-	if d.byRun() || !d.Person || d.ChangeRequestID != "" || len(d.Open) != 1 || d.HeadSHA != sha(7) {
+	w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, update(1))))
+	if err := w.feed.step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) {
+		t.Errorf("reports %v", r)
+	}
+	if p := w.gh.pullRequests("acme/widgets"); len(p) != 1 || p[0].title != "Dana's" || p[0].body != "Dana's text." {
+		t.Errorf("pull requests %+v", p)
+	}
+	d := watchedDraftOf(t, w.st, widgetsRef, 1)
+	if d.byRun() || !d.Person || d.ChangeRequestID != "" || len(d.Open) != 1 {
 		t.Errorf("the record %+v", d)
 	}
-	subject, ok, err := watchSubjectOf(w.st)(widgetsRef, 2)
-	if err != nil || !ok || subject.ChangeRef == nil || subject.ChangeRef.Ref != "#2" || subject.ChangeRequestID != "" {
+	subject, ok, err := watchSubjectOf(w.st)(widgetsRef, 1)
+	if err != nil || !ok || subject.ChangeRef == nil || subject.ChangeRef.Ref != "#1" || subject.ChangeRequestID != "" {
 		t.Errorf("the subject %+v, %v, %v", subject, ok, err)
 	}
 	if watchedSha(w.st, widgetsRef, sha(8)) {

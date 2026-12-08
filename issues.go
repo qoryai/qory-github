@@ -642,8 +642,11 @@ func apiaryCommentID(c ghComment, slug string) string {
 
 // byBot is whether c is written by the App's bot, slug[bot] of type Bot. Logins are
 // ASCII, so EqualFold folds ASCII's cases alone.
-func byBot(c ghComment, slug string) bool {
-	return slug != "" && c.User != nil && c.User.Type == "Bot" && strings.EqualFold(c.User.Login, slug+"[bot]")
+func byBot(c ghComment, slug string) bool { return appBot(c.User, slug) }
+
+// appBot is whether u is the App's bot, slug[bot] of type Bot, see [byBot].
+func appBot(u *ghUser, slug string) bool {
+	return slug != "" && u != nil && u.Type == "Bot" && strings.EqualFold(u.Login, slug+"[bot]")
 }
 
 // Lister lists what one installation of the App reaches on GitHub and sends it to
