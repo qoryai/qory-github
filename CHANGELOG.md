@@ -148,11 +148,11 @@ change what the program does, and notes it under Upgrading.
   [Events about the pull requests of a change request](README.md#events-about-the-pull-requests-of-a-change-request).
 - The adapter also sends `change.accepted` when a pull request it watches is merged,
   with the merge commit as the key; `change.closed` when the pull request is closed
-  without a merge, and `cleared` when it is reopened, with the head commit at the close
+  without merging, and `cleared` when it is reopened, with the head commit at the close
   as the key; `change.handed_over` while the pull request is ready for review, and
   `cleared` when it is converted to a draft, with the head commit at that moment as the
-  key; and `change.checks_running` while a check run on the head commit is queued or in
-  progress or a commit status is pending, and `cleared` when they all finished, with
+  key; and `change.checks_running` while a check run on the head commit has not completed
+  or a commit status is pending, and `cleared` when they all finished, with
   the head commit as the key. The adapter keeps reading a merged or closed pull request
   until Qory Apiary takes its `change.accepted` or `change.closed`.
 - The adapter sends an event when a webhook from GitHub shows a change, and checks each
