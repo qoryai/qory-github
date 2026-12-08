@@ -580,6 +580,9 @@ func (c Client) updatePull(ctx context.Context, p *Pacer, tok string, d Draft, f
 	if err != nil || found.Draft == d.AsDraft {
 		return res, err
 	}
+	// A mutation that GitHub applied but answered with a failure leaves the entry to be
+	// applied again; the retry finds the pull request in the state asked for and replies
+	// kept, as a retry after a PATCH applied that way does.
 	moved, err := c.moveDraft(ctx, p, tok, found.NodeID, d.AsDraft)
 	if err != nil {
 		return DraftResult{}, err
@@ -659,30 +662,41 @@ type gqlMoved struct {
 // draft is true, and marks it ready for review otherwise. It returns whether the pull
 // request is now in that state. A refusal to turn it into a draft because the
 // repository cannot have draft pull requests is no error: the pull request stays ready,
-// and moved is false. A GraphQL error of the type FORBIDDEN or NOT_FOUND is a
-// [*SubmitRefused] with the reason not_permitted, as REST's 403 and 404 are; any other
-// typed error but RATE_LIMITED is one with the reason refused. A rate limit, an error
-// with no type, and a status other than 200 that [submitFailed] lets pass may pass, and
-// the call can be made again.
+// and moved is false. An answer with the error type RATE_LIMITED is waited out and the
+// mutation sent again, at most limitedTries times, as [issuePager.next] does. The other
+// GraphQL errors are mapped by [movedFailed]. A pull request with no node id, and an
+// answer with no isDraft, are a [*SubmitRefused] with the reason refused, since the same
+// request fails the same way. A status other than 200 is mapped by [submitFailed].
 func (c Client) moveDraft(ctx context.Context, p *Pacer, tok, node string, draft bool) (bool, error) {
 	what, query := "marking the pull request ready for review", readyForReviewMutation
 	if draft {
 		what, query = "turning the pull request into a draft", toDraftMutation
 	}
 	if node == "" {
-		return false, unreadable(http.StatusOK, what, errors.New("the pull request has no node_id"))
+		return false, unusable(http.StatusOK, what, "the pull request has no node_id")
+	}
+	if p == nil {
+		p = &Pacer{}
 	}
 	body := map[string]any{"query": query, "variables": map[string]any{"id": node}}
-	a, err := c.send(ctx, p, false, what, http.MethodPost, "/graphql", tok, body)
-	if err != nil {
-		return false, err
-	}
-	if a.status != http.StatusOK {
-		return false, submitFailed(a, what, false)
-	}
 	var got gqlMoved
-	if err := json.Unmarshal(a.body, &got); err != nil {
-		return false, unreadable(a.status, what, err)
+	var status int
+	for try := 1; ; try++ {
+		a, err := c.send(ctx, p, false, what, http.MethodPost, "/graphql", tok, body)
+		if err != nil {
+			return false, err
+		}
+		if a.status != http.StatusOK {
+			return false, submitFailed(a, what, false)
+		}
+		got, status = gqlMoved{}, a.status
+		if err := json.Unmarshal(a.body, &got); err != nil {
+			return false, unreadable(a.status, what, err)
+		}
+		if !rateLimited(got.Errors) || try == limitedTries {
+			break
+		}
+		p.limited()
 	}
 	if len(got.Errors) > 0 {
 		if draft && noDraftsError(got.Errors) {
@@ -691,9 +705,16 @@ func (c Client) moveDraft(ctx context.Context, p *Pacer, tok, node string, draft
 		return false, movedFailed(what, got.Errors)
 	}
 	if got.Data == nil || got.Data.Moved == nil || got.Data.Moved.PullRequest == nil || got.Data.Moved.PullRequest.IsDraft == nil {
-		return false, unreadable(a.status, what, errors.New("it has no isDraft"))
+		return false, unusable(status, what, "GitHub's GraphQL answer has no isDraft for the pull request")
 	}
 	return *got.Data.Moved.PullRequest.IsDraft == draft, nil
+}
+
+// unusable is the [*SubmitRefused] with the reason refused for GitHub's answer, with the
+// status status, to what, which lacks a member that the adapter needs: cause says which.
+// The same request gets the same answer, so a retry cannot help.
+func unusable(status int, what, cause string) error {
+	return &SubmitRefused{Reason: ReasonRefused, Fix: fixUnreadable, Err: unreadable(status, what, errors.New(cause)), Message: cause + "."}
 }
 
 // noDraftsError is whether one of GraphQL's errors says that the repository cannot have
@@ -712,21 +733,34 @@ func noDraftsError(errs []gqlError) bool {
 }
 
 // movedFailed is the error of GraphQL's errors, at least one, for the mutation what:
-// see [Client.moveDraft]. The message is the first error's type and message.
+// see [Client.moveDraft]. Only the types that GitHub writes for a request that fails the
+// same way again are a [*SubmitRefused], by the first error's type: FORBIDDEN and
+// NOT_FOUND with the reason not_permitted, as REST's 403 and 404 are, and UNPROCESSABLE
+// with the reason refused. A rate limit that held through every try, an error with no
+// type and any other type may pass, as a 5xx does: the error is a [*graphQLPassing], and
+// the entry is applied again. The message is the first error's type and message.
 func movedFailed(what string, errs []gqlError) error {
 	err := graphQLErrors(what, errs)
 	e := errs[0]
 	message := "GitHub's GraphQL API returned " + orUntyped(e.Type) + ": " + e.Message
 	switch {
-	case e.Type == "" || rateLimited(errs):
-		return err
+	case rateLimited(errs):
 	case e.Type == "FORBIDDEN":
 		return &SubmitRefused{Reason: ReasonNotPermitted, Fix: FixPermission, Err: err, Message: message}
 	case e.Type == "NOT_FOUND":
 		return &SubmitRefused{Reason: ReasonNotPermitted, Fix: FixNotInstalled, Err: err, Message: message}
+	case e.Type == "UNPROCESSABLE":
+		return &SubmitRefused{Reason: ReasonRefused, Fix: FixForgeRefused, Err: err, Message: message}
 	}
-	return &SubmitRefused{Reason: ReasonRefused, Fix: FixForgeRefused, Err: err, Message: message}
+	return &graphQLPassing{err: err}
 }
+
+// graphQLPassing is the error of GraphQL's errors that may pass, see [movedFailed]. When
+// the retries of the entry end, [EndedRefusal] reports it as unreachable, as a 5xx.
+type graphQLPassing struct{ err error }
+
+func (e *graphQLPassing) Error() string { return e.err.Error() }
+func (e *graphQLPassing) Unwrap() error { return e.err }
 
 // lineFeeds is s with each CRLF as LF.
 func lineFeeds(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
@@ -825,7 +859,8 @@ const fixUnclassified = "Report to the maintainers of qory-github that the adapt
 // last error:
 //   - unreachable, only for a failure to reach GitHub or read its answer from the
 //     connection ([ErrTransport], a timeout), a rate limit (a 403 that says so, or a
-//     429), 408, and a 5xx status;
+//     429), 408, a 5xx status, and GraphQL errors that may pass, see [movedFailed], whose
+//     clean text is the message;
 //   - not_permitted, for a 401 that kept coming, a 403 that is no rate limit, and a 404;
 //   - target_gone, for a redirect, which the adapter never follows and which comes again:
 //     a 301 or 308 has the fix that says GitHub moved the repository, [FixMoved];
@@ -841,7 +876,12 @@ func EndedRefusal(cause error) *SubmitRefused {
 		return &SubmitRefused{Reason: reason, Fix: fix, Err: cause, Status: status, Message: message}
 	}
 	var answered *answerError
+	var passing *graphQLPassing
 	switch {
+	case errors.As(cause, &passing):
+		r := report(ReasonUnreachable, FixUnreachable)
+		r.Message = OneLine(cause.Error(), MaxDetail)
+		return r
 	case errors.As(cause, &answered):
 		switch s := answered.status; {
 		case s == http.StatusUnauthorized:

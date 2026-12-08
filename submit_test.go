@@ -633,35 +633,39 @@ func TestAReadyPullRequestThatGetsTheDraftRefusalIsRefusedAfterOneRequest(t *tes
 // with the pull request's node id, and reads GraphQL's answer. A pull request in the
 // state asked for is moved, and one in the other state is not, with no error. The words
 // of the draft refusal are no error only for the mutation to a draft. FORBIDDEN and
-// NOT_FOUND are not_permitted, another typed error refused, and RATE_LIMITED, an untyped
-// error and a 502 may pass. A 403 is not_permitted, as for REST. An answer without
-// isDraft, and a pull request without a node id, are unreadable; the second sends nothing.
+// NOT_FOUND are not_permitted, UNPROCESSABLE refused, and a 403 not_permitted, as for
+// REST. RATE_LIMITED is sent again up to 5 times; when it holds, and for an untyped
+// error, another type and a 502, the error may pass, and when the retries of the entry
+// end it is reported as unreachable. An answer without isDraft, and a pull request
+// without a node id, are refused at once; the second sends nothing.
 func TestMoveDraftReadsGraphQLsAnswer(t *testing.T) {
 	noDrafts := `{"data":{"moved":null},"errors":[{"type":"UNPROCESSABLE","message":"Draft pull requests are not supported in this repository."}]}`
+	limited := `{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`
+	ready := `{"data":{"moved":{"pullRequest":{"isDraft":false}}}}`
 	for _, tc := range []struct {
 		name, node  string
 		draft       bool
 		status      int
-		body        string
+		bodies      []string
 		moved       bool
 		reason, fix string
-		mayPass     bool
-		unreadable  bool
 		requests    int
 	}{
-		{"ready", "PR_1", false, 200, `{"data":{"moved":{"pullRequest":{"isDraft":false}}}}`, true, "", "", false, false, 1},
-		{"to a draft", "PR_1", true, 200, `{"data":{"moved":{"pullRequest":{"isDraft":true}}}}`, true, "", "", false, false, 1},
-		{"still a draft", "PR_1", false, 200, `{"data":{"moved":{"pullRequest":{"isDraft":true}}}}`, false, "", "", false, false, 1},
-		{"no drafts, to a draft", "PR_1", true, 200, noDrafts, false, "", "", false, false, 1},
-		{"no drafts, ready", "PR_1", false, 200, noDrafts, false, ReasonRefused, FixForgeRefused, false, false, 1},
-		{"forbidden", "PR_1", false, 200, `{"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration"}]}`, false, ReasonNotPermitted, FixPermission, false, false, 1},
-		{"not found", "PR_1", true, 200, `{"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a node"}]}`, false, ReasonNotPermitted, FixNotInstalled, false, false, 1},
-		{"rate limited", "PR_1", false, 200, `{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`, false, "", "", true, false, 1},
-		{"untyped", "PR_1", false, 200, `{"errors":[{"message":"Something went wrong"}]}`, false, "", "", true, false, 1},
-		{"502", "PR_1", false, 502, `{"message":"Bad Gateway"}`, false, "", "", true, false, 1},
-		{"403", "PR_1", false, 403, `{"message":"Resource not accessible by integration"}`, false, ReasonNotPermitted, FixPermission, false, false, 1},
-		{"no isDraft", "PR_1", false, 200, `{"data":{"moved":{"pullRequest":{}}}}`, false, "", "", false, true, 1},
-		{"no node id", "", false, 200, `{}`, false, "", "", false, true, 0},
+		{"ready", "PR_1", false, 200, []string{ready}, true, "", "", 1},
+		{"to a draft", "PR_1", true, 200, []string{`{"data":{"moved":{"pullRequest":{"isDraft":true}}}}`}, true, "", "", 1},
+		{"still a draft", "PR_1", false, 200, []string{`{"data":{"moved":{"pullRequest":{"isDraft":true}}}}`}, false, "", "", 1},
+		{"no drafts, to a draft", "PR_1", true, 200, []string{noDrafts}, false, "", "", 1},
+		{"no drafts, ready", "PR_1", false, 200, []string{noDrafts}, false, ReasonRefused, FixForgeRefused, 1},
+		{"forbidden", "PR_1", false, 200, []string{`{"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration"}]}`}, false, ReasonNotPermitted, FixPermission, 1},
+		{"not found", "PR_1", true, 200, []string{`{"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a node"}]}`}, false, ReasonNotPermitted, FixNotInstalled, 1},
+		{"rate limited once", "PR_1", false, 200, []string{limited, ready}, true, "", "", 2},
+		{"rate limited on every try", "PR_1", false, 200, []string{limited}, false, ReasonUnreachable, FixUnreachable, limitedTries},
+		{"untyped", "PR_1", false, 200, []string{`{"errors":[{"message":"Something went wrong"}]}`}, false, ReasonUnreachable, FixUnreachable, 1},
+		{"another type", "PR_1", false, 200, []string{`{"errors":[{"type":"SERVICE_UNAVAILABLE","message":"Try again later"}]}`}, false, ReasonUnreachable, FixUnreachable, 1},
+		{"502", "PR_1", false, 502, []string{`{"message":"Bad Gateway"}`}, false, ReasonUnreachable, FixUnreachable, 1},
+		{"403", "PR_1", false, 403, []string{`{"message":"Resource not accessible by integration"}`}, false, ReasonNotPermitted, FixPermission, 1},
+		{"no isDraft", "PR_1", false, 200, []string{`{"data":{"moved":{"pullRequest":{}}}}`}, false, ReasonRefused, fixUnreadable, 1},
+		{"no node id", "", false, 200, []string{`{}`}, false, ReasonRefused, fixUnreadable, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var asked []map[string]any
@@ -672,36 +676,38 @@ func TestMoveDraftReadsGraphQLsAnswer(t *testing.T) {
 					asked = append(asked, body)
 				}
 				w.WriteHeader(tc.status)
-				io.WriteString(w, tc.body)
+				io.WriteString(w, tc.bodies[min(len(asked), len(tc.bodies))-1])
 			}))
 			defer srv.Close()
-			moved, err := Client{API: srv.URL}.moveDraft(context.Background(), nil, "tok", tc.node, tc.draft)
+			p := &Pacer{Sleep: func(context.Context, time.Duration) error { return nil }}
+			moved, err := Client{API: srv.URL}.moveDraft(context.Background(), p, "tok", tc.node, tc.draft)
 			if len(asked) != tc.requests {
 				t.Fatalf("%d requests", len(asked))
 			}
-			if len(asked) == 1 {
-				query, _ := asked[0]["query"].(string)
-				vars, _ := asked[0]["variables"].(map[string]any)
+			for _, a := range asked {
+				query, _ := a["query"].(string)
+				vars, _ := a["variables"].(map[string]any)
 				if want := map[bool]string{false: "markPullRequestReadyForReview", true: "convertPullRequestToDraft"}[tc.draft]; !strings.Contains(query, want) || vars["id"] != tc.node {
-					t.Errorf("the request is %v", asked[0])
+					t.Errorf("the request is %v", a)
 				}
 			}
+			if tc.reason == "" {
+				if err != nil || moved != tc.moved {
+					t.Errorf("moved %v, %v", moved, err)
+				}
+				return
+			}
 			var refused *SubmitRefused
-			switch {
-			case tc.reason != "":
-				if !errors.As(err, &refused) || refused.Reason != tc.reason || refused.Fix != tc.fix {
-					t.Errorf("%#v", err)
-				}
-			case tc.mayPass:
+			if tc.reason == ReasonUnreachable {
 				if err == nil || errors.As(err, &refused) {
-					t.Errorf("%#v", err)
+					t.Fatalf("the error may pass, and is %#v", err)
 				}
-			case tc.unreadable:
-				if !errors.Is(err, ErrUnreadableAnswer) {
-					t.Errorf("%#v", err)
-				}
-			case err != nil || moved != tc.moved:
-				t.Errorf("moved %v, %v", moved, err)
+				refused = EndedRefusal(Scrubbed(err, "tok"))
+			} else if !errors.As(err, &refused) {
+				t.Fatalf("%#v", err)
+			}
+			if refused.Reason != tc.reason || refused.Fix != tc.fix || strings.Contains(refused.Detail(), "returned 200") {
+				t.Errorf("%s %q: %v", refused.Reason, refused.Detail(), err)
 			}
 		})
 	}
