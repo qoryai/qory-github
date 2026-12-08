@@ -810,17 +810,27 @@ func TestWithNoAddressANewPullRequestThatGitHubRefusesForNoCommitsIsReported(t *
 	}
 }
 
-// TestWithNoAddressAClosedOrMergedPullRequestGetsANewOne: an entry with no previous
-// address, for a branch whose only pull request is closed or merged, opens a new pull
-// request from the same branch, and the reply has the action created and the new
-// number as its address's ref.
+// TestWithNoAddressAClosedOrMergedPullRequestGetsANewOne: an entry of the change
+// request B with no previous address, for a branch whose only pull request, 4, is
+// closed or merged and watched for the change request A, opens a new pull request from
+// the same branch, and the reply has the action created and the new number as its
+// address's ref. The record keeps 4 under A and watches 5 under B, and an event of 4 is
+// sent with A.
 func TestWithNoAddressAClosedOrMergedPullRequestGetsANewOne(t *testing.T) {
 	for _, merged := range []bool{false, true} {
-		w := newChangeWired(t)
+		w := newWatchWired(t)
 		setGitHub(w.gh, func(f *fakeGitHub) {
 			f.pulls = []*ghPullRec{{repo: "acme/widgets", head: testBranch, base: "main", number: 4, title: "Four", closed: true, merged: merged}}
 		})
-		w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft)))
+		first := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft))
+		data, err := github.ParsePullRequestData(first.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := watchDraft(w.st, w.adapter.clock(), first, 42, data, github.DraftResult{Number: 4, State: github.DraftStateClosed, HeadSHA: sha(4)}); err != nil {
+			t.Fatal(err)
+		}
+		w.apiary.add(changeOf(testChangeID2, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft)))
 		w.stepOK(t)
 		pulls := w.gh.pullRequests("acme/widgets")
 		if len(pulls) != 2 || pulls[1].number != 5 || pulls[1].head != testBranch || pulls[1].closed {
@@ -829,6 +839,29 @@ func TestWithNoAddressAClosedOrMergedPullRequestGetsANewOne(t *testing.T) {
 		replies := w.apiary.replies()
 		if len(replies) != 1 || replies[0].Action != "created" || replies[0].Address == nil || replies[0].Address.Ref != "5" {
 			t.Errorf("merged %t: replies %+v", merged, replies)
+		}
+		if d := watchedDraftOf(t, w.st, widgetsRef, 4); d == nil || d.ChangeRequestID != testChangeID {
+			t.Errorf("merged %t: the record of 4 is %+v", merged, d)
+		}
+		if d := watchedDraftOf(t, w.st, widgetsRef, 5); d == nil || d.ChangeRequestID != testChangeID2 {
+			t.Errorf("merged %t: the record of 5 is %+v", merged, d)
+		}
+		read := &github.PullRead{Number: 4, State: "closed", HeadSHA: sha(4), HeadRef: testBranch, BaseRef: "main"}
+		if err := w.adapter.events.applyWatch(widgetsRef, watchReads{Pulls: map[int]pullReads{4: {Pull: read}}}); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the event of 4 sent", func() bool {
+			for _, e := range w.workItemEvents(t) {
+				if e.Kind == contracts.EventChangeClosed && e.Key == sha(4) {
+					return true
+				}
+			}
+			return false
+		})
+		for _, e := range w.workItemEvents(t) {
+			if e.Kind == contracts.EventChangeClosed && e.Key == sha(4) && e.ChangeRequestID != testChangeID {
+				t.Errorf("merged %t: the event of 4 has %s, want the change request A", merged, e.ChangeRequestID)
+			}
 		}
 	}
 }
