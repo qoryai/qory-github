@@ -548,6 +548,11 @@ func (f *fakeApiary) page(after string) string {
 			var m map[string]any
 			json.Unmarshal(b, &m)
 			maps.Copy(m, extra)
+			for k, v := range extra {
+				if _, ok := v.(absentMember); ok {
+					delete(m, k)
+				}
+			}
 			entry = m
 		}
 		entries = append(entries, entry)
@@ -784,8 +789,12 @@ func (f *fakeApiary) count() int {
 	return len(f.requests)
 }
 
+// absentMember, as the value of a member given to [fakeApiary.withMembers], leaves that
+// member out of the entry.
+type absentMember struct{}
+
 // withMembers makes the page write members in the entry at the place index of the feed,
-// counted from 0, besides the members the entry has.
+// counted from 0, besides the members the entry has, or in their place.
 func (f *fakeApiary) withMembers(index int, members map[string]any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1272,15 +1281,21 @@ func checkedID(path string) int64 {
 // that GraphQL writes as a JSON string: acme/widgets's issues, open ones alone, first to
 // a page after the cursor, which is the issue's place in f.issues; acme/moved as GitHub
 // names it since it was renamed, with the same id; and any other repository as one
-// GraphQL cannot resolve. f.mu is held.
+// GraphQL cannot resolve. A mutation that moves a pull request to a draft or back, whose
+// variables have id, is answered by [fakeGitHub.movePull]. f.mu is held.
 func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request, b []byte) {
 	var env struct {
 		Query     string `json:"query"`
 		Variables struct {
 			IDs []string `json:"ids"`
+			ID  *string  `json:"id"`
 		} `json:"variables"`
 	}
-	if json.Unmarshal(b, &env); env.Variables.IDs != nil {
+	if json.Unmarshal(b, &env); env.Variables.ID != nil {
+		f.movePull(w, env.Query, *env.Variables.ID)
+		return
+	}
+	if env.Variables.IDs != nil {
 		f.environments(w, env.Variables.IDs)
 		return
 	}

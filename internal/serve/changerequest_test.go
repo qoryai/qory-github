@@ -49,14 +49,13 @@ var (
 
 // crTarget is the target of a change request entry for the repository path on system:
 // the branch the run pushed, a base at sha(1) on the branch base, and commits commits,
-// sha(2) on; with draft, the entry has a previous address with the number of draft,
-// ready sets the data's draft to false, so the pull request is no draft, and noDraft
-// leaves draft out of the data.
+// sha(2) on; with draft, the entry has a previous address with the number of draft, and
+// ready sets the entry's handed_over to true, so the pull request is ready for review.
 type crTarget struct {
 	path, system, base string
 	commits            int
 	draft              *draftAsk
-	ready, noDraft     bool
+	ready              bool
 }
 
 func targetOf(path string, commits int, draft *draftAsk) crTarget {
@@ -80,7 +79,6 @@ func (t crTarget) data() json.RawMessage {
 		"base_branch": t.base,
 		"base":        t.commitRef(sha(1)),
 		"head":        t.commitRef(sha(1 + t.commits)),
-		"draft":       !t.ready,
 	}
 	var commits, steps []any
 	for i := range t.commits {
@@ -88,9 +86,6 @@ func (t crTarget) data() json.RawMessage {
 		steps = append(steps, map[string]any{"commit": sha(2 + i), "step": "deliverable:d-" + fmt.Sprint(i+1)})
 	}
 	d["commits"], d["steps"] = commits, steps
-	if t.noDraft {
-		delete(d, "draft")
-	}
 	b, err := json.Marshal(d)
 	if err != nil {
 		panic(err)
@@ -99,12 +94,12 @@ func (t crTarget) data() json.RawMessage {
 }
 
 // changeOf is a change_request entry of the kind pull-request with the id id, the title
-// and text, for the target t.
+// and text, for the target t, with handed_over true when t is ready.
 func changeOf(id, title, text string, t crTarget) contracts.Change {
 	ch := contracts.Change{
 		Kind: contracts.ChangeRequest, ChangeRequestID: id, ChangeKind: github.ChangeKindPullRequest,
 		Target: &contracts.Target{Collection: refOf(t.path), Address: &contracts.TargetAddress{System: t.system, Path: t.path}},
-		Title:  title, Text: text, Data: t.data(),
+		Title:  title, Text: text, Data: t.data(), HandedOver: t.ready,
 	}
 	if t.draft != nil && t.draft.Number > 0 {
 		n := strconv.FormatInt(t.draft.Number, 10)
@@ -497,11 +492,11 @@ func TestAClosedOrMergedPullRequestIsNotEdited(t *testing.T) {
 	}
 }
 
-// TestAnEntryThatWantsNoDraftOpensAReadyPullRequest: an entry whose data has draft false
-// opens a pull request that is no draft, from the branch into the base branch, with the
+// TestAnEntryHandedOverOpensAReadyPullRequest: an entry whose handed_over is true opens a
+// pull request that is ready for review, from the branch into the base branch, with the
 // block as its description; the reply has the pull request's address, the action created,
 // the state open, and the address of each of four commits.
-func TestAnEntryThatWantsNoDraftOpensAReadyPullRequest(t *testing.T) {
+func TestAnEntryHandedOverOpensAReadyPullRequest(t *testing.T) {
 	w := newChangeWired(t)
 	target := targetOf("acme/widgets", 4, openDraft)
 	target.ready = true
@@ -522,18 +517,17 @@ func TestAnEntryThatWantsNoDraftOpensAReadyPullRequest(t *testing.T) {
 	}
 }
 
-// TestAnEntryWithoutDraftOpensADraft: an entry whose data has no draft opens a draft pull
-// request, and the reply has the state draft and the action created. In acme/gadgets,
-// which cannot have draft pull requests, the same entry opens a ready pull request, and
-// the reply has the state open and the action created.
-func TestAnEntryWithoutDraftOpensADraft(t *testing.T) {
+// TestAnEntryNotHandedOverOpensADraft: an entry whose handed_over is false opens a draft
+// pull request, and the reply has the state draft and the action created. In
+// acme/gadgets, which cannot have draft pull requests, the same entry opens a ready pull
+// request, and the reply has the state open and the action created.
+func TestAnEntryNotHandedOverOpensADraft(t *testing.T) {
 	w := newChangeWired(t)
 	w.gh.mu.Lock()
 	w.gh.noDrafts = map[string]bool{"acme/gadgets": true}
 	w.gh.mu.Unlock()
-	widgets, gadgets := targetOf("acme/widgets", 1, openDraft), targetOf("acme/gadgets", 1, openDraft)
-	widgets.noDraft, gadgets.noDraft = true, true
-	first, second := changeOf(testChangeID, testTitle, "Text.", widgets), changeOf(testChangeID, testTitle, "Text.", gadgets)
+	first := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft))
+	second := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/gadgets", 1, openDraft))
 	checkEntries(t, first, second)
 	w.apiary.add(first, second)
 	w.stepOK(t)
@@ -2020,22 +2014,6 @@ func TestAPullRequestAtTheAddressThatAPersonFinishedIsKept(t *testing.T) {
 	}
 	if d := w.apiary.draftsReplied()["acme/widgets"]; d == nil || d.Number != 7 || d.Action != "kept" || d.State != "closed" {
 		t.Errorf("the draft is %+v", d)
-	}
-}
-
-// TestAnUpdateKeepsWhetherThePullRequestIsADraft: the data of an update has draft false,
-// and pull request 7 is a draft: the update changes the text and leaves it a draft.
-func TestAnUpdateKeepsWhetherThePullRequestIsADraft(t *testing.T) {
-	w := newChangeWired(t)
-	setGitHub(w.gh, func(f *fakeGitHub) {
-		f.pulls = append(f.pulls, &ghPullRec{repo: "acme/widgets", head: testBranch, base: "main", number: 7, title: "Seven", draft: true})
-	})
-	target := targetOf("acme/widgets", 1, update(7))
-	target.ready = true
-	w.apiary.add(changeOf(testChangeID, "Seven", "New text.", target))
-	w.stepOK(t)
-	if pulls := w.gh.pullRequests("acme/widgets"); len(pulls) != 1 || !pulls[0].draft || pulls[0].body != blockOf("New text.") {
-		t.Errorf("pull requests %+v", pulls)
 	}
 }
 

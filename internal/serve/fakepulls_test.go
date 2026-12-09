@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -36,7 +37,9 @@ type ghPullRec struct {
 // when it returns a status other than 0, with the headers in failHeader; goneBranches
 // are the branches the repository has none of, by name; noInstallation are the
 // repositories the App has no installation on, by owner/name; noDrafts are the
-// repositories that cannot have draft pull requests, by owner/name.
+// repositories that cannot have draft pull requests, by owner/name; moveFail, when it is
+// not empty, is the body of GraphQL's 200 answer to a mutation that moves a pull request
+// to a draft or back; moves are those mutations, each "ready N" or "draft N".
 type pullStore struct {
 	pulls          []*ghPullRec
 	pullFail       func(method, path string) (int, string)
@@ -44,6 +47,8 @@ type pullStore struct {
 	goneBranches   map[string]bool
 	noInstallation map[string]bool
 	noDrafts       map[string]bool
+	moveFail       string
+	moves          []string
 	// pullMint, when set, answers the mint of the token for pull requests, which asks for
 	// pull_requests, with the status and the body it returns.
 	pullMint func() (int, string)
@@ -248,7 +253,7 @@ func (p *ghPullRec) json(full bool) map[string]any {
 		head["sha"] = p.sha
 	}
 	out := map[string]any{
-		"number": p.number, "html_url": "https://github.com/" + p.repo + "/pull/" + strconv.Itoa(p.number),
+		"number": p.number, "node_id": p.nodeID(), "html_url": "https://github.com/" + p.repo + "/pull/" + strconv.Itoa(p.number),
 		"state": state, "draft": p.draft, "title": p.title, "body": body, "merged_at": mergedAt,
 		"head": head, "base": map[string]any{"ref": p.base}, "user": map[string]any{"login": testSlug + "[bot]", "type": "Bot"},
 	}
@@ -268,6 +273,50 @@ func (p *ghPullRec) json(full bool) map[string]any {
 		}
 	}
 	return out
+}
+
+// nodeID is the pull request's node id in GraphQL.
+func (p *ghPullRec) nodeID() string { return "PR_" + p.repo + "#" + strconv.Itoa(p.number) }
+
+// movePull answers GraphQL's markPullRequestReadyForReview and convertPullRequestToDraft
+// for the pull request whose node id is id, as GitHub answers them: the pull request's
+// isDraft after the mutation, and an error of the type NOT_FOUND for an id it does not
+// know. For a draft in a repository in noDrafts it answers an error of the type
+// UNPROCESSABLE with the words of REST's 422: GitHub's GraphQL answer for that case is
+// assumed, not observed, see the shortcut of noDraftsError in submit.go. f.mu is held.
+func (f *fakeGitHub) movePull(w http.ResponseWriter, query, id string) {
+	draft := strings.Contains(query, "convertPullRequestToDraft")
+	var found *ghPullRec
+	for _, p := range f.pulls {
+		if p.nodeID() == id {
+			found = p
+		}
+	}
+	switch {
+	case found == nil:
+		io.WriteString(w, `{"data":{"moved":null},"errors":[{"type":"NOT_FOUND","path":["moved"],"message":"Could not resolve to a node with the global id of '`+id+`'"}]}`)
+		return
+	case draft:
+		f.moves = append(f.moves, "draft "+strconv.Itoa(found.number))
+	default:
+		f.moves = append(f.moves, "ready "+strconv.Itoa(found.number))
+	}
+	switch {
+	case f.moveFail != "":
+		io.WriteString(w, f.moveFail)
+	case draft && f.noDrafts[found.repo]:
+		io.WriteString(w, `{"data":{"moved":null},"errors":[{"type":"UNPROCESSABLE","path":["moved"],"message":"Draft pull requests are not supported in this repository."}]}`)
+	default:
+		found.draft = draft
+		json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"moved": map[string]any{"pullRequest": map[string]any{"isDraft": found.draft}}}})
+	}
+}
+
+// pullMoves are the mutations that moved a pull request, see [pullStore].
+func (f *fakeGitHub) pullMoves() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.moves)
 }
 
 // pullRequests are the pull requests of the repository the stand-in holds, as copies.

@@ -323,7 +323,7 @@ func (f *feed) step(ctx context.Context) error {
 		}
 		switch unmet := page.unmet[i]; {
 		case ch.Kind == contracts.ChangeRequest:
-			state.applied.unmet = unmet
+			state.applied.unmet, state.applied.handedOver = unmet, page.handedOver[i]
 		case unmet != nil:
 			f.log.Warn("an entry of the change feed is skipped", slog.String("kind", prefixOf(ch.Kind, maxLogged)), slog.String("reason", unmet.Error()))
 			state.done = true

@@ -40,7 +40,7 @@ func commitsTo(n int) []any {
 }
 
 // pullData is the data of a change request with two commits, as the pull-request type
-// writes it, a draft wanted, and mutate applied.
+// writes it, with mutate applied.
 func pullData(mutate func(m map[string]any)) json.RawMessage {
 	m := map[string]any{
 		"target":      map[string]any{"collection": "R_1001"},
@@ -52,7 +52,6 @@ func pullData(mutate func(m map[string]any)) json.RawMessage {
 		"head":        commitRef(sha(3)),
 		"commits":     commitsTo(3),
 		"steps":       stepsOf(3),
-		"draft":       true,
 	}
 	if mutate != nil {
 		mutate(m)
@@ -61,30 +60,30 @@ func pullData(mutate func(m map[string]any)) json.RawMessage {
 	return b
 }
 
-// TestParsePullRequestDataReadsTheMembers: the branch, the base, the commits and the
-// draft are read from the members of the pull-request type; the members of the envelope
-// that the data repeats are ignored. Data without draft asks for a draft.
+// TestParsePullRequestDataReadsTheMembers: the branch, the base and the commits are read
+// from the members of the pull-request type; the members of the envelope that the data
+// repeats are ignored.
 func TestParsePullRequestDataReadsTheMembers(t *testing.T) {
 	d, err := ParsePullRequestData(pullData(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Branch != "qory/wi_42" || d.BaseBranch != "main" || d.BaseCommit != sha(1) || len(d.Commits) != 2 || d.Commits[0] != sha(2) || d.Commits[1] != sha(3) || !d.Draft {
+	if d.Branch != "qory/wi_42" || d.BaseBranch != "main" || d.BaseCommit != sha(1) || len(d.Commits) != 2 || d.Commits[0] != sha(2) || d.Commits[1] != sha(3) {
 		t.Errorf("%+v", d)
 	}
-	d, err = ParsePullRequestData(pullData(func(m map[string]any) { m["draft"] = false }))
-	if err != nil || d.Draft {
-		t.Errorf("no draft wanted: %+v, %v", d, err)
+}
+
+// TestParsePullRequestDataIgnoresDraft: draft is a member that the schema does not define,
+// whatever its value, so data with it is read as data without it.
+func TestParsePullRequestDataIgnoresDraft(t *testing.T) {
+	want, err := ParsePullRequestData(pullData(nil))
+	if err != nil {
+		t.Fatal(err)
 	}
-	d, err = ParsePullRequestData(pullData(func(m map[string]any) { delete(m, "draft") }))
-	if err != nil || !d.Draft {
-		t.Errorf("no draft member: %+v, %v", d, err)
-	}
-	for _, doc := range []string{`{"draft" : false ,`, `{"draft":true,`} {
-		data := string(pullData(func(m map[string]any) { delete(m, "draft") }))
-		d, err = ParsePullRequestData(json.RawMessage(doc + data[1:]))
-		if err != nil || d.Draft != strings.Contains(doc, "true") {
-			t.Errorf("%s: %+v, %v", doc, d, err)
+	for _, v := range []any{true, false, nil, 1, "true", map[string]any{"action": "open"}} {
+		d, err := ParsePullRequestData(pullData(func(m map[string]any) { m["draft"] = v }))
+		if err != nil || !reflect.DeepEqual(d, want) {
+			t.Errorf("draft %v: %+v, %v", v, d, err)
 		}
 	}
 }
@@ -114,8 +113,7 @@ func TestParsePullRequestDataHasNoRuleThatTheSchemaLacks(t *testing.T) {
 }
 
 // TestParsePullRequestDataReadsTheContractsFixtures: the data of every change request of
-// the kind pull-request in the contract's fixtures is read, and each fixture's draft is
-// what the entry has, or true when the entry has no draft.
+// the kind pull-request in the contract's fixtures is read.
 func TestParsePullRequestDataReadsTheContractsFixtures(t *testing.T) {
 	names, err := fs.Glob(contracts.FS, "fixtures/adapter/changes/change-request-pull-request*.json")
 	if err != nil || len(names) < 5 {
@@ -139,13 +137,8 @@ func TestParsePullRequestDataReadsTheContractsFixtures(t *testing.T) {
 			if c.Kind != "change_request" {
 				continue
 			}
-			var want struct {
-				Draft *bool `json:"draft"`
-			}
-			json.Unmarshal(c.Data, &want)
-			wantDraft := want.Draft == nil || *want.Draft
 			d, err := ParsePullRequestData(c.Data)
-			if err != nil || d.Draft != wantDraft || len(d.Commits) == 0 {
+			if err != nil || len(d.Commits) == 0 {
 				t.Errorf("%s, entry %d: %+v, %v", name, i, d, err)
 			}
 		}
@@ -196,10 +189,6 @@ func TestParsePullRequestDataRefusesEachBrokenRule(t *testing.T) {
 		{"earlier_commits as a string", many(100, set("earlier_commits", "3")), "", "data.earlier_commits"},
 		{"earlier_commits null", many(100, set("earlier_commits", nil)), "", "data.earlier_commits"},
 		{"earlier_commits 0.5", many(100, set("earlier_commits", json.RawMessage("0.5"))), "", "data.earlier_commits"},
-		{"a draft that is null", set("draft", nil), "", "data.draft is not true or false"},
-		{"a draft that is a number", set("draft", 1), "", "data.draft is not true or false"},
-		{"a draft that is a string", set("draft", "true"), "", "data.draft is not true or false"},
-		{"a draft that is an object", set("draft", map[string]any{"action": "open"}), "", "data.draft is not true or false"},
 		{"data that is an array", nil, `[]`, "not a JSON object"},
 		{"data that is null", nil, `null`, "not a JSON object"},
 		{"a branch that is a number", nil, `{"branch": 5}`, "not a JSON object"},
@@ -282,7 +271,7 @@ func TestUndefinedDataPointerKnowsTheMembersTheAdapterReads(t *testing.T) {
 		"/data", "/title", "/data/title", "/data/text", "/data/target", "/data/target/collection", "/data/target/address/path", "/data/branch", "/data/base_branch", "/data/base",
 		"/data/base/collection", "/data/base/address", "/data/base/address/path", "/data/head/address/system",
 		"/data/commits", "/data/commits/0", "/data/commits/12/address/path", "/data/steps/0/step", "/data/steps/3/commit",
-		"/data/earlier_commits", "/data/draft",
+		"/data/earlier_commits",
 	} {
 		if got := UndefinedDataPointer([]string{p}); got != "" {
 			t.Errorf("%s is read, and %q is returned", p, got)
@@ -290,7 +279,7 @@ func TestUndefinedDataPointerKnowsTheMembersTheAdapterReads(t *testing.T) {
 	}
 	for _, p := range []string{
 		"/data/", "/data/zz", "/data/base/zz", "/data/branch/zz", "/data/commits/-", "/data/commits/01", "/data/commits/zz",
-		"/data/commits/0/zz", "/data/earlier_commits/0", "/data/draft/zz", "/data/draft/action", "/data/draft/number",
+		"/data/commits/0/zz", "/data/earlier_commits/0", "/data/draft", "/data/draft/zz", "/data/draft/action", "/data/draft/number",
 		"/data/commit", "/data/base/commit", "/data/base/branch", "/data/commits/0/step", "/data/Branch", "/data/a~2",
 	} {
 		if got := UndefinedDataPointer([]string{"/data/branch", p, "/data/zz2"}); got != p {
@@ -341,8 +330,6 @@ func TestDataMembersMatchTheMembersParsePullRequestDataReads(t *testing.T) {
 // TestParsePullRequestDataMatchesMemberNamesInExactCase has data with Branch beside
 // branch: the member in other case is ignored, whichever comes first, and a name in other
 // case alone is a member that is missing. A missing branch or base branch is refused.
-// Data with `Draft` set to false and no `draft` asks for a draft, because `Draft` is not
-// the member `draft`.
 func TestParsePullRequestDataMatchesMemberNamesInExactCase(t *testing.T) {
 	data := string(pullData(nil))
 	for name, doc := range map[string]string{
@@ -362,20 +349,17 @@ func TestParsePullRequestDataMatchesMemberNamesInExactCase(t *testing.T) {
 			t.Error("a name in other case is the member")
 		}
 	}
-	d, err := ParsePullRequestData(pullData(func(m map[string]any) { m["Draft"] = false; delete(m, "draft") }))
-	if err != nil || !d.Draft {
-		t.Errorf("Draft false is the member draft: %+v, %v", d, err)
-	}
 }
 
 // TestParsePullRequestDataRefusesARepeatedMember has data that repeats a member, with the
-// same value or another, at the top and below head: the data stops at the first reading.
+// same value or another, at the top and below head, and a member that the schema does not
+// define, draft, twice: the data stops at the first reading.
 func TestParsePullRequestDataRefusesARepeatedMember(t *testing.T) {
 	data := string(pullData(nil))
 	for name, doc := range map[string]string{
 		"branch":      `{"branch":"other",` + data[1:],
 		"same branch": `{"branch":"qory/wi_42",` + data[1:],
-		"draft":       `{"draft":false,` + data[1:],
+		"draft":       `{"draft":false,"draft":true,` + data[1:],
 		"head":        strings.Replace(data, `"head":{`, `"head":{"collection":"R_9",`, 1),
 	} {
 		d, err := ParsePullRequestData(json.RawMessage(doc))
