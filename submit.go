@@ -174,7 +174,8 @@ func CheckChangeRequestID(id string) error {
 }
 
 // Draft is the pull request of a change request entry for one repository: from Branch
-// into Base, with the run's text, a draft when AsDraft. Number is the number of the pull
+// into Base, with the run's text, a draft when AsDraft and ready for review otherwise.
+// AsDraft is false when the entry's handed_over is true. Number is the number of the pull
 // request at the previous version's address, a hint, or 0 when the address is absent or
 // unusable. Description is the content of the marked block of the description, see
 // [markedDescription]. PreviousTitle is the title of the previous version, see
@@ -296,6 +297,7 @@ func AnswerOf(err error) (int, string) {
 // ghPull is a pull request as GitHub's API writes it.
 type ghPull struct {
 	Number   int     `json:"number"`
+	NodeID   string  `json:"node_id"`
 	HTMLURL  string  `json:"html_url"`
 	State    string  `json:"state"`
 	Draft    bool    `json:"draft"`
@@ -359,9 +361,11 @@ func (p ghPull) body() string {
 //   - One found, open or draft: it changes the description to the one
 //     [markedDescription] writes for the description it has, which is the block
 //     alone for an empty description, and the title to the one [nextTitle]
-//     returns, and sends only what changes; the action is [DraftUpdated], or
-//     [DraftKept] when nothing changes. It never changes whether the pull request is a
-//     draft.
+//     returns, and sends only what changes. Then it marks a draft ready for review
+//     when d.AsDraft is false, and turns an open pull request into a draft when
+//     d.AsDraft is true, by GitHub's GraphQL API, see [Client.moveDraft]. The action
+//     is [DraftUpdated] when the title, the description or the state changed, and
+//     [DraftKept] when nothing changed.
 //
 // A description of more than [MaxDraftDescription] characters, or a title of more than
 // [MaxDraftTitle], is refused as too_long before any request, and so is a description
@@ -370,7 +374,8 @@ func (p ghPull) body() string {
 // not_permitted; a permanent redirect, target_gone; a 422 for a text too long, too_long;
 // a 400, a 422 for a head or base branch that does not exist, any other 422, and any
 // other 4xx status that is no 401, 403, 404, 408 or 429, refused. Each carries GitHub's
-// status and message, see [SubmitRefused.Detail]. Every other error may pass, as a 5xx, a
+// status and message, see [SubmitRefused.Detail]. A GraphQL error of a change of state is
+// mapped as [Client.moveDraft] says. Every other error may pass, as a 5xx, a
 // timeout or a 401, and the call can be made again; a 422 that says a pull request exists
 // already is among them, since the next call finds it. No error contains the token, the
 // title or the description.
@@ -562,13 +567,39 @@ func (c Client) openPull(ctx context.Context, p *Pacer, tok string, d Draft) (Dr
 	return resultOf(a, opening, DraftOpened)
 }
 
-// updatePull changes the title and the description of an open or draft pull request, or
-// nothing for a closed or merged one, or when they stay as they are.
+// updatePull changes the title and the description of an open or draft pull request,
+// then whether it is a draft, see [Client.moveDraft]. It changes nothing for a closed or
+// merged one, or when all stays as it is. The text comes first, so a pull request that is
+// marked ready for review has the new text when GitHub notifies the reviewers.
 func (c Client) updatePull(ctx context.Context, p *Pacer, tok string, d Draft, found ghPull) (DraftResult, error) {
-	kept := DraftResult{Number: found.Number, URL: found.HTMLURL, Title: found.Title, State: found.state(), Action: DraftKept}
-	if kept.State == DraftStateClosed || kept.State == DraftStateMerged {
-		return kept, nil
+	res := DraftResult{Number: found.Number, URL: found.HTMLURL, Title: found.Title, State: found.state(), Action: DraftKept}
+	if res.State == DraftStateClosed || res.State == DraftStateMerged {
+		return res, nil
 	}
+	res, err := c.updateText(ctx, p, tok, d, found, res)
+	if err != nil || found.Draft == d.AsDraft {
+		return res, err
+	}
+	// A mutation that GitHub applied but answered with a failure leaves the entry to be
+	// applied again; the retry finds the pull request in the state asked for and replies
+	// kept, as a retry after a PATCH applied that way does.
+	moved, err := c.moveDraft(ctx, p, tok, found.NodeID, d.AsDraft)
+	if err != nil {
+		return DraftResult{}, err
+	}
+	if moved {
+		res.State, res.Action = DraftStateOpen, DraftUpdated
+		if d.AsDraft {
+			res.State = DraftStateDraft
+		}
+	}
+	return res, nil
+}
+
+// updateText changes the title and the description of the open or draft pull request
+// found, sending only what changes, and returns res, the pull request as found, with the
+// action [DraftUpdated] and the title GitHub returns when it changed something.
+func (c Client) updateText(ctx context.Context, p *Pacer, tok string, d Draft, found ghPull, res DraftResult) (DraftResult, error) {
 	body := markedDescription(found.body(), d.Description)
 	title := nextTitle(found.Title, d.PreviousTitle, d.Title)
 	patch := map[string]string{}
@@ -580,7 +611,7 @@ func (c Client) updatePull(ctx context.Context, p *Pacer, tok string, d Draft, f
 		patch["title"] = title
 	}
 	if len(patch) == 0 {
-		return kept, nil
+		return res, nil
 	}
 	if n := utf8.RuneCountInString(patch["body"]); n > MaxPullBody {
 		return DraftResult{}, &SubmitRefused{Reason: ReasonTooLong, Fix: fixPullBody, Err: fmt.Errorf("updating the pull request: the description with the block would be %d characters; GitHub's limit is %d", n, MaxPullBody)}
@@ -593,8 +624,143 @@ func (c Client) updatePull(ctx context.Context, p *Pacer, tok string, d Draft, f
 	if a.status != http.StatusOK {
 		return DraftResult{}, submitFailed(a, updating, false)
 	}
-	return resultOf(a, updating, DraftUpdated)
+	got, err := resultOf(a, updating, DraftUpdated)
+	if err != nil {
+		return DraftResult{}, err
+	}
+	// The state is the one found: a draft that moves in the same update gets the state
+	// of the move.
+	got.State = res.State
+	return got, nil
 }
+
+// The GraphQL mutations that mark a pull request ready for review and turn it into a
+// draft: GitHub's REST API cannot change whether a pull request is a draft. Each reads
+// isDraft after the mutation.
+const (
+	readyForReviewMutation = `mutation($id: ID!) {
+  moved: markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } }
+}`
+	toDraftMutation = `mutation($id: ID!) {
+  moved: convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } }
+}`
+)
+
+// gqlMoved is GraphQL's answer to readyForReviewMutation or toDraftMutation.
+type gqlMoved struct {
+	Data *struct {
+		Moved *struct {
+			PullRequest *struct {
+				IsDraft *bool `json:"isDraft"`
+			} `json:"pullRequest"`
+		} `json:"moved"`
+	} `json:"data"`
+	Errors []gqlError `json:"errors"`
+}
+
+// moveDraft turns the pull request whose GraphQL node id is node into a draft when
+// draft is true, and marks it ready for review otherwise. It returns whether the pull
+// request is now in that state. A refusal to turn it into a draft because the
+// repository cannot have draft pull requests is no error: the pull request stays ready,
+// and moved is false. An answer with the error type RATE_LIMITED is waited out and the
+// mutation sent again, at most limitedTries times, as [issuePager.next] does. The other
+// GraphQL errors are mapped by [movedFailed]. A pull request with no node id, and an
+// answer with no isDraft, are a [*SubmitRefused] with the reason refused, since the same
+// request fails the same way. A status other than 200 is mapped by [submitFailed].
+func (c Client) moveDraft(ctx context.Context, p *Pacer, tok, node string, draft bool) (bool, error) {
+	what, query := "marking the pull request ready for review", readyForReviewMutation
+	if draft {
+		what, query = "turning the pull request into a draft", toDraftMutation
+	}
+	if node == "" {
+		return false, unusable(http.StatusOK, what, "the pull request has no node_id")
+	}
+	if p == nil {
+		p = &Pacer{}
+	}
+	body := map[string]any{"query": query, "variables": map[string]any{"id": node}}
+	var got gqlMoved
+	var status int
+	for try := 1; ; try++ {
+		a, err := c.send(ctx, p, false, what, http.MethodPost, "/graphql", tok, body)
+		if err != nil {
+			return false, err
+		}
+		if a.status != http.StatusOK {
+			return false, submitFailed(a, what, false)
+		}
+		got, status = gqlMoved{}, a.status
+		if err := json.Unmarshal(a.body, &got); err != nil {
+			return false, unreadable(a.status, what, err)
+		}
+		if !rateLimited(got.Errors) || try == limitedTries {
+			break
+		}
+		p.limited()
+	}
+	if len(got.Errors) > 0 {
+		if draft && noDraftsError(got.Errors) {
+			return false, nil
+		}
+		return false, movedFailed(what, got.Errors)
+	}
+	if got.Data == nil || got.Data.Moved == nil || got.Data.Moved.PullRequest == nil || got.Data.Moved.PullRequest.IsDraft == nil {
+		return false, unusable(status, what, "GitHub's GraphQL answer has no isDraft for the pull request")
+	}
+	return *got.Data.Moved.PullRequest.IsDraft == draft, nil
+}
+
+// unusable is the [*SubmitRefused] with the reason refused for GitHub's answer, with the
+// status status, to what, which lacks a member that the adapter needs: cause says which.
+// The same request gets the same answer, so a retry cannot help.
+func unusable(status int, what, cause string) error {
+	return &SubmitRefused{Reason: ReasonRefused, Fix: fixUnreadable, Err: unreadable(status, what, errors.New(cause)), Message: cause + "."}
+}
+
+// noDraftsError is whether one of GraphQL's errors says that the repository cannot have
+// draft pull requests: its message has both "draft" and "not supported", in any case.
+// shortcut: GitHub documents no GraphQL error for this case; the match is the words of
+// REST's 422, "Draft pull requests are not supported in this repository." Replace it
+// with GitHub's exact text once a log shows it.
+func noDraftsError(errs []gqlError) bool {
+	for _, e := range errs {
+		text := strings.ToLower(e.Message)
+		if strings.Contains(text, "draft") && strings.Contains(text, "not supported") {
+			return true
+		}
+	}
+	return false
+}
+
+// movedFailed is the error of GraphQL's errors, at least one, for the mutation what:
+// see [Client.moveDraft]. Only the types that GitHub writes for a request that fails the
+// same way again are a [*SubmitRefused], by the first error's type: FORBIDDEN and
+// NOT_FOUND with the reason not_permitted, as REST's 403 and 404 are, and UNPROCESSABLE
+// with the reason refused. A rate limit that held through every try, an error with no
+// type and any other type may pass, as a 5xx does: the error is a [*graphQLPassing], and
+// the entry is applied again. The message is the first error's type and message.
+func movedFailed(what string, errs []gqlError) error {
+	err := graphQLErrors(what, errs)
+	e := errs[0]
+	message := "GitHub's GraphQL API returned " + orUntyped(e.Type) + ": " + e.Message
+	switch {
+	case rateLimited(errs):
+	case e.Type == "FORBIDDEN":
+		return &SubmitRefused{Reason: ReasonNotPermitted, Fix: FixPermission, Err: err, Message: message}
+	case e.Type == "NOT_FOUND":
+		return &SubmitRefused{Reason: ReasonNotPermitted, Fix: FixNotInstalled, Err: err, Message: message}
+	case e.Type == "UNPROCESSABLE":
+		return &SubmitRefused{Reason: ReasonRefused, Fix: FixForgeRefused, Err: err, Message: message}
+	}
+	return &graphQLPassing{err: err}
+}
+
+// graphQLPassing is the error of GraphQL's errors that may pass, see [movedFailed]. When
+// the retries of the entry end, [EndedRefusal] reports it as unreachable, as a 5xx.
+type graphQLPassing struct{ err error }
+
+func (e *graphQLPassing) Error() string { return e.err.Error() }
+func (e *graphQLPassing) Unwrap() error { return e.err }
 
 // lineFeeds is s with each CRLF as LF.
 func lineFeeds(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
@@ -693,7 +859,8 @@ const fixUnclassified = "Report to the maintainers of qory-github that the adapt
 // last error:
 //   - unreachable, only for a failure to reach GitHub or read its answer from the
 //     connection ([ErrTransport], a timeout), a rate limit (a 403 that says so, or a
-//     429), 408, and a 5xx status;
+//     429), 408, a 5xx status, and GraphQL errors that may pass, see [movedFailed], whose
+//     clean text is the message;
 //   - not_permitted, for a 401 that kept coming, a 403 that is no rate limit, and a 404;
 //   - target_gone, for a redirect, which the adapter never follows and which comes again:
 //     a 301 or 308 has the fix that says GitHub moved the repository, [FixMoved];
@@ -709,7 +876,12 @@ func EndedRefusal(cause error) *SubmitRefused {
 		return &SubmitRefused{Reason: reason, Fix: fix, Err: cause, Status: status, Message: message}
 	}
 	var answered *answerError
+	var passing *graphQLPassing
 	switch {
+	case errors.As(cause, &passing):
+		r := report(ReasonUnreachable, FixUnreachable)
+		r.Message = OneLine(cause.Error(), MaxDetail)
+		return r
 	case errors.As(cause, &answered):
 		switch s := answered.status; {
 		case s == http.StatusUnauthorized:

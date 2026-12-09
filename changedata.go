@@ -45,15 +45,13 @@ var (
 
 // PullRequestData is the data of a change request of the kind pull-request, as the
 // members it has that the adapter reads: Branch, the branch the run pushed, BaseBranch
-// and BaseCommit, the branch and the commit it started at, Commits, the commit ids of the
-// run, oldest first, and Draft, whether the pull request is opened as a draft: true when
-// the data has no draft.
+// and BaseCommit, the branch and the commit it started at, and Commits, the commit ids of
+// the run, oldest first.
 type PullRequestData struct {
 	Branch     string
 	BaseBranch string
 	BaseCommit string
 	Commits    []string
-	Draft      bool
 }
 
 // reference is an object in a system, as the pull-request type writes it: the collection,
@@ -89,7 +87,6 @@ type rawData struct {
 		Commit string `json:"commit"`
 		Step   string `json:"step"`
 	} `json:"steps"`
-	Draft json.RawMessage `json:"draft"`
 }
 
 // stopped is the refusal text for a string that has a character that the line rule of the
@@ -136,7 +133,6 @@ type dataMembers struct {
 		Commit string `json:"commit"`
 		Step   string `json:"step"`
 	} `json:"steps"`
-	Draft bool `json:"draft"`
 }
 
 // UndefinedDataPointer returns the first of pointers, JSON Pointers counted from a
@@ -162,25 +158,24 @@ func UndefinedDataPointer(pointers []string) string {
 // ParsePullRequestData reads the data of a change request of the kind pull-request, as the
 // pull-request artifact type writes it (the pull-request schema of the Qory harness,
 // copied to testdata/pull-request.schema.json, which is copied again when the schema
-// changes; the copy does not require draft), and checks these rules for the members it
-// reads: the branch and the base branch are names git accepts, of at most 255
-// characters, and a line; the head, the base and each commit have a full commit id as
-// address.path and a collection of 1 to 200 characters that is a line; there is at least
-// 1 commit; steps is a list, and each step has a full commit id and a step of 1 to 128
-// characters that is a line; earlier_commits is a whole number from 1; and draft, when
-// the data has it, is true or false. Data without draft gets Draft true. A line has none
-// of the characters that [LineStopped] stops. The adapter reads only what the schema
-// states: it sets no limit on the number of commits (the contract bounds the data), and
-// head and earlier_commits have no further rule. A member that the schema does not define
-// is ignored, and so is one that the adapter does not read, except draft: the adapter
-// reads it also when the schema no longer defines it, for entries written before.
-// earlier_commits has no upper limit, and a whole number such as 34.0 or 3.4e1 counts. A
-// repeated member, a lone surrogate escape and an invalid UTF-8 byte are refused although
-// a JSON Schema validator accepts them, since the data is read by [exactjson]; the
-// refusal text is the generic "data is not a JSON object whose members have the types of
-// the pull-request kind", which has no cause. The error is a [*SubmitRefused] with the reason refused, the fix
-// [FixChangeData] and the broken rule as its message; the text has the rule and the code
-// point of a stopped character, never the value.
+// changes), and checks these rules for the members it reads: the branch and the base
+// branch are names git accepts, of at most 255 characters, and a line; the head, the base
+// and each commit have a full commit id as address.path and a collection of 1 to 200
+// characters that is a line; there is at least 1 commit; steps is a list, and each step
+// has a full commit id and a step of 1 to 128 characters that is a line; and
+// earlier_commits is a whole number from 1. A line has none of the characters that
+// [LineStopped] stops. The adapter reads only what the schema states: it sets no limit on
+// the number of commits (the contract bounds the data), and head and earlier_commits have
+// no further rule. A member that the schema does not define is ignored, and so is one
+// that the adapter does not read. draft is such a member: the entry's handed_over decides
+// whether the pull request is a draft. earlier_commits has no upper limit, and a whole
+// number such as 34.0 or 3.4e1 counts. A repeated member, a lone surrogate escape and an
+// invalid UTF-8 byte are refused although a JSON Schema validator accepts them, since the
+// data is read by [exactjson]; the refusal text is the generic "data is not a JSON object
+// whose members have the types of the pull-request kind", which has no cause. The error
+// is a [*SubmitRefused] with the reason refused, the fix [FixChangeData] and the broken
+// rule as its message; the text has the rule and the code point of a stopped character,
+// never the value.
 func ParsePullRequestData(data json.RawMessage) (PullRequestData, error) {
 	refuse := func(format string, args ...any) (PullRequestData, error) {
 		err := fmt.Errorf(format, args...)
@@ -232,13 +227,6 @@ func ParsePullRequestData(data json.RawMessage) (PullRequestData, error) {
 		if !wholeFrom1(raw.EarlierCommits) {
 			return refuse("data.earlier_commits is not a whole number from 1")
 		}
-	}
-	switch string(raw.Draft) {
-	case "", "true":
-		out.Draft = true
-	case "false":
-	default:
-		return refuse("data.draft is not true or false")
 	}
 	return out, nil
 }

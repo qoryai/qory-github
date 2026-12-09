@@ -92,7 +92,7 @@ func TestAnEntryWhoseMustUnderstandListsAPointerItDoesNotDefineIsSkipped(t *test
 // TestAChangeRequestWithAPointerBelowDataIsCheckedAgainstTheKind has two entries: one
 // lists /data/zz, which the pull-request kind does not define, and is reported refused
 // with the fix first and no request to GitHub; the other lists members of the data that
-// the adapter reads, and opens its draft.
+// the adapter reads and /handed_over, and opens its draft.
 func TestAChangeRequestWithAPointerBelowDataIsCheckedAgainstTheKind(t *testing.T) {
 	w := newChangeWired(t)
 	refused := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 2, openDraft))
@@ -111,7 +111,7 @@ func TestAChangeRequestWithAPointerBelowDataIsCheckedAgainstTheKind(t *testing.T
 
 	w = newChangeWired(t)
 	applied := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 2, openDraft))
-	applied.MustUnderstand = []string{"/data/branch", "/data/base/address/path", "/data/commits/1/address/path", "/data/steps/1/step", "/data/draft", "/data/earlier_commits", "/data/title", "/data"}
+	applied.MustUnderstand = []string{"/data/branch", "/data/base/address/path", "/data/commits/1/address/path", "/data/steps/1/step", "/handed_over", "/data/earlier_commits", "/data/title", "/data"}
 	checkEntries(t, applied)
 	w.apiary.add(applied)
 	w.stepOK(t)
@@ -173,33 +173,6 @@ func TestAChangeRequestWithAPointerOfTheEntryItDoesNotDefineIsRefused(t *testing
 		t.Errorf("GitHub was asked %v, replies %+v", w.gh.requests, w.apiary.replies())
 	}
 	checkMustUnderstandDetail(t, w, "/target/extra", entry, nil)
-}
-
-// TestAChangeRequestThatMustUnderstandHandedOverIsRefused lists /handed_over, which the
-// contract defines and the adapter does not apply: the entry is reported refused with the
-// contract's text for a member that the adapter does not define, and is not applied.
-func TestAChangeRequestThatMustUnderstandHandedOverIsRefused(t *testing.T) {
-	w := newChangeWired(t)
-	entry := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 2, openDraft))
-	entry.MustUnderstand = []string{"/handed_over"}
-	w.apiary.add(entry)
-	w.stepOK(t)
-	if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) {
-		t.Errorf("reports %v", r)
-	}
-	unknown := entry
-	unknown.MustUnderstand = []string{"/zz"}
-	b, err := json.Marshal(unknown)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := contracts.CheckChangeMustUnderstand(b)
-	if want == nil || detailOf(w, 0) != strings.Replace(want.Error(), `"/zz"`, `"/handed_over"`, 1) {
-		t.Errorf("detail %q, want the contract's text for /zz with /handed_over: %v", detailOf(w, 0), want)
-	}
-	if len(w.gh.requests) != 0 || len(w.apiary.replies()) != 0 || !cursorIs(w, "c_1") {
-		t.Errorf("GitHub was asked %v, replies %+v", w.gh.requests, w.apiary.replies())
-	}
 }
 
 // TestTheDetailOfARefusedPointerIsOneShortLine lists a pointer of 250 control characters,

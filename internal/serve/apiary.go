@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -501,12 +500,20 @@ func (a *Apiary) Changes(ctx context.Context, cursor string) (changesPage, error
 // has one element for each entry, in order: nil when the entry is one that serve applies,
 // else why it is not. That is the error of [contracts.CheckChangeMustUnderstand], or, for
 // an entry of a kind serve does not apply, an error that asks to skip the entry. The
-// error starts with the fix, as the failure report's detail does.
+// error starts with the fix, as the failure report's detail does. handedOver has one
+// element for each entry too: nil, or [errHandedOver] for a change_request entry whose
+// handed_over is missing or is not true or false.
 type changesPage struct {
-	Cursor  string
-	Changes []contracts.Change
-	unmet   []error
+	Cursor     string
+	Changes    []contracts.Change
+	unmet      []error
+	handedOver []error
 }
+
+// errHandedOver is the cause of the refusal of a change_request entry whose handed_over
+// is missing or is not true or false. The contract requires the member, and it decides
+// whether the pull request is a draft, so the entry is not applied without it.
+var errHandedOver = errors.New("the entry's handed_over is missing or is not true or false")
 
 // errNotTheFeedsDocument is the error of a page that exactjson refuses. It carries no
 // text of exactjson's error, which quotes a member's name in full, and a page can be
@@ -515,10 +522,6 @@ func errNotTheFeedsDocument(what string) error {
 	return fmt.Errorf("%s: the answer is not the feed's document: it is not one JSON object, repeats a member, has a member of the wrong type or has text that is not UTF-8", what)
 }
 
-// pointerHandedOver is the must_understand pointer to handed_over of a change_request
-// entry, which [checkChanges] refuses.
-const pointerHandedOver = "/handed_over"
-
 // checkChanges reads a page of the change feed, whose signature is checked already,
 // and refuses one that is not of the version and the revision serve implements, or
 // whose cursor is not one: a cursor is never taken from a page refused. The revision
@@ -526,7 +529,9 @@ const pointerHandedOver = "/handed_over"
 // and so is every member of an entry of a kind serve does not apply, but its kind. Each
 // entry is checked with [contracts.CheckChangeMustUnderstand], see [changesPage]. An
 // entry whose must_understand is no list reaches that check too, and is not a reason to
-// refuse the page; any other member of a known kind that has the wrong type is.
+// refuse the page, and neither is a change_request entry whose handed_over is missing or
+// not a boolean, see [changesPage]; any other member of a known kind that has the wrong
+// type is.
 func checkChanges(body []byte) (changesPage, error) {
 	const what = "reading the change feed"
 	var doc struct {
@@ -555,6 +560,7 @@ func checkChanges(body []byte) (changesPage, error) {
 			return changesPage{}, fmt.Errorf("%s: the answer is not the feed's document: an entry is not an object with a kind", what)
 		}
 		unmet := contracts.CheckChangeMustUnderstand(raw)
+		var handedOver error
 		ch := contracts.Change{Kind: head.Kind}
 		if !knownKind(head.Kind) {
 			// The pin's error quotes the whole kind, so it is replaced here.
@@ -563,10 +569,13 @@ func checkChanges(body []byte) (changesPage, error) {
 			// must_understand is read as raw JSON, so a value that is no list ends in unmet.
 			// change has no MarshalJSON, which a struct that embeds a type with one cannot
 			// be read with.
+			// handed_over is read as raw JSON for the same reason, so a value that is no
+			// boolean ends in handedOver.
 			type change contracts.Change
 			var entry struct {
 				change
 				MustUnderstand json.RawMessage `json:"must_understand"`
+				HandedOver     json.RawMessage `json:"handed_over"`
 			}
 			if err := exactjson.Unmarshal(raw, &entry); err != nil {
 				return changesPage{}, errNotTheFeedsDocument(what)
@@ -574,15 +583,19 @@ func checkChanges(body []byte) (changesPage, error) {
 			ch = contracts.Change(entry.change)
 			// An error here means that unmet has the error already.
 			_ = json.Unmarshal(entry.MustUnderstand, &ch.MustUnderstand)
-			// The contract defines handed_over, but the adapter does not apply it yet, so
-			// an entry that lists it is refused with the contract's text for a member the
-			// adapter does not define.
-			if unmet == nil && ch.Kind == contracts.ChangeRequest && slices.Contains(ch.MustUnderstand, pointerHandedOver) {
-				unmet = errors.New(`Use an adapter that defines "` + pointerHandedOver + `". The entry lists it in must_understand, and this adapter does not define it.`)
+			if ch.Kind == contracts.ChangeRequest {
+				switch string(bytes.TrimSpace(entry.HandedOver)) {
+				case "true":
+					ch.HandedOver = true
+				case "false":
+				default:
+					handedOver = errHandedOver
+				}
 			}
 		}
 		page.Changes = append(page.Changes, ch)
 		page.unmet = append(page.unmet, unmet)
+		page.handedOver = append(page.handedOver, handedOver)
 	}
 	return page, nil
 }

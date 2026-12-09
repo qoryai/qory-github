@@ -106,10 +106,6 @@
           }
         }
       }
-    },
-    "draft": {
-      "title": "Draft",
-      "type": "boolean"
     }
   },
   "$defs": {

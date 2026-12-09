@@ -167,16 +167,20 @@ func (a *Adapter) repositoryOf(ctx context.Context, id int64, ch contracts.Chang
 // applyChangeRequest puts one change_request entry on GitHub and returns the reply for
 // it, see [github.Client.SubmitDraft]. The reply has the address of the base commit and
 // of each commit in its data, made with no request, and the address and the action of the
-// pull request, which the adapter opens as a draft when the data's draft is true or
-// missing, or updates, with an installation token for that repository with
-// pull_requests: write alone, from the installation that RepositoryInstallation finds by
-// the repository's current path.
+// pull request, which the adapter opens or updates, with an installation token for that
+// repository with pull_requests: write alone, from the installation that
+// RepositoryInstallation finds by the repository's current path. The entry's handed_over
+// decides whether the pull request is a draft: false asks for a draft, and true for a
+// pull request ready for review. An update moves the pull request to that state too.
 //
 // The checks come in this order, each before any request: the kind, the must_understand
-// list, see [mustUnderstandRefusal], the target, see [Adapter.checkTarget], the data, see
+// list, see [mustUnderstandRefusal], handed_over (handedOver is not nil when the entry's
+// handed_over is missing or is not true or false, see [changesPage]), the target, see
+// [Adapter.checkTarget], the data, see
 // [github.ParsePullRequestData], the title and the text. A change kind that the adapter
 // does not apply, a must_understand list that is no list or has a pointer that the
-// adapter does not define, data that breaks a rule of the kind, a title that
+// adapter does not define, a handed_over that is missing or is not true or false, data
+// that breaks a rule of the kind, a title that
 // [github.CheckTitle] stops, and a text that [github.CheckMarkers] stops, are a
 // [*github.SubmitRefused] with the reason refused. So is a draft that a retry cannot open
 // or update, whose reason is the reason of the failure report, see [feed.changeRequest]:
@@ -186,7 +190,7 @@ func (a *Adapter) repositoryOf(ctx context.Context, id int64, ch contracts.Chang
 // path that is not owner/name, or a collection that is not a repository's id, is
 // [Permanent]. Every other error may pass, and the entry is applied again. Every error
 // but the first ends with "(change request {id}, {collection})".
-func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, unmet error) (contracts.ChangesSubmitted, error) {
+func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, unmet, handedOver error) (contracts.ChangesSubmitted, error) {
 	where := " (change request " + ch.ChangeRequestID + ", " + ch.Target.Collection + ")"
 	if ch.ChangeKind != github.ChangeKindPullRequest {
 		cause := fmt.Sprintf("qory-github applies only the kind %s, and the entry has the kind %q.", github.ChangeKindPullRequest, prefixOf(ch.ChangeKind, maxLogged))
@@ -194,6 +198,9 @@ func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, u
 	}
 	if err := mustUnderstandRefusal(ch, unmet, where); err != nil {
 		return contracts.ChangesSubmitted{}, err
+	}
+	if handedOver != nil {
+		return contracts.ChangesSubmitted{}, &github.SubmitRefused{Reason: github.ReasonRefused, Fix: fixHandedOver, Err: fmt.Errorf("%w%s", handedOver, where), Message: "The entry's handed_over is missing or is not true or false."}
 	}
 	id, err := a.checkTarget(ch, where)
 	if err != nil {
@@ -252,7 +259,7 @@ func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, u
 	case err != nil:
 		return contracts.ChangesSubmitted{}, fmt.Errorf("%w%s", err, where)
 	}
-	d := github.Draft{Repository: repo, Branch: data.Branch, Base: data.BaseBranch, Title: ch.Title, Description: ch.Text, AsDraft: data.Draft}
+	d := github.Draft{Repository: repo, Branch: data.Branch, Base: data.BaseBranch, Title: ch.Title, Description: ch.Text, AsDraft: !ch.HandedOver}
 	if ch.Previous != nil {
 		d.PreviousTitle = ch.Previous.Title
 		d.Number = previousNumber(ch.Previous.Address)
@@ -274,6 +281,10 @@ func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, u
 	reply.Address = &contracts.ChangeAddress{URL: got.URL, Ref: strconv.Itoa(got.Number)}
 	return withData(reply, result)
 }
+
+// fixHandedOver is the fix line for a change_request entry whose handed_over is missing
+// or is not true or false, as an earlier Qory Apiary writes it.
+const fixHandedOver = "Update Qory Apiary, so that each change request has handed_over set to true or false."
 
 // previousNumber is the number of the pull request at the address that the adapter
 // reported for the previous version, read from its ref, or 0 when the entry has no
@@ -370,9 +381,10 @@ type targetState struct {
 	refused *github.SubmitRefused
 	// cause is the error of the last try that failed, not for good.
 	cause error
-	// unmet is why serve cannot meet the entry's must_understand, see [changesPage]; the
-	// feed sets it from the page each step.
-	unmet error
+	// unmet is why serve cannot meet the entry's must_understand, and handedOver why its
+	// handed_over is not read, see [changesPage]; the feed sets both from the page each
+	// step.
+	unmet, handedOver error
 }
 
 // changeRequest applies a change_request entry, which has one target. A change that is
@@ -415,7 +427,7 @@ func (f *feed) changeRequest(ctx context.Context, state *entryState, ch contract
 // returns the reply once the change is put on GitHub, and nil with a nil error once the
 // change is reported or passed.
 func (f *feed) target(ctx context.Context, ch contracts.Change, ts *targetState) (*contracts.ChangesSubmitted, error) {
-	reply, err := f.adapter.applyChangeRequest(ctx, ch, ts.unmet)
+	reply, err := f.adapter.applyChangeRequest(ctx, ch, ts.unmet, ts.handedOver)
 	var refused *github.SubmitRefused
 	switch {
 	case err == nil:
