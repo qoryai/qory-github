@@ -29,9 +29,9 @@ change what the program does, and notes it under Upgrading.
   [Pull requests in Qory Apiary](README.md#pull-requests-in-qory-apiary).
 - `qory-github-server serve` sends `change.review_commented` for each comment and review
   on a pull request of a person that Qory Apiary took in changes seen, named by
-  `change_ref`, by the rules of the pull requests of a change request. It reads the
-  comments and reviews of each such pull request at each periodic check, 3 requests for
-  each, and at the first check sends each comment the pull request has. See
+  `change_ref`, by the rules of the pull requests of a change request, for those made
+  after Qory Apiary took the pull request. It reads the comments and reviews of each
+  such pull request at each periodic check, 3 requests for each. See
   [Events about the pull requests of people](README.md#events-about-the-pull-requests-of-people).
 - A run credential call for `work` with access `read` may list several repositories in
   `resources`, all of one connection and one installation. `qory-github-server serve`

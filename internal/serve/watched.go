@@ -65,7 +65,11 @@ type watched struct {
 // less [commentsOverlap]: the time its last read began, or the oldest comment it read
 // whose event Qory Apiary had not taken, see [outbox.applyWatch]. Seen are the keys of
 // the comments whose events Qory Apiary took lately, each with when, so a comment read
-// twice is sent once.
+// twice is sent once. CommentsFrom is, for a person's pull request, when Qory Apiary
+// first took it in changes seen, see [watchSeen], or for one watched before serve kept
+// it, when the first periodic check after that began: a comment or a review made
+// before it is not sent. It is zero for a pull request a change_request entry opened,
+// whose comments are all sent.
 type watchedDraft struct {
 	ChangeRequestID string              `json:"change_request_id"`
 	Target          contracts.Target    `json:"target"`
@@ -82,6 +86,7 @@ type watchedDraft struct {
 	Seen            map[string]int64    `json:"seen,omitempty"`
 	Person          bool                `json:"person,omitempty"`
 	BehindAt        string              `json:"behind_at,omitempty"`
+	CommentsFrom    time.Time           `json:"comments_from,omitzero"`
 }
 
 // watchedBase is a base branch that a watched pull request goes into. Tip is its head
@@ -577,7 +582,8 @@ func (w *watched) baseChecked(name string, states map[string]string) bool {
 // record has it: a pull request a change_request entry opened keeps its subject, and
 // one watched already stays as it is. It returns the numbers it added. A pull request
 // added has the head commit and the branches GitHub returned, and no read time, so the
-// next read is applied.
+// next read is applied; its comments are read and sent from now, see
+// [watchedDraft.CommentsFrom].
 func watchSeen(st *store.Store, now time.Time, ref string, installation int64, pulls []github.SeenPull) ([]int, error) {
 	var added []int
 	err := updateWatched(st, ref, now, func(w *watched) error {
@@ -587,7 +593,7 @@ func watchSeen(st *store.Store, now time.Time, ref string, installation int64, p
 			if p.ByApp || w.Drafts[n] != nil || p.Pull.State != "open" {
 				continue
 			}
-			d := &watchedDraft{Installation: installation, BaseBranch: p.Pull.BaseRef, HeadSHA: p.Pull.HeadSHA, Person: true}
+			d := &watchedDraft{Installation: installation, BaseBranch: p.Pull.BaseRef, HeadSHA: p.Pull.HeadSHA, Person: true, CommentsSince: now, CommentsFrom: now}
 			if !p.Fork {
 				d.HeadBranch = p.Pull.HeadRef
 			}
