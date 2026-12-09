@@ -455,15 +455,17 @@ func seenPullOf(g gqlSeenPull, repository int64, slug string) (SeenPull, error) 
 	if !fork {
 		ch.WritePath = writePath(g.HeadRefName)
 	}
+	ch.BaseRef = writePath(g.BaseRefName)
 	byApp := slug != "" && g.Author != nil && g.Author.Typename == "Bot" &&
 		(strings.EqualFold(g.Author.Login, slug) || strings.EqualFold(g.Author.Login, slug+"[bot]"))
 	return SeenPull{Pull: pr, Change: ch, Skip: skip, Fork: fork, ByApp: byApp}, nil
 }
 
 // writePath is the head branch as the write_path of a change, where a run writes to
-// the pull request: the branch when the contract's $defs.write_path takes it, empty
-// when it is longer than the contract's limit or has a character that [LineStopped]
-// stops. The branch is never cut, since a cut name is another branch.
+// the pull request, or the base branch as its base_ref, the branch that the pull request
+// targets: the branch when the contract's $defs.write_path takes it, empty when it is
+// longer than the contract's limit or has a character that [LineStopped] stops. The
+// branch is never cut, since a cut name is another branch.
 func writePath(branch string) string {
 	if branch == "" || !utf8.ValidString(branch) || tooLong(branch, contractLimits().seen.writePath) || strings.ContainsFunc(branch, LineStopped) {
 		return ""

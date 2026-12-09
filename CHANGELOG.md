@@ -25,7 +25,8 @@ change what the program does, and notes it under Upgrading.
   [Events about the pull requests of people](README.md#events-about-the-pull-requests-of-people).
 - `qory-github-server serve` sends `write_path` with each pull request in changes seen:
   its head branch, when the head branch is in the same repository. A pull request from a
-  fork, or one whose head repository GitHub does not return to the App, has none. See
+  fork, or one whose head repository GitHub does not return to the App, has none. It
+  sends `base_ref` too: the branch that the pull request targets. See
   [Pull requests in Qory Apiary](README.md#pull-requests-in-qory-apiary).
 - `qory-github-server serve` sends `change.review_commented` for each comment and review
   on a pull request of a person that Qory Apiary took in changes seen, named by

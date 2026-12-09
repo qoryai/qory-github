@@ -27,7 +27,7 @@ type limits struct {
 
 // seenLimits are the limits of POST /v1/changes-seen: the most changes of a request,
 // the most characters of a title, the most links, addresses and texts of a change, the
-// most characters of a text, and of a write_path.
+// most characters of a text, and of a write_path or a base_ref.
 type seenLimits struct {
 	changes, title, links, urls, texts, text, writePath int
 }

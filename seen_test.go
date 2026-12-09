@@ -243,7 +243,7 @@ func TestListSeenOfNoPullRequestSendsOneEmptyCompletePart(t *testing.T) {
 
 // TestListSeenSendsWritePathOfEachPullRequest lists a pull request of octo/app and one
 // from a fork the token may not read: the first has its branch as write_path, the second
-// none, and the listing is complete.
+// none, each has its base branch as base_ref, and the listing is complete.
 func TestListSeenSendsWritePathOfEachPullRequest(t *testing.T) {
 	fork := seenPullJSON(2, "Two")
 	fork["headRepository"] = nil
@@ -264,6 +264,9 @@ func TestListSeenSendsWritePathOfEachPullRequest(t *testing.T) {
 	}
 	if got := []string{parts[0].Changes[0].WritePath, parts[0].Changes[1].WritePath}; !slices.Equal(got, []string{"topic-1", ""}) {
 		t.Errorf("write_path %q", got)
+	}
+	if got := []string{parts[0].Changes[0].BaseRef, parts[0].Changes[1].BaseRef}; !slices.Equal(got, []string{"main", "main"}) {
+		t.Errorf("base_ref %q", got)
 	}
 }
 
@@ -391,6 +394,56 @@ func TestSeenPullSendsTheHeadBranchAsWritePathInTheSameRepository(t *testing.T) 
 				t.Errorf("write_path %q, fork %v; want %q, %v", got.Change.WritePath, got.Fork, c.want, c.fork)
 			}
 			body, _ := json.Marshal(contracts.ChangesSeen{Version: contracts.Version, Time: "2026-12-08T09:00:00Z", CollectionRef: "7", Changes: []contracts.SeenChange{got.Change}})
+			doc, _ := jsonschema.UnmarshalJSON(strings.NewReader(string(body)))
+			if err := schema.Validate(doc); err != nil {
+				t.Errorf("the body breaks the schema: %v", err)
+			}
+		})
+	}
+}
+
+// TestSeenPullSendsTheBaseBranchAsBaseRef sends the branch that the pull request targets
+// as base_ref, from a fork too, when the branch fits the contract, and leaves it out,
+// never cut, when it does not. write_path is sent either way. Each body sent fits the
+// schema of POST /v1/changes-seen.
+func TestSeenPullSendsTheBaseBranchAsBaseRef(t *testing.T) {
+	schema, err := contracts.CompileClosed("changes-seen.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("b", 255)
+	for _, c := range []struct {
+		name, base, want, writePath string
+		head                        string
+	}{
+		{name: "main", base: "main", want: "main", writePath: "topic-5"},
+		{name: "a branch with a slash", base: "release/2", want: "release/2", writePath: "topic-5"},
+		{name: "255 characters", base: long, want: long, writePath: "topic-5"},
+		{name: "joiner U+200D", base: "a\u200db", want: "a\u200db", writePath: "topic-5"},
+		{name: "from a fork", base: "main", want: "main", head: "9"},
+		{name: "256 characters", base: long + "b", writePath: "topic-5"},
+		{name: "format character U+200B", base: "a\u200bb", writePath: "topic-5"},
+		{name: "control character U+0085", base: "a\u0085b", writePath: "topic-5"},
+		{name: "line separator U+2028", base: "a\u2028b", writePath: "topic-5"},
+		{name: "line feed", base: "release\n2", writePath: "topic-5"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := seenPullJSON(5, "Five")
+			p["baseRefName"] = c.base
+			if c.head != "" {
+				p["headRepository"] = map[string]any{"fullDatabaseId": c.head}
+			}
+			got, err := seenOn(t, &fakeSeenAPI{pulls: []map[string]any{p}}, time.Now()).SeenPull(context.Background(), 7, 5, "qory")
+			if err != nil || got.Skip != "" {
+				t.Fatalf("err %v, skip %q", err, got.Skip)
+			}
+			if got.Change.BaseRef != c.want || got.Change.WritePath != c.writePath || got.Pull.BaseRef != c.base {
+				t.Errorf("base_ref %q, write_path %q, base %q; want %q, %q, %q", got.Change.BaseRef, got.Change.WritePath, got.Pull.BaseRef, c.want, c.writePath, c.base)
+			}
+			body, _ := json.Marshal(contracts.ChangesSeen{Version: contracts.Version, Time: "2026-12-08T09:00:00Z", CollectionRef: "7", Changes: []contracts.SeenChange{got.Change}})
+			if strings.Contains(string(body), `"base_ref"`) != (c.want != "") {
+				t.Errorf("body %s", body)
+			}
 			doc, _ := jsonschema.UnmarshalJSON(strings.NewReader(string(body)))
 			if err := schema.Validate(doc); err != nil {
 				t.Errorf("the body breaks the schema: %v", err)

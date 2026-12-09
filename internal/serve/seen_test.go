@@ -41,8 +41,8 @@ func (w *wired) changesSeen(t *testing.T) []contracts.ChangesSeen {
 
 // TestAPersonsPullRequestOpenedIsSentAndWatched delivers opened for dana's pull request
 // in a linked repository: changes seen has it, with its closing issue, the address in
-// its text, its branch and its commit subjects newest first, and its branch as
-// write_path; the record watches it with
+// its text, its branch and its commit subjects newest first, its branch as write_path
+// and main as base_ref; the record watches it with
 // no change_request_id, and its conflict is sent under change_ref, not under a
 // change_request_id, and it is handed over, since it is no draft.
 func TestAPersonsPullRequestOpenedIsSentAndWatched(t *testing.T) {
@@ -61,7 +61,7 @@ func TestAPersonsPullRequestOpenedIsSentAndWatched(t *testing.T) {
 		Ref: "#3", URL: "https://github.com/acme/widgets/pull/3", ChangeKind: "pull-request", Title: "Delivery date on the order page",
 		Links: []string{"https://github.com/acme/widgets/issues/12"}, URLs: []string{"https://tracker.example.com/browse/SHOP-12"},
 		Texts:     []string{"shop-12-delivery-date", "Add a test for the delivery date", "Show the delivery date on the order page"},
-		WritePath: "shop-12-delivery-date",
+		WritePath: "shop-12-delivery-date", BaseRef: "main",
 	}
 	if got, _ := json.Marshal(seen[0].Changes[0]); string(got) != string(must(json.Marshal(want))) {
 		t.Errorf("change\n got %s\nwant %s", got, must(json.Marshal(want)))
@@ -88,7 +88,8 @@ func TestAPersonsPullRequestOpenedIsSentAndWatched(t *testing.T) {
 
 // TestAPersonsPullRequestFromAForkHasNoWritePath delivers opened for dana's pull request
 // from a fork, whose branch has the same name as a branch of the repository: changes
-// seen has it with no write_path, and the record watches it with no head branch.
+// seen has it with no write_path and with main as base_ref, and the record watches it
+// with no head branch.
 func TestAPersonsPullRequestFromAForkHasNoWritePath(t *testing.T) {
 	w := newWatchWired(t)
 	linkCollection(w.st, widgetsRef)
@@ -100,7 +101,7 @@ func TestAPersonsPullRequestFromAForkHasNoWritePath(t *testing.T) {
 	w.fake(func(f *watchFake) { f.tips["main"] = sha(6) })
 	w.deliverDone(t, "pull_request", guidOf(1), pullEvent("opened", 3))
 	seen := w.changesSeen(t)
-	if len(seen) != 1 || len(seen[0].Changes) != 1 || seen[0].Changes[0].WritePath != "" || seen[0].Changes[0].Texts[0] != "shop-12-delivery-date" {
+	if len(seen) != 1 || len(seen[0].Changes) != 1 || seen[0].Changes[0].WritePath != "" || seen[0].Changes[0].BaseRef != "main" || seen[0].Changes[0].Texts[0] != "shop-12-delivery-date" {
 		t.Fatalf("changes seen %+v", seen)
 	}
 	if d := watchedDraftOf(t, w.st, widgetsRef, 3); d.byRun() || d.HeadBranch != "" || d.BaseBranch != "main" {
@@ -221,7 +222,7 @@ func TestACommentOnAPersonsPullRequestIsSent(t *testing.T) {
 
 // TestTheRoundListsTheOpenPullRequestsAndWatchesPeoples has the round list acme/widgets's
 // open pull requests: a watched one a change_request entry opened, and dana's. Changes
-// seen has both in one complete part; dana's is watched from then on, read from the
+// seen has both in one complete part, each with main as base_ref; dana's is watched from then on, read from the
 // listing with no read of the pull request alone, its comments read as the other's are,
 // and its conflict is sent under change_ref. A merge of dana's pull request, which the next
 // listing leaves out, is read alone and sends change.accepted.
@@ -234,7 +235,7 @@ func TestTheRoundListsTheOpenPullRequestsAndWatchesPeoples(t *testing.T) {
 	w.gh.mu.Unlock()
 	roundAt(p, clock, 0)
 	seen := w.changesSeen(t)
-	if len(seen) != 1 || seen[0].Listing == nil || !seen[0].Listing.Complete || seen[0].Listing.Part != 1 || len(seen[0].Changes) != 2 || seen[0].Changes[1].Ref != "#3" {
+	if len(seen) != 1 || seen[0].Listing == nil || !seen[0].Listing.Complete || seen[0].Listing.Part != 1 || len(seen[0].Changes) != 2 || seen[0].Changes[1].Ref != "#3" || seen[0].Changes[0].BaseRef != "main" || seen[0].Changes[1].BaseRef != "main" {
 		t.Fatalf("changes seen %+v", seen)
 	}
 	if d := watchedDraftOf(t, w.st, widgetsRef, 3); d.byRun() {
@@ -399,6 +400,30 @@ func TestEachActionThatChangesAPullRequestSendsIt(t *testing.T) {
 	}
 	if d := watchedDraftOf(t, w.st, widgetsRef, 3); d.HeadSHA != sha(31) {
 		t.Errorf("the record %+v", d)
+	}
+}
+
+// TestABaseEditSendsThePullRequestWithTheNewBaseRef delivers opened for dana's pull
+// request, then edited once a person moved its base from main to release/2: changes seen
+// has it again, with release/2 as base_ref.
+func TestABaseEditSendsThePullRequestWithTheNewBaseRef(t *testing.T) {
+	w := newWatchWired(t)
+	linkCollection(w.st, widgetsRef)
+	w.gh.mu.Lock()
+	w.gh.pulls = append(w.gh.pulls, personPull())
+	w.gh.mu.Unlock()
+	w.fake(func(f *watchFake) { f.tips["main"], f.tips["release/2"] = sha(6), sha(8) })
+	w.deliverDone(t, "pull_request", guidOf(1), pullEvent("opened", 3))
+	w.setPull(3, func(p *ghPullRec) { p.base = "release/2" })
+	edited := pullEvent("edited", 3)
+	edited["changes"] = map[string]any{"base": map[string]any{"ref": map[string]any{"from": "main"}}}
+	w.deliverDone(t, "pull_request", guidOf(2), edited)
+	var bases []string
+	for _, c := range w.changesSeen(t) {
+		bases = append(bases, c.Changes[0].BaseRef)
+	}
+	if want := []string{"main", "release/2"}; !slices.Equal(bases, want) {
+		t.Errorf("base_ref %q, want %q", bases, want)
 	}
 }
 
