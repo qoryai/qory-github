@@ -404,8 +404,8 @@ func TestSeenPullSendsTheHeadBranchAsWritePathInTheSameRepository(t *testing.T) 
 
 // TestSeenPullSendsTheBaseBranchAsBaseRef sends the branch that the pull request targets
 // as base_ref, from a fork too, when the branch fits the contract, and leaves it out,
-// never cut, when it does not. write_path is sent either way. Each body sent fits the
-// schema of POST /v1/changes-seen.
+// never cut, when it does not, with write_path too, so no run writes to the pull request.
+// Each body sent fits the schema of POST /v1/changes-seen.
 func TestSeenPullSendsTheBaseBranchAsBaseRef(t *testing.T) {
 	schema, err := contracts.CompileClosed("changes-seen.schema.json")
 	if err != nil {
@@ -422,12 +422,12 @@ func TestSeenPullSendsTheBaseBranchAsBaseRef(t *testing.T) {
 		{name: "joiner U+200D", base: "a\u200db", want: "a\u200db", writePath: "topic-5"},
 		{name: "non-joiner U+200C", base: "a\u200cb", want: "a\u200cb", writePath: "topic-5"},
 		{name: "from a fork", base: "main", want: "main", head: "9"},
-		{name: "256 characters", base: long + "é", writePath: "topic-5"},
-		{name: "format character U+200B", base: "a\u200bb", writePath: "topic-5"},
-		{name: "control character U+0085", base: "a\u0085b", writePath: "topic-5"},
-		{name: "line separator U+2028", base: "a\u2028b", writePath: "topic-5"},
-		{name: "paragraph separator U+2029", base: "a\u2029b", writePath: "topic-5"},
-		{name: "line feed", base: "release\n2", writePath: "topic-5"},
+		{name: "256 characters", base: long + "é"},
+		{name: "format character U+200B", base: "a\u200bb"},
+		{name: "control character U+0085", base: "a\u0085b"},
+		{name: "line separator U+2028", base: "a\u2028b"},
+		{name: "paragraph separator U+2029", base: "a\u2029b"},
+		{name: "line feed", base: "release\n2"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := seenPullJSON(5, "Five")

@@ -427,6 +427,33 @@ func TestABaseEditSendsThePullRequestWithTheNewBaseRef(t *testing.T) {
 	}
 }
 
+// TestABaseThatBreaksTheRuleLeavesOutWritePath delivers opened for dana's pull request
+// into a branch of 256 characters: changes seen has it with neither base_ref nor
+// write_path. Once a person moves its base to main, edited sends both again.
+func TestABaseThatBreaksTheRuleLeavesOutWritePath(t *testing.T) {
+	w := newWatchWired(t)
+	linkCollection(w.st, widgetsRef)
+	long := strings.Repeat("b", 256)
+	p := personPull()
+	p.base = long
+	w.gh.mu.Lock()
+	w.gh.pulls = append(w.gh.pulls, p)
+	w.gh.mu.Unlock()
+	w.fake(func(f *watchFake) { f.tips["main"], f.tips[long] = sha(6), sha(8) })
+	w.deliverDone(t, "pull_request", guidOf(1), pullEvent("opened", 3))
+	w.setPull(3, func(p *ghPullRec) { p.base = "main" })
+	edited := pullEvent("edited", 3)
+	edited["changes"] = map[string]any{"base": map[string]any{"ref": map[string]any{"from": long}}}
+	w.deliverDone(t, "pull_request", guidOf(2), edited)
+	var got []string
+	for _, c := range w.changesSeen(t) {
+		got = append(got, c.Changes[0].BaseRef+" "+c.Changes[0].WritePath)
+	}
+	if want := []string{" ", "main shop-12-delivery-date"}; !slices.Equal(got, want) {
+		t.Errorf("base_ref and write_path %q, want %q", got, want)
+	}
+}
+
 // TestTheSameChangeInOneSecondIsSentOnce sends the body of a change once while its time
 // and data stay, again once they change, and again once Qory Apiary did not take it.
 func TestTheSameChangeInOneSecondIsSentOnce(t *testing.T) {

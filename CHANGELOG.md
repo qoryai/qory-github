@@ -26,7 +26,8 @@ change what the program does, and notes it under Upgrading.
 - `qory-github-server serve` sends `write_path` with each pull request in changes seen:
   its head branch, when the head branch is in the same repository. A pull request from a
   fork, or one whose head repository GitHub does not return to the App, has none. A
-  pull request whose target branch fits the contract also has it as `base_ref`. See
+  pull request whose target branch fits the contract also has it as `base_ref`; one
+  whose target branch does not has neither. See
   [Pull requests in Qory Apiary](README.md#pull-requests-in-qory-apiary).
 - `qory-github-server serve` sends `change.review_commented` for each comment and review
   on a pull request of a person that Qory Apiary took in changes seen, named by

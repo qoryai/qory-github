@@ -452,10 +452,13 @@ func seenPullOf(g gqlSeenPull, repository int64, slug string) (SeenPull, error) 
 	if badHead && skip == "" {
 		skip = "GitHub's answer has a head repository whose id is not one"
 	}
-	if !fork {
+	// A change with no base_ref reads as one into the default branch, so a pull request
+	// whose base branch the contract does not take gets no write_path either, and no run
+	// writes to it.
+	ch.BaseRef = branchRef(g.BaseRefName)
+	if !fork && ch.BaseRef != "" {
 		ch.WritePath = branchRef(g.HeadRefName)
 	}
-	ch.BaseRef = branchRef(g.BaseRefName)
 	byApp := slug != "" && g.Author != nil && g.Author.Typename == "Bot" &&
 		(strings.EqualFold(g.Author.Login, slug) || strings.EqualFold(g.Author.Login, slug+"[bot]"))
 	return SeenPull{Pull: pr, Change: ch, Skip: skip, Fork: fork, ByApp: byApp}, nil
