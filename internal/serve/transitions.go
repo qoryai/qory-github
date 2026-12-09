@@ -421,10 +421,10 @@ func newHead(at func(state, key, summary string) eventEntry, open []string, head
 // commentEvents is a change.review_commented event for each comment and review of the
 // pull request number of the repository ref, d, that serve read, oldest first, every
 // author's, bots' too, except those whose events Qory Apiary took already, see
-// [watchedDraft.Seen], and those made or submitted before [watchedDraft.CommentsFrom]. A review with a body sends the body; an approved or
-// changes_requested review with no body sends an empty text and its state in the
-// summary; any other review with no body, commented or dismissed, sends nothing. The
-// key is the comment's node_id. It changes nothing in d and sends no request.
+// [watchedDraft.Seen], and those made or submitted before [watchedDraft.CommentsFrom].
+// A review with a body sends the body; an approved or changes_requested review with no
+// body sends an empty text and its state in the summary; any other review with no body,
+// commented or dismissed, sends nothing. The key is the comment's node_id. It changes nothing in d and sends no request.
 func commentEvents(ref string, number int, d *watchedDraft, comments []github.CommentRead) []eventEntry {
 	comments = slices.Clone(comments)
 	slices.SortStableFunc(comments, func(a, b github.CommentRead) int { return a.At.Compare(b.At) })
@@ -560,11 +560,6 @@ func (o *outbox) applyWatch(ref string, reads watchReads) error {
 				if r.Behind != nil {
 					d.BehindAt = d.HeadSHA + "/" + w.base(base).Tip
 				}
-			}
-			// A person's pull request watched before serve kept CommentsFrom sends the
-			// comments made after the first periodic check that reads them all.
-			if !d.byRun() && d.CommentsFrom.IsZero() && r.AllComments && !reads.At.IsZero() {
-				d.CommentsFrom = reads.At
 			}
 			comments := commentEvents(ref, n, d, r.Comments)
 			events = append(events, comments...)
@@ -727,9 +722,9 @@ func watchRefused(o *outbox, log *slog.Logger) func(eventEntry, bool) {
 }
 
 // watchSubjectOf is the sender's subject hook: the newest change_request_id and target
-// of a watched pull request, see [watchedSubject], or for a person's pull request, one
-// first watched as a person's included, see [watchedDraft.Person], its change_ref, the
-// repository's collection and #number, as changes seen sent its ref.
+// of a watched pull request, see [watchedSubject], or for a person's pull request, see
+// [watchedDraft.Person], its change_ref, the repository's collection and #number, as
+// changes seen sent its ref.
 func watchSubjectOf(st *store.Store) func(string, int) (eventSubject, bool, error) {
 	return func(ref string, number int) (eventSubject, bool, error) {
 		id, target, ok, err := watchedSubject(st, ref, number)

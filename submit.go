@@ -353,11 +353,10 @@ func (p ghPull) body() string {
 // tok, an installation token of the App for the repository with the permission
 // pull_requests: write, each request paced by p, the installation's [Pacer], or a new
 // Pacer when p is nil. It looks for the pull request that the App's bot opened from
-// d.Branch of the repository, see [ghPull.isDraftOf], so it never reads a person's pull
-// request as the draft, nor writes to one,
-// into any base branch: by the number d.Number when it is above 0, which is a hint, and
-// by the head branch otherwise or when GitHub has no pull request with that number and
-// head. Of several open pull requests from the branch it takes the one with the highest
+// d.Branch of the repository into any base branch, see [ghPull.isDraftOf]: by the
+// number d.Number when it is above 0, which is a hint, and by the head branch otherwise
+// or when GitHub has no such pull request with that number. It never takes a person's
+// pull request as the draft, and never writes to one. Of several open pull requests from the branch it takes the one with the highest
 // number. A closed or merged pull request from the branch counts only when it has the
 // number d.Number: a pull request that a person finished is no pull request of the
 // branch, and the contract's "without previous.address, it makes the change at the

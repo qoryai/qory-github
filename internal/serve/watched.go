@@ -66,10 +66,9 @@ type watched struct {
 // whose event Qory Apiary had not taken, see [outbox.applyWatch]. Seen are the keys of
 // the comments whose events Qory Apiary took lately, each with when, so a comment read
 // twice is sent once. CommentsFrom is, for a person's pull request, when Qory Apiary
-// first took it in changes seen, see [watchSeen], or for one watched before serve kept
-// it, when the first periodic check after that began: a comment or a review made
-// before it is not sent. It is zero for a pull request a change_request entry opened,
-// whose comments are all sent.
+// first took it in changes seen, see [watchSeen]: a comment or a review made before it
+// is not sent. It is zero for a pull request a change_request entry opened, whose
+// comments are all sent.
 type watchedDraft struct {
 	ChangeRequestID string              `json:"change_request_id"`
 	Target          contracts.Target    `json:"target"`
@@ -103,8 +102,8 @@ type watchedBase struct {
 
 // byRun is whether a change_request entry opened or updated the pull request: its
 // events name the entry's change_request_id and target, and it has a
-// change.base_failed of its base. A person's pull request has neither, even once an
-// entry updates it, see [watchedDraft.Person].
+// change.base_failed of its base. A person's pull request has neither, see
+// [watchedDraft.Person].
 func (d *watchedDraft) byRun() bool { return d.ChangeRequestID != "" && !d.Person }
 
 // unmoved is whether the person's pull request d, read open as pr into a base whose
@@ -593,7 +592,10 @@ func watchSeen(st *store.Store, now time.Time, ref string, installation int64, p
 			if p.ByApp || w.Drafts[n] != nil || p.Pull.State != "open" {
 				continue
 			}
-			d := &watchedDraft{Installation: installation, BaseBranch: p.Pull.BaseRef, HeadSHA: p.Pull.HeadSHA, Person: true, CommentsSince: now, CommentsFrom: now}
+			d := &watchedDraft{Installation: installation, BaseBranch: p.Pull.BaseRef, HeadSHA: p.Pull.HeadSHA, Person: true}
+			// GitHub's times are whole seconds.
+			d.CommentsFrom = now.UTC().Truncate(time.Second)
+			d.CommentsSince = d.CommentsFrom
 			if !p.Fork {
 				d.HeadBranch = p.Pull.HeadRef
 			}

@@ -425,7 +425,7 @@ For each entry, the adapter:
   whatever its state, when it is from the entry's branch in that repository and the
   App's bot opened it. Otherwise, it lists the open pull requests from the head branch
   of the entry in that repository, and takes the one with the highest number that the
-  App's bot opened. A person's pull request is never used and never changed. It never looks by the base branch: a pull request from a fork is not
+  App's bot opened. It never looks by the base branch: a pull request from a fork is not
   that pull request, and a pull request into another base branch is. A closed or merged
   pull request found only by the branch is not used: an entry with no `previous.address`,
   or with one that is unusable or gone, makes the change at the target, so a branch with
@@ -435,7 +435,8 @@ For each entry, the adapter:
   a commit that the base branch lacks, then submit again." If GitHub refuses it because
   another pull request from the branch into the base branch is open (422), such as a
   person's, the entry gets the reason `refused` and the detail "Another pull request is
-  open on branch qory/x. Close it, then submit again.", with the entry's branch.
+  open on branch qory/x. Close it, then submit again." The pull request of an App
+  renamed since serve started is updated, not refused.
 - Opens a pull request from the branch into the entry's `base_branch` when it finds none,
   as a draft when `draft` is `true` or the data has no `draft`. If GitHub refuses the
   draft because the repository cannot have draft pull requests (422 "Draft pull requests

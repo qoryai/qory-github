@@ -266,7 +266,7 @@ func TestTheRoundListsTheOpenPullRequestsAndWatchesPeoples(t *testing.T) {
 }
 
 // TestWatchSeenAddsOnlyAPersonsPullRequestNotWatched adds dana's open pull request, from
-// a fork with no head branch, and leaves out the App's, a closed one, and one the record
+// a fork with no head branch and its comments start at the second, and leaves out the App's, a closed one, and one the record
 // watches as a change_request entry's.
 func TestWatchSeenAddsOnlyAPersonsPullRequestNotWatched(t *testing.T) {
 	w := newWatchWired(t)
@@ -277,12 +277,13 @@ func TestWatchSeenAddsOnlyAPersonsPullRequestNotWatched(t *testing.T) {
 		{Pull: github.PullRead{Number: 3, State: "open", HeadSHA: sha(7), HeadRef: "topic", BaseRef: "main"}, ByApp: true},
 		{Pull: github.PullRead{Number: 4, State: "closed", HeadSHA: sha(8), HeadRef: "topic", BaseRef: "main"}},
 	}
-	added, err := watchSeen(w.st, time.Now(), widgetsRef, 42, pulls)
+	at := time.Date(2026, 12, 8, 9, 0, 0, 500_000_000, time.UTC)
+	added, err := watchSeen(w.st, at, widgetsRef, 42, pulls)
 	if err != nil || !slices.Equal(added, []int{2}) {
 		t.Fatalf("added %v, %v", added, err)
 	}
 	rec, _ := loadWatched(w.st, widgetsRef)
-	if d := rec.Drafts[2]; d.byRun() || d.HeadBranch != "" || d.HeadSHA != sha(6) || d.Installation != 42 || !rec.Drafts[1].byRun() || len(rec.Drafts) != 2 {
+	if d := rec.Drafts[2]; d.byRun() || d.HeadBranch != "" || d.HeadSHA != sha(6) || d.Installation != 42 || !d.CommentsFrom.Equal(at.Truncate(time.Second)) || !rec.Drafts[1].byRun() || len(rec.Drafts) != 2 {
 		t.Errorf("the record %+v", rec.Drafts)
 	}
 	if !watchedSha(w.st, widgetsRef, sha(6)) {
@@ -569,39 +570,4 @@ func TestTheRoundSendsTheCommentsOfAPersonsPullRequest(t *testing.T) {
 	}
 	roundAt(p, clock, 2*time.Hour)
 	w.eventsSent(t, 2)
-}
-
-// TestAPersonsPullRequestWatchedWithNoCommentsStartSendsOnlyNewComments has dana's pull
-// request watched with no comments start, as before serve kept one: the first round
-// reads its comments and sends none made before the round began; a comment made after
-// is sent by the next round.
-func TestAPersonsPullRequestWatchedWithNoCommentsStartSendsOnlyNewComments(t *testing.T) {
-	w, p, clock := sweeping(t)
-	pull := personPull()
-	pull.mergeable, pull.draft = isTrue, true
-	setGitHub(w.gh, func(f *fakeGitHub) {
-		f.pulls = append(f.pulls, pull)
-		f.tips["main"] = sha(6)
-		f.pullComments["issues/3/comments"] = []map[string]any{issueCommentOn(3, "IC_6", pullStart.Add(-48*time.Hour))}
-	})
-	if _, err := watchSeen(w.st, pullStart.Add(-72*time.Hour), widgetsRef, 42, []github.SeenPull{{Pull: github.PullRead{Number: 3, State: "open", HeadSHA: sha(30), HeadRef: "shop-12-delivery-date", BaseRef: "main"}}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := updateWatched(w.st, widgetsRef, pullStart.Add(-72*time.Hour), func(r *watched) error {
-		r.Drafts[3].CommentsFrom, r.Drafts[3].CommentsSince = time.Time{}, time.Time{}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	roundAt(p, clock, 0)
-	if d := watchedDraftOf(t, w.st, widgetsRef, 3); !d.CommentsFrom.Equal(pullStart) || len(w.workItemEvents(t)) != 0 {
-		t.Fatalf("the record %+v, %d events", d, len(w.workItemEvents(t)))
-	}
-	setGitHub(w.gh, func(f *fakeGitHub) {
-		f.pullComments["issues/3/comments"] = append(f.pullComments["issues/3/comments"], issueCommentOn(3, "IC_7", pullStart.Add(30*time.Minute)))
-	})
-	roundAt(p, clock, time.Hour)
-	if got := w.eventsSent(t, 1); got[0].Key != "IC_7" {
-		t.Errorf("the comment sent %+v", got[0])
-	}
 }
