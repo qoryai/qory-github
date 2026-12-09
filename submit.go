@@ -358,11 +358,12 @@ func (p ghPull) body() string {
 // d.Branch of the repository into any base branch, see [ghPull.isDraftOf]: by the
 // number d.Number when it is above 0, which is a hint, and by the head branch otherwise
 // or when GitHub has no such pull request with that number. It never takes a person's
-// pull request as the draft, and never writes to one. Of several open pull requests from the branch it takes the one with the highest
-// number. A closed or merged pull request from the branch counts only when it has the
-// number d.Number: a pull request that a person finished is no pull request of the
-// branch, and the contract's "without previous.address, it makes the change at the
-// target" opens a new one. It never changes the base branch of a pull request.
+// pull request as the draft, and never writes to one. Of several open pull requests
+// from the branch it takes the one with the highest number. A closed or merged pull
+// request from the branch counts only when it has the number d.Number: a pull request
+// that a person finished is no pull request of the branch, and the contract's "without
+// previous.address, it makes the change at the target" opens a new one. It never
+// changes the base branch of a pull request.
 //
 //   - None found: it opens a pull request, a draft when d.AsDraft, from d.Branch into
 //     d.Base, with d.Title and the description [markedDescription] writes for no earlier
@@ -386,14 +387,14 @@ func (p ghPull) body() string {
 // [MaxDraftTitle], is refused as too_long before any request, and so is a description
 // that the update would make longer than [MaxPullBody]. Every error that a retry cannot
 // change is a [*SubmitRefused] with its reason: a 404 or a 403 that is no rate limit,
-// not_permitted; a permanent redirect, target_gone; a 422 for a text too long, too_long;
-// a 400, a 422 for a head or base branch that does not exist, any other 422, and any
-// other 4xx status that is no 401, 403, 404, 408 or 429, refused. Each carries GitHub's
-// status and message, see [SubmitRefused.Detail]. A GraphQL error of a change of state is
-// mapped as [Client.moveDraft] says. Every other error may pass, as a 5xx, a
-// timeout or a 401, and the call can be made again; a 422 that says a pull request exists
-// already is among them, unless another's is open, since the next call finds the App's.
-// No error contains the token, the title or the description.
+// not_permitted; a permanent redirect, target_gone; a 422 for a text too long,
+// too_long; a 400, a 422 for a head or base branch that does not exist, any other 422,
+// and any other 4xx status that is no 401, 403, 404, 408 or 429, refused. Each carries
+// GitHub's status and message, see [SubmitRefused.Detail]. A GraphQL error of a change
+// of state is mapped as [Client.moveDraft] says. Every other error may pass, as a 5xx,
+// a timeout or a 401, and the call can be made again; a 422 that says a pull request
+// exists already is among them, unless another's is open, since the next call finds the
+// App's. No error contains the token, the title or the description.
 func (c Client) SubmitDraft(ctx context.Context, p *Pacer, tok string, d Draft) (DraftResult, error) {
 	repo := d.Repository
 	if !ownerShape.MatchString(repo.Owner) || !nameShape.MatchString(repo.Name) || repo.Name == "." || repo.Name == ".." {

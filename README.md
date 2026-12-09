@@ -443,15 +443,15 @@ For each entry, the adapter:
   person's, the entry gets the reason `refused` and the detail "Another pull request is
   open on branch qory/x. Close it, then submit again." The pull request of an App
   renamed since serve started is updated, not refused.
-- Opens a pull request from the branch into the entry's `base_branch` when it finds none,
-  as a draft when `handed_over` is `false`, and ready for review when it is `true`. If
-  GitHub refuses the draft because the repository cannot have draft pull requests (422
-  "Draft pull requests are not supported in this repository.", as for a private
-  repository on GitHub Free or GitHub Pro), it opens a ready pull request with the same
-  title and text, and reports
-  the state `open` with the action `created`. It never changes the base branch of an
-  existing pull request, so a later entry with another `base_branch` edits the same pull
-  request and leaves its base as the person set it.
+- Opens a pull request from the branch into the entry's `base_branch` when it finds
+  none, as a draft when `handed_over` is `false`, and ready for review when it is
+  `true`. If GitHub refuses the draft because the repository cannot have draft pull
+  requests (422 "Draft pull requests are not supported in this repository.", as for a
+  private repository on GitHub Free or GitHub Pro), it opens a ready pull request with
+  the same title and text, and reports the state `open` with the action `created`. It
+  never changes the base branch of an existing pull request, so a later entry with
+  another `base_branch` edits the same pull request and leaves its base as the person
+  set it.
 - Changes nothing in a pull request at `previous.address` that is closed or merged, and
   reports its state (`closed` or `merged`) with the action `kept`.
 - Changes an open or draft pull request only where something differs, and reports

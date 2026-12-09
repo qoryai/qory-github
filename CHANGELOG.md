@@ -367,21 +367,21 @@ change what the program does, and notes it under Upgrading.
   `created`. Any other 422 is handled as before. Before, the entry got a failure report
   with the reason `refused`, and the repository got no pull request.
 - A `change_request` entry's `handed_over` decides whether its pull request is a draft,
-  and `data.draft` is no longer read. `qory-github-server serve` opens the pull request as
-  a draft when `handed_over` is `false`, or a ready one where the repository cannot have
-  drafts, and ready for review when it is `true`. An update of the App's pull request
-  also marks a draft ready for review when `handed_over` is `true`, and turns a ready
-  pull request into a draft when it is `false`, with GitHub's GraphQL mutations `markPullRequestReadyForReview` and `convertPullRequestToDraft`. Where the
-  repository cannot have drafts, the pull request stays ready, and the action is `kept`
-  when nothing else changed. The reply's action is `updated` when the state, the title
-  or the description changed, and `kept` when nothing changed. An entry without
-  `handed_over`, or with a value that is not `true` or `false`, is reported as `refused`
-  before any request to GitHub, with a `detail` that starts with the fix. `draft` in
-  `data` is a member that the adapter does not define: it is ignored, and a
-  `must_understand` that lists `/data/draft` is reported as `refused`. Before, the
-  adapter opened a draft when `data.draft` was `true` or missing, refused a `data.draft`
-  that was not `true` or `false`, and never changed whether an existing pull request was
-  a draft.
+  and `data.draft` is no longer read. `qory-github-server serve` opens the pull request
+  as a draft when `handed_over` is `false`, or a ready one where the repository cannot
+  have drafts, and ready for review when it is `true`. An update of the App's pull
+  request also marks a draft ready for review when `handed_over` is `true`, and turns a
+  ready pull request into a draft when it is `false`, with GitHub's GraphQL mutations
+  `markPullRequestReadyForReview` and `convertPullRequestToDraft`. Where the repository
+  cannot have drafts, the pull request stays ready. The reply's action is `updated` when
+  the state, the title or the description changed, and `kept` when nothing changed. An
+  entry without `handed_over`, or with a value that is not `true` or `false`, is
+  reported as `refused` before any request to GitHub, with a `detail` that starts with
+  the fix. `draft` in `data` is a member that the adapter does not define: it is
+  ignored, and a `must_understand` that lists `/data/draft` is reported as `refused`.
+  Before, the adapter opened a draft when `data.draft` was `true` or missing, refused a
+  `data.draft` that was not `true` or `false`, and never changed whether an existing
+  pull request was a draft.
 
 ### Upgrading
 
