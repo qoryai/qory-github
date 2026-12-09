@@ -411,7 +411,7 @@ func TestSeenPullSendsTheBaseBranchAsBaseRef(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	long := strings.Repeat("b", 255)
+	long := strings.Repeat("é", 255)
 	for _, c := range []struct {
 		name, base, want, writePath string
 		head                        string
@@ -420,11 +420,13 @@ func TestSeenPullSendsTheBaseBranchAsBaseRef(t *testing.T) {
 		{name: "a branch with a slash", base: "release/2", want: "release/2", writePath: "topic-5"},
 		{name: "255 characters", base: long, want: long, writePath: "topic-5"},
 		{name: "joiner U+200D", base: "a\u200db", want: "a\u200db", writePath: "topic-5"},
+		{name: "non-joiner U+200C", base: "a\u200cb", want: "a\u200cb", writePath: "topic-5"},
 		{name: "from a fork", base: "main", want: "main", head: "9"},
-		{name: "256 characters", base: long + "b", writePath: "topic-5"},
+		{name: "256 characters", base: long + "é", writePath: "topic-5"},
 		{name: "format character U+200B", base: "a\u200bb", writePath: "topic-5"},
 		{name: "control character U+0085", base: "a\u0085b", writePath: "topic-5"},
 		{name: "line separator U+2028", base: "a\u2028b", writePath: "topic-5"},
+		{name: "paragraph separator U+2029", base: "a\u2029b", writePath: "topic-5"},
 		{name: "line feed", base: "release\n2", writePath: "topic-5"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

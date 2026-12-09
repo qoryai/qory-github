@@ -222,9 +222,9 @@ func TestACommentOnAPersonsPullRequestIsSent(t *testing.T) {
 
 // TestTheRoundListsTheOpenPullRequestsAndWatchesPeoples has the round list acme/widgets's
 // open pull requests: a watched one a change_request entry opened, and dana's. Changes
-// seen has both in one complete part, each with main as base_ref; dana's is watched from then on, read from the
-// listing with no read of the pull request alone, its comments read as the other's are,
-// and its conflict is sent under change_ref. A merge of dana's pull request, which the next
+// seen has both in one complete part, each with main as base_ref; dana's is watched
+// from then on, read from the listing with no read of the pull request alone, its
+// comments read as the other's are, and its conflict is sent under change_ref. A merge of dana's pull request, which the next
 // listing leaves out, is read alone and sends change.accepted.
 func TestTheRoundListsTheOpenPullRequestsAndWatchesPeoples(t *testing.T) {
 	w, p, clock := sweeping(t)

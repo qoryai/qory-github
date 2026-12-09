@@ -453,20 +453,19 @@ func seenPullOf(g gqlSeenPull, repository int64, slug string) (SeenPull, error) 
 		skip = "GitHub's answer has a head repository whose id is not one"
 	}
 	if !fork {
-		ch.WritePath = writePath(g.HeadRefName)
+		ch.WritePath = branchRef(g.HeadRefName)
 	}
-	ch.BaseRef = writePath(g.BaseRefName)
+	ch.BaseRef = branchRef(g.BaseRefName)
 	byApp := slug != "" && g.Author != nil && g.Author.Typename == "Bot" &&
 		(strings.EqualFold(g.Author.Login, slug) || strings.EqualFold(g.Author.Login, slug+"[bot]"))
 	return SeenPull{Pull: pr, Change: ch, Skip: skip, Fork: fork, ByApp: byApp}, nil
 }
 
-// writePath is the head branch as the write_path of a change, where a run writes to
-// the pull request, or the base branch as its base_ref, the branch that the pull request
-// targets: the branch when the contract's $defs.write_path takes it, empty when it is
-// longer than the contract's limit or has a character that [LineStopped] stops. The
-// branch is never cut, since a cut name is another branch.
-func writePath(branch string) string {
+// branchRef is branch as a write_path or base_ref of a change: the branch when the
+// contract's $defs.write_path takes it, empty when it is longer than the limit or has a
+// character that [LineStopped] stops. It never cuts a branch, since a cut name is
+// another branch.
+func branchRef(branch string) string {
 	if branch == "" || !utf8.ValidString(branch) || tooLong(branch, contractLimits().seen.writePath) || strings.ContainsFunc(branch, LineStopped) {
 		return ""
 	}
