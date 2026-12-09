@@ -103,7 +103,7 @@ func changeOf(id, title, text string, t crTarget) contracts.Change {
 	}
 	if t.draft != nil && t.draft.Number > 0 {
 		n := strconv.FormatInt(t.draft.Number, 10)
-		ch.Previous = &contracts.ChangePrevious{Address: &contracts.ChangeAddress{URL: "https://" + t.system + "/" + t.path + "/pull/" + n, Ref: n}}
+		ch.Previous = &contracts.ChangePrevious{Address: &contracts.ChangeAddress{URL: "https://" + t.system + "/" + t.path + "/pull/" + n, Ref: "#" + n}}
 	}
 	return ch
 }
@@ -176,12 +176,13 @@ type gotDraft struct {
 	URL, Title, State, Action string
 }
 
-// draftsReplied are the drafts of the replies, by the path of the target's address.
+// draftsReplied are the drafts of the replies, by the path of the target's address. A
+// reply whose address's ref is not "#" and the draft's number has none.
 func (f *fakeApiary) draftsReplied() map[string]*gotDraft {
 	out := map[string]*gotDraft{}
 	for _, r := range f.replies() {
 		d := replyData(r).Draft
-		if d == nil || r.Address == nil {
+		if d == nil || r.Address == nil || r.Address.Ref != "#"+strconv.FormatInt(d.Number, 10) {
 			out[r.Target.Address.Path] = nil
 			continue
 		}
@@ -296,8 +297,8 @@ func TestAChangeRequestOfTheKindPullRequestOpensOneDraftAndRepliesWithItsAddress
 	if d := w.apiary.draftsReplied()["acme/widgets"]; d == nil || *d != wantDraft {
 		t.Errorf("the draft is %+v, want %+v", d, wantDraft)
 	}
-	if a := replies[0].Address; a == nil || a.Ref != "1" {
-		t.Errorf("the address is %+v, want the ref 1", a)
+	if a := replies[0].Address; a == nil || a.Ref != "#1" {
+		t.Errorf("the address is %+v, want the ref #1", a)
 	}
 	// The contract needs the address's host to equal the target's system. The stand-in
 	// answers html_url on github.com while its system is the loopback host, so the
@@ -742,12 +743,12 @@ func TestWithNoUsableAddressOnlyAnOpenPullRequestFromTheBranchIsUpdated(t *testi
 		{"no address, a previous with a title alone, a merged one", []*ghPullRec{pull(4, true, true)}, noRef, []string{"LIST", "POST "}, 5, "created", "draft"},
 		{"no address, a closed one and an open one", []*ghPullRec{pull(4, true, false), pull(2, false, false)}, nil, []string{"LIST", "GET /2", "PATCH /2"}, 2, "updated", "draft"},
 		{"no address, an open one", []*ghPullRec{pull(3, false, false)}, nil, []string{"LIST", "GET /3", "PATCH /3"}, 3, "updated", "draft"},
-		{"an address 0, a merged one", []*ghPullRec{pull(4, true, true)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "0") }, []string{"LIST", "POST "}, 5, "created", "draft"},
+		{"an address 0, a merged one", []*ghPullRec{pull(4, true, true)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "#0") }, []string{"LIST", "POST "}, 5, "created", "draft"},
 		{"an address that is no number, a closed one", []*ghPullRec{pull(4, true, false)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "seven") }, []string{"LIST", "POST "}, 5, "created", "draft"},
-		{"a gone address 9, a merged one", []*ghPullRec{pull(4, true, true)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "9") }, []string{"GET /9", "LIST", "POST "}, 5, "created", "draft"},
-		{"a gone address 9, a closed one and an open one", []*ghPullRec{pull(4, true, false), pull(2, false, false)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "9") }, []string{"GET /9", "LIST", "GET /2", "PATCH /2"}, 2, "updated", "draft"},
-		{"an address 4 that is merged", []*ghPullRec{pull(4, true, true)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "4") }, []string{"GET /4"}, 4, "kept", "merged"},
-		{"an address 4 that is closed, an open one on the branch", []*ghPullRec{pull(4, true, false), pull(6, false, false)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "4") }, []string{"GET /4"}, 4, "kept", "closed"},
+		{"a gone address 9, a merged one", []*ghPullRec{pull(4, true, true)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "#9") }, []string{"GET /9", "LIST", "POST "}, 5, "created", "draft"},
+		{"a gone address 9, a closed one and an open one", []*ghPullRec{pull(4, true, false), pull(2, false, false)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "#9") }, []string{"GET /9", "LIST", "GET /2", "PATCH /2"}, 2, "updated", "draft"},
+		{"an address 4 that is merged", []*ghPullRec{pull(4, true, true)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "#4") }, []string{"GET /4"}, 4, "kept", "merged"},
+		{"an address 4 that is closed, an open one on the branch", []*ghPullRec{pull(4, true, false), pull(6, false, false)}, func(ch contracts.Change) contracts.Change { return withAddress(ch, "#4") }, []string{"GET /4"}, 4, "kept", "closed"},
 	} {
 		w := newChangeWired(t)
 		setGitHub(w.gh, func(f *fakeGitHub) { f.pulls = tc.pulls })
@@ -804,6 +805,62 @@ func TestWithNoAddressANewPullRequestThatGitHubRefusesForNoCommitsIsReported(t *
 	}
 }
 
+// TestWithNoAddressAClosedOrMergedPullRequestGetsANewOne: an entry of the change
+// request B with no previous address, for a branch whose only pull request, 4, is
+// closed or merged and watched for the change request A, opens a new pull request from
+// the same branch, and the reply has the action created and the new number as its
+// address's ref. The record keeps 4 under A and watches 5 under B, and an event of 4 is
+// sent with A.
+func TestWithNoAddressAClosedOrMergedPullRequestGetsANewOne(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		w := newWatchWired(t)
+		setGitHub(w.gh, func(f *fakeGitHub) {
+			f.pulls = []*ghPullRec{{repo: "acme/widgets", head: testBranch, base: "main", number: 4, title: "Four", closed: true, merged: merged}}
+		})
+		first := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft))
+		data, err := github.ParsePullRequestData(first.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := watchDraft(w.st, w.adapter.clock(), first, 42, data, github.DraftResult{Number: 4, State: github.DraftStateClosed, HeadSHA: sha(4)}); err != nil {
+			t.Fatal(err)
+		}
+		w.apiary.add(changeOf(testChangeID2, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft)))
+		w.stepOK(t)
+		pulls := w.gh.pullRequests("acme/widgets")
+		if len(pulls) != 2 || pulls[1].number != 5 || pulls[1].head != testBranch || pulls[1].closed {
+			t.Errorf("merged %t: pull requests %+v", merged, pulls)
+		}
+		replies := w.apiary.replies()
+		if len(replies) != 1 || replies[0].Action != "created" || replies[0].Address == nil || replies[0].Address.Ref != "#5" {
+			t.Errorf("merged %t: replies %+v", merged, replies)
+		}
+		if d := watchedDraftOf(t, w.st, widgetsRef, 4); d == nil || d.ChangeRequestID != testChangeID {
+			t.Errorf("merged %t: the record of 4 is %+v", merged, d)
+		}
+		if d := watchedDraftOf(t, w.st, widgetsRef, 5); d == nil || d.ChangeRequestID != testChangeID2 {
+			t.Errorf("merged %t: the record of 5 is %+v", merged, d)
+		}
+		read := &github.PullRead{Number: 4, State: "closed", HeadSHA: sha(4), HeadRef: testBranch, BaseRef: "main"}
+		if err := w.adapter.events.applyWatch(widgetsRef, watchReads{Pulls: map[int]pullReads{4: {Pull: read}}}); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the event of 4 sent", func() bool {
+			for _, e := range w.workItemEvents(t) {
+				if e.Kind == contracts.EventChangeClosed && e.Key == sha(4) {
+					return true
+				}
+			}
+			return false
+		})
+		for _, e := range w.workItemEvents(t) {
+			if e.Kind == contracts.EventChangeClosed && e.Key == sha(4) && e.ChangeRequestID != testChangeID {
+				t.Errorf("merged %t: the event of 4 has %s, want the change request A", merged, e.ChangeRequestID)
+			}
+		}
+	}
+}
+
 // TestAPullRequestFromAForkIsNotTheDraft: a pull request with the head branch's name
 // from another repository is not the draft, so a draft is opened.
 func TestAPullRequestFromAForkIsNotTheDraft(t *testing.T) {
@@ -816,6 +873,74 @@ func TestAPullRequestFromAForkIsNotTheDraft(t *testing.T) {
 	pulls := w.gh.pullRequests("acme/widgets")
 	if len(pulls) != 2 || pulls[1].number != 2 || pulls[0].title != "A fork's" {
 		t.Errorf("pull requests %+v", pulls)
+	}
+}
+
+// TestAPersonsPullRequestOnTheBranchIsNeverTheDraft: dana's open pull request from the
+// entry's branch into its base is not the App's, with a previous address that points at
+// it and with none: nothing is written to it, and the entry is refused with the fix
+// alone.
+func TestAPersonsPullRequestOnTheBranchIsNeverTheDraft(t *testing.T) {
+	for _, draft := range []*draftAsk{update(1), openDraft} {
+		w := newChangeWired(t)
+		setGitHub(w.gh, func(f *fakeGitHub) {
+			f.pulls = append(f.pulls, &ghPullRec{repo: "acme/widgets", head: testBranch, base: "main", number: 1, author: "dana", title: "Dana's", body: "Dana's text."})
+		})
+		w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, draft)))
+		if err := w.feed.step(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) || len(w.apiary.replies()) != 0 {
+			t.Errorf("number %d: reports %v, replies %d", draft.Number, r, len(w.apiary.replies()))
+		}
+		if d := detailOf(w, 0); d != "Another pull request is open on branch "+testBranch+". Close it, then submit again." {
+			t.Errorf("number %d: the detail is %q", draft.Number, d)
+		}
+		pulls := w.gh.pullRequests("acme/widgets")
+		if len(pulls) != 1 || pulls[0].title != "Dana's" || pulls[0].body != "Dana's text." {
+			t.Errorf("number %d: pull requests %+v", draft.Number, pulls)
+		}
+		for _, c := range w.gh.pullCalls() {
+			if strings.HasPrefix(c, "PATCH ") {
+				t.Errorf("number %d: %s", draft.Number, c)
+			}
+		}
+		if rec, err := loadWatched(w.st, widgetsRef); err != nil || len(rec.Drafts) != 0 {
+			t.Errorf("number %d: watched %+v, %v", draft.Number, rec, err)
+		}
+	}
+}
+
+// TestARenamedAppTakesItsPullRequestOnTheBranch: serve still has the App's old slug, and
+// the App's pull request on the entry's branch is by the bot of its new slug: GitHub's
+// 422 that a pull request exists has serve read the App's slug again, take the new one,
+// and update that pull request. Another bot's pull request is still refused.
+func TestARenamedAppTakesItsPullRequestOnTheBranch(t *testing.T) {
+	w := newChangeWired(t)
+	w.adapter.Slug = "qory-old"
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.pulls = append(f.pulls, &ghPullRec{repo: "acme/widgets", head: testBranch, base: "main", number: 1, title: testTitle, draft: true})
+	})
+	w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, update(1))))
+	w.stepOK(t)
+	if d := w.apiary.draftsReplied()["acme/widgets"]; d == nil || d.Number != 1 || d.Action != "updated" || len(w.apiary.changeReports()) != 0 {
+		t.Errorf("the draft %+v, reports %v", d, w.apiary.changeReports())
+	}
+	if w.adapter.slug() != testSlug || !strings.Contains(w.log.String(), "so serve uses "+testSlug+" in place of qory-old") {
+		t.Errorf("the slug is %q; log %s", w.adapter.slug(), w.log.String())
+	}
+
+	w = newChangeWired(t)
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.pulls = append(f.pulls, &ghPullRec{repo: "acme/widgets", head: testBranch, base: "main", number: 1, author: "ci-bot[bot]", title: "Bot's", body: "Bot's text."})
+	})
+	w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft)))
+	w.stepOK(t)
+	if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) || w.adapter.slug() != testSlug {
+		t.Errorf("another bot's: reports %v, slug %q", r, w.adapter.slug())
+	}
+	if p := w.gh.pullRequests("acme/widgets"); len(p) != 1 || p[0].body != "Bot's text." {
+		t.Errorf("another bot's: %+v", p)
 	}
 }
 
@@ -1240,12 +1365,13 @@ func TestAPullRequestCallAnswered401DropsTheTokens(t *testing.T) {
 	}
 }
 
-// TestTheDeclarationListsTheChangeKindAndItsNouns: the start-up body, checked against the
+// TestTheDeclarationListsTheKindsAndTheNouns: the start-up body, checked against the
 // contract's adapter.schema.json, has no submit_module, and the source role of its
 // description lists the change kind pull-request with its nouns, pull request and pull
-// requests. contracts.CheckDescription finds no key of change_nouns missing from
-// change_kinds, and finds merge-request once the test adds nouns for it.
-func TestTheDeclarationListsTheChangeKindAndItsNouns(t *testing.T) {
+// requests, and the nine kinds of work item event the adapter sends, in the order
+// description.json has them. contracts.CheckDescription finds no key of change_nouns
+// missing from change_kinds, and finds merge-request once the test adds nouns for it.
+func TestTheDeclarationListsTheKindsAndTheNouns(t *testing.T) {
 	access := newKey(t)
 	apiary := newFakeApiary(t, access)
 	if err := apiary.client(access).Declare(context.Background(), "https://qory-github.example.com", ""); err != nil {
@@ -1262,6 +1388,17 @@ func TestTheDeclarationListsTheChangeKindAndItsNouns(t *testing.T) {
 	source := declared[0].body["description"].(map[string]any)["roles"].(map[string]any)["source"].(map[string]any)
 	if got := fmt.Sprint(source["change_kinds"]); got != "["+github.ChangeKindPullRequest+"]" || source["submissions"] != nil {
 		t.Errorf("the source role is %v", source)
+	}
+	var kinds []string
+	events, _ := source["event_kinds"].([]any)
+	for _, e := range events {
+		kind, _ := e.(map[string]any)["kind"].(string)
+		kinds = append(kinds, kind)
+	}
+	want := []string{contracts.EventChangeConflicted, contracts.EventChangeOutOfDate, contracts.EventChangeChecksFailed, contracts.EventChangeBaseFailed, contracts.EventChangeReviewCommented,
+		contracts.EventChangeAccepted, contracts.EventChangeClosed, contracts.EventChangeHandedOver, contracts.EventChangeChecksRunning}
+	if !slices.Equal(kinds, want) {
+		t.Errorf("the source role's event_kinds list the kinds %v, want %v", kinds, want)
 	}
 	if got := fmt.Sprint(source["change_nouns"]); got != "map["+github.ChangeKindPullRequest+":map[one:pull request other:pull requests]]" {
 		t.Errorf("the source role's change_nouns is %s, want pull request and pull requests for pull-request", got)
@@ -1756,14 +1893,30 @@ func pullCallsOf(w *wired, from int) []string {
 }
 
 // withAddress is the entry ch with a previous version whose address has the ref ref, and
-// no title.
+// no title. The address's URL has the ref without its "#", as .../pull/7.
 func withAddress(ch contracts.Change, ref string) contracts.Change {
-	ch.Previous = &contracts.ChangePrevious{Address: &contracts.ChangeAddress{URL: "https://" + testHost + "/acme/widgets/pull/" + ref, Ref: ref}}
+	ch.Previous = &contracts.ChangePrevious{Address: &contracts.ChangeAddress{URL: "https://" + testHost + "/acme/widgets/pull/" + strings.TrimPrefix(ref, "#"), Ref: ref}}
 	return ch
 }
 
+// TestPreviousNumberReadsTheRefTheReplyWrites: "#" then a number from 1 to the largest
+// int64, with no sign and no leading zero, is a number; every other ref is 0.
+func TestPreviousNumberReadsTheRefTheReplyWrites(t *testing.T) {
+	for ref, want := range map[string]int{
+		"#31": 31, "#9223372036854775807": 9223372036854775807,
+		"31": 0, "#": 0, "##7": 0, "#007": 0, "#+7": 0, "#-3": 0, "#1.0": 0, "#0": 0, "7#": 0, "": 0,
+	} {
+		if got := previousNumber(&contracts.ChangeAddress{Ref: ref}); got != want {
+			t.Errorf("ref %q: %d, want %d", ref, got, want)
+		}
+	}
+	if got := previousNumber(nil); got != 0 {
+		t.Errorf("no address: %d", got)
+	}
+}
+
 // TestTheDraftIsFoundAtThePreviousAddress: an update entry whose previous address has the
-// ref "7" edits pull request 7, whatever other pull requests the branch has: GitHub is
+// ref "#7" edits pull request 7, whatever other pull requests the branch has: GitHub is
 // asked for pull request 7, and for no listing, and one request writes it. The reply has
 // the address of pull request 7 and the action updated.
 func TestTheDraftIsFoundAtThePreviousAddress(t *testing.T) {
@@ -1789,12 +1942,12 @@ func TestTheDraftIsFoundAtThePreviousAddress(t *testing.T) {
 }
 
 // TestADraftWithoutAUsableAddressIsFoundByItsBranch: an entry with no previous address,
-// or whose ref is no pull request number as the reply writes it (empty, 0, 007, +7, a
-// word, a number past int64), finds the pull request by its head branch: GitHub is asked
-// for the listing, and for no pull request by number first, and the open pull request
-// with the highest number is edited.
+// or whose ref is no pull request number as the reply writes it (empty, a bare number,
+// #, #0, #007, #+7, a word, a number past int64, ##7), finds the pull request by its
+// head branch: GitHub is asked for the listing, and for no pull request by number
+// first, and the open pull request with the highest number is edited.
 func TestADraftWithoutAUsableAddressIsFoundByItsBranch(t *testing.T) {
-	for _, ref := range []string{"-", "", "0", "007", "+7", "seven", "-3", "9223372036854775808", "1.0", " 7"} {
+	for _, ref := range []string{"-", "", "7", "#", "#0", "#007", "#+7", "seven", "#seven", "#-3", "#9223372036854775808", "#1.0", "# 7", " #7", "##7", "7#"} {
 		w := newChangeWired(t)
 		setGitHub(w.gh, func(f *fakeGitHub) {
 			f.pulls = append(f.pulls,
@@ -1807,8 +1960,10 @@ func TestADraftWithoutAUsableAddressIsFoundByItsBranch(t *testing.T) {
 		}
 		w.apiary.add(ch)
 		w.stepOK(t)
-		calls := pullCallsOf(w, 0)
-		if i := slices.Index(calls, "LIST"); i < 0 || slices.Contains(calls, "GET /7") || slices.Contains(calls, "POST ") || len(w.apiary.changeReports()) != 0 {
+		// The lookup of the installation comes first; the listing is the first request
+		// for a pull request.
+		calls := slices.DeleteFunc(pullCallsOf(w, 0), func(c string) bool { return c == "GET /repos/acme/widgets/installation" })
+		if len(calls) == 0 || calls[0] != "LIST" || slices.Contains(calls, "GET /7") || slices.Contains(calls, "POST ") || len(w.apiary.changeReports()) != 0 {
 			t.Errorf("ref %q: the calls are %v, reports %v", ref, calls, w.apiary.changeReports())
 		}
 		if d := w.apiary.draftsReplied()["acme/widgets"]; d == nil || d.Number != 8 || d.Action != "updated" {
@@ -1817,7 +1972,7 @@ func TestADraftWithoutAUsableAddressIsFoundByItsBranch(t *testing.T) {
 	}
 }
 
-// TestAPullRequestThatIsGoneOpensANewOne: the previous address has the ref "7", and
+// TestAPullRequestThatIsGoneOpensANewOne: the previous address has the ref "#7", and
 // GitHub has no pull request 7 and none from the branch: GitHub is asked for pull request
 // 7, then for the listing, and a pull request is opened. With no address, and none from
 // the branch, the listing and the opening are the only requests.
@@ -1844,7 +1999,7 @@ func TestAPullRequestThatIsGoneOpensANewOne(t *testing.T) {
 }
 
 // TestAPullRequestAtTheAddressThatAPersonFinishedIsKept: the previous address has the ref
-// "7", and pull request 7 is closed on GitHub: nothing is written, GitHub is asked for
+// "#7", and pull request 7 is closed on GitHub: nothing is written, GitHub is asked for
 // pull request 7 alone, and the reply has the action kept and the state closed.
 func TestAPullRequestAtTheAddressThatAPersonFinishedIsKept(t *testing.T) {
 	w := newChangeWired(t)
@@ -2064,9 +2219,9 @@ func TestTheErrorOfTheInstallationLookupHasNoCredentialOrLineBreak(t *testing.T)
 }
 
 // TestWhenTheRetriesEndEachEntryIsReportedByItsLastCause: the first entry of a version
-// fails with 502, the second with a 422 that says a pull request exists though none is
-// found, so each is tried again; at the end the first is unreachable and the second
-// refused, with GitHub's message in its detail, not the first's.
+// fails with 502, the second with an answer that is no JSON, so each is tried again; at
+// the end the first is unreachable and the second refused, with its own cause in its
+// detail, not the first's.
 func TestWhenTheRetriesEndEachEntryIsReportedByItsLastCause(t *testing.T) {
 	w := newChangeWired(t)
 	setGitHub(w.gh, func(f *fakeGitHub) {
@@ -2075,7 +2230,7 @@ func TestWhenTheRetriesEndEachEntryIsReportedByItsLastCause(t *testing.T) {
 			case m == "POST" && p == "/repos/acme/widgets/pulls":
 				return 502, `{"message":"Bad Gateway"}`
 			case m == "POST" && p == "/repos/acme/gadgets/pulls":
-				return 422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for acme:qory/wi_42."}]}`
+				return 201, `<html>Unicorn</html>`
 			}
 			return 0, ""
 		}
@@ -2089,8 +2244,26 @@ func TestWhenTheRetriesEndEachEntryIsReportedByItsLastCause(t *testing.T) {
 	if d := detailOf(w, 0); !strings.HasSuffix(d, "GitHub returned 502: Bad Gateway") {
 		t.Errorf("the first detail is %q", d)
 	}
-	if d := detailOf(w, 1); !strings.Contains(d, "GitHub returned 422: Validation Failed; PullRequest custom A pull request already exists") || strings.Contains(d, "502") {
+	if d := detailOf(w, 1); !strings.Contains(d, "GitHub's answer could not be read") || strings.Contains(d, "502") {
 		t.Errorf("the second detail is %q", d)
+	}
+}
+
+// TestAPullRequestThatExistsWhenNoneIsFoundIsRefusedWhenTheRetriesEnd: GitHub answers
+// each request to open with the 422 that a pull request exists, and lists no open pull
+// request from the branch, so the entry is tried again, and refused once the retries
+// end, with GitHub's message in its detail.
+func TestAPullRequestThatExistsWhenNoneIsFoundIsRefusedWhenTheRetriesEnd(t *testing.T) {
+	w := newChangeWired(t)
+	setGitHub(w.gh, failAt("POST", "/repos/acme/widgets/pulls", 422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for acme:qory/wi_42."}]}`))
+	// A sync entry applies, so the step is not one where every entry fails, see [feed.step].
+	w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft)), contracts.Change{Kind: contracts.ChangeSync})
+	runPastRetries(t, w)
+	if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) {
+		t.Fatalf("reports %v", r)
+	}
+	if d := detailOf(w, 0); !strings.Contains(d, "GitHub returned 422: Validation Failed; PullRequest custom A pull request already exists") {
+		t.Errorf("the detail is %q", d)
 	}
 }
 

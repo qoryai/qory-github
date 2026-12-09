@@ -1,6 +1,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -179,7 +180,9 @@ func CheckChangeRequestID(id string) error {
 // request at the previous version's address, a hint, or 0 when the address is absent or
 // unusable. Description is the content of the marked block of the description, see
 // [markedDescription]. PreviousTitle is the title of the previous version, see
-// [nextTitle].
+// [nextTitle]. App is the App's slug: only a pull request that its bot opened is the
+// draft's, see [ghPull.isDraftOf]. AppNow, when set, reads the App's slug from GitHub
+// again, for an App renamed since App was read, see [Client.openPull].
 type Draft struct {
 	Repository         Repository
 	Branch, Base       string
@@ -187,14 +190,18 @@ type Draft struct {
 	AsDraft            bool
 	Title, Description string
 	PreviousTitle      string
+	App                string
+	AppNow             func(context.Context) (string, error)
 }
 
 // DraftResult is the pull request after [Client.SubmitDraft]: its number, address, title
 // and state, one of the DraftState constants, and what SubmitDraft did, one of
-// [DraftOpened], [DraftUpdated] and [DraftKept].
+// [DraftOpened], [DraftUpdated] and [DraftKept]. HeadSHA is the head commit in GitHub's
+// answer, empty when the answer has none that is a commit's id.
 type DraftResult struct {
 	Number                    int
 	URL, Title, State, Action string
+	HeadSHA                   string
 }
 
 // SubmitRefused is the error of a draft that a retry cannot open or update, since the
@@ -253,6 +260,9 @@ const (
 	fixPullText       = "Shorten the title or the description of the pull request on GitHub."
 	fixUnreadable     = "Report to the maintainers of qory-github that GitHub's answer could not be read."
 	FixForgeRefused   = "Change the pull request or the run as GitHub's answer says, then submit again."
+	// fixOtherPull is the fix line, with the branch, for a branch on which a pull request
+	// that the App did not open is open into the same base branch.
+	fixOtherPull = "Another pull request is open on branch %s. Close it, then submit again."
 )
 
 func (e *SubmitRefused) Error() string {
@@ -305,8 +315,10 @@ type ghPull struct {
 	MergedAt *string `json:"merged_at"`
 	Title    string  `json:"title"`
 	Body     *string `json:"body"`
+	User     *ghUser `json:"user"`
 	Head     struct {
 		Ref  string `json:"ref"`
+		SHA  string `json:"sha"`
 		Repo *struct {
 			FullName string `json:"full_name"`
 		} `json:"repo"`
@@ -342,20 +354,24 @@ func (p ghPull) body() string {
 // SubmitDraft puts the pull request of a change request on GitHub, as the App, with
 // tok, an installation token of the App for the repository with the permission
 // pull_requests: write, each request paced by p, the installation's [Pacer], or a new
-// Pacer when p is nil. It looks for the pull request from d.Branch of the repository,
-// into any base branch: by the number d.Number when it is above 0, which is a hint, and
-// by the head branch otherwise or when GitHub has no pull request with that number and
-// head. Of several open pull requests from the branch it takes the one with the highest
-// number. A closed or merged pull request from the branch counts only when it has the
-// number d.Number: a pull request that a person finished is no pull request of the
-// branch, and the contract's "without previous.address, it makes the change at the
-// target" opens a new one. It never changes the base branch of a pull request.
+// Pacer when p is nil. It looks for the pull request that the App's bot opened from
+// d.Branch of the repository into any base branch, see [ghPull.isDraftOf]: by the
+// number d.Number when it is above 0, which is a hint, and by the head branch otherwise
+// or when GitHub has no such pull request with that number. It never takes a person's
+// pull request as the draft, and never writes to one. Of several open pull requests
+// from the branch it takes the one with the highest number. A closed or merged pull
+// request from the branch counts only when it has the number d.Number: a pull request
+// that a person finished is no pull request of the branch, and the contract's "without
+// previous.address, it makes the change at the target" opens a new one. It never
+// changes the base branch of a pull request.
 //
 //   - None found: it opens a pull request, a draft when d.AsDraft, from d.Branch into
 //     d.Base, with d.Title and the description [markedDescription] writes for no earlier
 //     one; the action is [DraftOpened]. When GitHub returns a 422 whose message is that
 //     the repository cannot have draft pull requests, it opens a ready pull request
-//     instead, whose state is open.
+//     instead, whose state is open. When GitHub returns a 422 whose message is that a
+//     pull request exists already, and the branch has an open pull request into d.Base
+//     that the App did not open and none that it opened, as a person's, it is refused.
 //   - One found with the number d.Number, closed or merged: it changes nothing; the
 //     action is [DraftKept], and the state is closed or merged.
 //   - One found, open or draft: it changes the description to the one
@@ -371,14 +387,14 @@ func (p ghPull) body() string {
 // [MaxDraftTitle], is refused as too_long before any request, and so is a description
 // that the update would make longer than [MaxPullBody]. Every error that a retry cannot
 // change is a [*SubmitRefused] with its reason: a 404 or a 403 that is no rate limit,
-// not_permitted; a permanent redirect, target_gone; a 422 for a text too long, too_long;
-// a 400, a 422 for a head or base branch that does not exist, any other 422, and any
-// other 4xx status that is no 401, 403, 404, 408 or 429, refused. Each carries GitHub's
-// status and message, see [SubmitRefused.Detail]. A GraphQL error of a change of state is
-// mapped as [Client.moveDraft] says. Every other error may pass, as a 5xx, a
-// timeout or a 401, and the call can be made again; a 422 that says a pull request exists
-// already is among them, since the next call finds it. No error contains the token, the
-// title or the description.
+// not_permitted; a permanent redirect, target_gone; a 422 for a text too long,
+// too_long; a 400, a 422 for a head or base branch that does not exist, any other 422,
+// and any other 4xx status that is no 401, 403, 404, 408 or 429, refused. Each carries
+// GitHub's status and message, see [SubmitRefused.Detail]. A GraphQL error of a change
+// of state is mapped as [Client.moveDraft] says. Every other error may pass, as a 5xx,
+// a timeout or a 401, and the call can be made again; a 422 that says a pull request
+// exists already is among them, unless another's is open, since the next call finds the
+// App's. No error contains the token, the title or the description.
 func (c Client) SubmitDraft(ctx context.Context, p *Pacer, tok string, d Draft) (DraftResult, error) {
 	repo := d.Repository
 	if !ownerShape.MatchString(repo.Owner) || !nameShape.MatchString(repo.Name) || repo.Name == "." || repo.Name == ".." {
@@ -386,6 +402,9 @@ func (c Client) SubmitDraft(ctx context.Context, p *Pacer, tok string, d Draft) 
 	}
 	if d.Branch == "" || d.Base == "" || d.Title == "" || tok == "" {
 		return DraftResult{}, invalidChange("report this Qory Apiary defect: the entry has no branch, base branch or title")
+	}
+	if d.App == "" {
+		return DraftResult{}, errors.New("submitting the pull request: the App's slug is not set")
 	}
 	if err := CheckDraftText(d.Title, d.Description); err != nil {
 		return DraftResult{}, err
@@ -460,12 +479,14 @@ func CheckTitle(title string) error {
 // pullsPath is the path of the repository's pull requests in GitHub's API.
 func pullsPath(repo Repository) string { return "/repos/" + repo.String() + "/pulls" }
 
-// isDraftOf is whether p is a pull request from d.Branch of d's repository itself, not of
-// a fork, into any base branch: the base branch is the one a person set, and a later
-// version of a change request with another base branch edits the same pull request, which
-// keeps its base.
+// isDraftOf is whether p is a pull request that the App's bot, d.App, opened from d.Branch
+// of d's repository itself, not of a fork, into any base branch: the base branch is the
+// one a person set, and a later version of a change request with another base branch
+// edits the same pull request, which keeps its base. The author is read from the pull
+// request that GitHub returns, with no other request.
 func (p ghPull) isDraftOf(d Draft) bool {
-	return p.Head.Ref == d.Branch && p.Head.Repo != nil && strings.EqualFold(p.Head.Repo.FullName, d.Repository.String())
+	return p.Head.Ref == d.Branch && p.Head.Repo != nil && strings.EqualFold(p.Head.Repo.FullName, d.Repository.String()) &&
+		appBot(p.User, d.App)
 }
 
 // chosenOf is the pull request of ps, which are all open and have the head branch of the
@@ -507,18 +528,9 @@ func (c Client) findPull(ctx context.Context, p *Pacer, tok string, d Draft) (*g
 			return nil, submitFailed(a, reading, false)
 		}
 	}
-	const listing = "looking for the pull request from the branch"
-	query := url.Values{"head": {d.Repository.Owner + ":" + d.Branch}, "state": {"open"}, "per_page": {"100"}}
-	a, err := c.send(ctx, p, false, listing, http.MethodGet, pullsPath(d.Repository)+"?"+query.Encode(), tok, nil)
+	listed, err := c.openFromBranch(ctx, p, tok, d)
 	if err != nil {
 		return nil, err
-	}
-	if a.status != http.StatusOK {
-		return nil, submitFailed(a, listing, false)
-	}
-	var listed []ghPull
-	if err := json.Unmarshal(a.body, &listed); err != nil {
-		return nil, unreadable(a.status, listing, err)
 	}
 	var ours []ghPull
 	for _, l := range listed {
@@ -530,7 +542,7 @@ func (c Client) findPull(ctx context.Context, p *Pacer, tok string, d Draft) (*g
 		return nil, nil
 	}
 	const reading = "reading the pull request from the branch"
-	a, err = c.send(ctx, p, false, reading, http.MethodGet, pullsPath(d.Repository)+"/"+strconv.Itoa(chosenOf(ours).Number), tok, nil)
+	a, err := c.send(ctx, p, false, reading, http.MethodGet, pullsPath(d.Repository)+"/"+strconv.Itoa(chosenOf(ours).Number), tok, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -544,10 +556,35 @@ func (c Client) findPull(ctx context.Context, p *Pacer, tok string, d Draft) (*g
 	return &got, nil
 }
 
+// openFromBranch lists the open pull requests from d.Branch of d's repository, 100 at
+// most, whoever opened them.
+func (c Client) openFromBranch(ctx context.Context, p *Pacer, tok string, d Draft) ([]ghPull, error) {
+	const listing = "looking for the pull request from the branch"
+	query := url.Values{"head": {d.Repository.Owner + ":" + d.Branch}, "state": {"open"}, "per_page": {"100"}}
+	a, err := c.send(ctx, p, false, listing, http.MethodGet, pullsPath(d.Repository)+"?"+query.Encode(), tok, nil)
+	if err != nil {
+		return nil, err
+	}
+	if a.status != http.StatusOK {
+		return nil, submitFailed(a, listing, false)
+	}
+	var listed []ghPull
+	if err := json.Unmarshal(a.body, &listed); err != nil {
+		return nil, unreadable(a.status, listing, err)
+	}
+	return listed, nil
+}
+
 // openPull opens the pull request, as a draft when d.AsDraft. When GitHub returns a 422
 // whose message is that the repository cannot have draft pull requests, as for a private
 // repository on GitHub Free or GitHub Pro, it sends the same request once more as a
-// ready pull request.
+// ready pull request. On a 422 whose message is that a pull request exists already, it
+// lists the open pull requests from the branch again: when one into d.Base is open that
+// the App did not open, and none is the App's, the draft is refused. Otherwise the 422
+// is returned to be tried again, as when the App's request to open timed out but GitHub
+// opened the pull request, which the next call finds. Before it refuses for a pull
+// request a bot opened, it reads the App's slug again with d.AppNow: when the App was
+// renamed and its bot opened that pull request, it updates that pull request.
 func (c Client) openPull(ctx context.Context, p *Pacer, tok string, d Draft) (DraftResult, error) {
 	const opening = "opening the pull request"
 	req := map[string]any{"title": d.Title, "body": markedDescription("", d.Description), "head": d.Branch, "base": d.Base, "draft": d.AsDraft}
@@ -561,10 +598,48 @@ func (c Client) openPull(ctx context.Context, p *Pacer, tok string, d Draft) (Dr
 			return DraftResult{}, err
 		}
 	}
+	if a.status == http.StatusUnprocessableEntity && a.validation().exists {
+		err := a.detailedErr(opening)
+		listed, lerr := c.openFromBranch(ctx, p, tok, d)
+		if lerr != nil || !anothersOnly(listed, d) {
+			return DraftResult{}, err
+		}
+		// A bot's pull request may be the App's, renamed since its slug was read.
+		if d.AppNow != nil && slices.ContainsFunc(listed, func(l ghPull) bool { return l.User != nil && l.User.Type == "Bot" }) {
+			slug, serr := d.AppNow(ctx)
+			if serr != nil {
+				return DraftResult{}, serr
+			}
+			if renamed := d; slug != d.App {
+				renamed.App = slug
+				if !anothersOnly(listed, renamed) {
+					found, ferr := c.findPull(ctx, p, tok, renamed)
+					if ferr != nil || found == nil {
+						return DraftResult{}, cmp.Or(ferr, err)
+					}
+					return c.updatePull(ctx, p, tok, renamed, *found)
+				}
+			}
+		}
+		return DraftResult{}, &SubmitRefused{Reason: ReasonRefused, Fix: fmt.Sprintf(fixOtherPull, d.Branch), Err: err}
+	}
 	if a.status != http.StatusCreated {
 		return DraftResult{}, submitFailed(a, opening, true)
 	}
 	return resultOf(a, opening, DraftOpened)
+}
+
+// anothersOnly is whether listed, the open pull requests from d.Branch, has one into
+// d.Base from d's repository that the App did not open, and none that it opened.
+func anothersOnly(listed []ghPull, d Draft) bool {
+	other := false
+	for _, l := range listed {
+		if l.isDraftOf(d) {
+			return false
+		}
+		other = other || l.Base.Ref == d.Base && l.Head.Ref == d.Branch && l.Head.Repo != nil && strings.EqualFold(l.Head.Repo.FullName, d.Repository.String())
+	}
+	return other
 }
 
 // updatePull changes the title and the description of an open or draft pull request,
@@ -572,7 +647,7 @@ func (c Client) openPull(ctx context.Context, p *Pacer, tok string, d Draft) (Dr
 // merged one, or when all stays as it is. The text comes first, so a pull request that is
 // marked ready for review has the new text when GitHub notifies the reviewers.
 func (c Client) updatePull(ctx context.Context, p *Pacer, tok string, d Draft, found ghPull) (DraftResult, error) {
-	res := DraftResult{Number: found.Number, URL: found.HTMLURL, Title: found.Title, State: found.state(), Action: DraftKept}
+	res := DraftResult{Number: found.Number, URL: found.HTMLURL, Title: found.Title, State: found.state(), Action: DraftKept, HeadSHA: found.headSHA()}
 	if res.State == DraftStateClosed || res.State == DraftStateMerged {
 		return res, nil
 	}
@@ -774,7 +849,16 @@ func resultOf(a *apiReply, what, action string) (DraftResult, error) {
 	if got.Number <= 0 || got.HTMLURL == "" {
 		return DraftResult{}, unreadable(a.status, what, errors.New("it has no number or address"))
 	}
-	return DraftResult{Number: got.Number, URL: got.HTMLURL, Title: got.Title, State: got.state(), Action: action}, nil
+	return DraftResult{Number: got.Number, URL: got.HTMLURL, Title: got.Title, State: got.state(), Action: action, HeadSHA: got.headSHA()}, nil
+}
+
+// headSHA is the pull request's head commit, or "" when GitHub's answer has none that is
+// a commit's id.
+func (p ghPull) headSHA() string {
+	if !shaShape.MatchString(p.Head.SHA) {
+		return ""
+	}
+	return p.Head.SHA
 }
 
 // submitFailed is the error for an answer to a step of [Client.SubmitDraft] whose status

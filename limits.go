@@ -19,12 +19,24 @@ type limits struct {
 	ref, url, title, body, name, label, labels, stateReason, path int
 	items, comments, collections                                  int
 	system                                                        *regexp.Regexp
+	// urlShape is the pattern of an address, $defs.url, and seen the limits of a change
+	// of POST /v1/changes-seen.
+	urlShape *regexp.Regexp
+	seen     seenLimits
+}
+
+// seenLimits are the limits of POST /v1/changes-seen: the most changes of a request,
+// the most characters of a title, the most links, addresses and texts of a change, the
+// most characters of a text, and of a write_path or a base_ref.
+type seenLimits struct {
+	changes, title, links, urls, texts, text, writePath int
 }
 
 // contractLimits are the limits, read once. The schemas are embedded in the contracts
 // package, so a limit missing from them is the program's fault, and it panics.
 var contractLimits = sync.OnceValue(func() limits {
 	defs := schema("definitions.schema.json", "$defs")
+	change := schema("changes-seen.schema.json", "$defs", "change", "properties")
 	return limits{
 		ref:         number(defs, "ref", "maxLength"),
 		url:         number(defs, "url", "maxLength"),
@@ -39,6 +51,16 @@ var contractLimits = sync.OnceValue(func() limits {
 		items:       number(schema("source-items.schema.json", "properties"), "items", "maxItems"),
 		comments:    number(schema("source-item-comments.schema.json", "properties"), "comments", "maxItems"),
 		collections: number(schema("source-collections.schema.json", "properties"), "collections", "maxItems"),
+		urlShape:    regexp.MustCompile(text(defs, "url", "pattern")),
+		seen: seenLimits{
+			changes:   number(schema("changes-seen.schema.json", "properties"), "changes", "maxItems"),
+			title:     number(defs, "change_title", "maxLength"),
+			links:     number(change, "links", "maxItems"),
+			urls:      number(change, "urls", "maxItems"),
+			texts:     number(change, "texts", "maxItems"),
+			text:      number(change, "texts", "items", "maxLength"),
+			writePath: number(defs, "write_path", "maxLength"),
+		},
 	}
 })
 

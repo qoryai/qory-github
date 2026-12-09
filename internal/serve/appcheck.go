@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 
 	"github.com/qoryai/qory-github"
 )
@@ -67,6 +68,35 @@ func (r *runner) compareApp(ctx context.Context, a *app, got github.AppIdentity)
 	renamed := a.with(func(c *app) { c.slug = got.Slug })
 	r.keepSlug(ctx, renamed)
 	return renamed, nil
+}
+
+// slug is the App's slug: the one [Adapter.appSlugNow] read last, or Slug.
+func (a *Adapter) slug() string {
+	if s := a.renamed.Load(); s != nil {
+		return *s
+	}
+	return a.Slug
+}
+
+// appSlugNow reads the App's slug from GitHub, GET /app with the App's token, as
+// [runner.checkApp] does at the start, and keeps a new one for [Adapter.slug], with a
+// line that says so. An answer for another App, or with no slug, is an error. The next
+// start stores the new slug in Qory Apiary.
+func (a *Adapter) appSlugNow(ctx context.Context) (string, error) {
+	got, err := a.GitHub.App(ctx, a.AppID, a.Key)
+	switch {
+	case err != nil:
+		return "", err
+	case strconv.FormatInt(got.ID, 10) != a.AppID:
+		return "", fmt.Errorf("reading the App's slug: GitHub's answer is for another App than app_id %s", a.AppID)
+	case github.CheckSlug(got.Slug) != nil:
+		return "", fmt.Errorf("reading the App's slug: GitHub's answer has no slug for the App with app_id %s", a.AppID)
+	}
+	if old := a.slug(); got.Slug != old {
+		a.renamed.Store(&got.Slug)
+		a.log().Info("GitHub's answer has the slug " + got.Slug + " for the App with app_id " + a.AppID + " now, so serve uses " + got.Slug + " in place of " + old)
+	}
+	return got.Slug, nil
 }
 
 // keepSlug uploads the App a, with its new slug, to Qory Apiary, once, see

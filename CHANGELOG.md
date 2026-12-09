@@ -9,6 +9,32 @@ change what the program does, and notes it under Upgrading.
 
 ### Added
 
+- `qory-github-server serve` sends Qory Apiary each open pull request of a linked
+  repository, opened by a run or by a person, from a fork too, with
+  `POST /v1/changes-seen`: its `ref`, such as `#34`, its address, title, the addresses of
+  the issues that GitHub records it as closing, the https addresses in its description,
+  and its head branch and commit subjects, newest first. It reads a pull request with
+  one GraphQL request on the webhook `pull_request` with `opened`, `edited`, `reopened`
+  or `synchronize`, and sends a listing of the open pull requests at each periodic check.
+  See [Pull requests in Qory Apiary](README.md#pull-requests-in-qory-apiary).
+- `qory-github-server serve` sends `change.conflicted`, `change.out_of_date`,
+  `change.checks_failed`, `change.checks_running`, `change.accepted`, `change.closed` and
+  `change.handed_over` for each pull request of a person that Qory Apiary took in changes
+  seen, named by `change_ref`, by the rules of the pull requests of a change request. It
+  never writes to such a pull request. See
+  [Events about the pull requests of people](README.md#events-about-the-pull-requests-of-people).
+- `qory-github-server serve` sends `write_path` with each pull request in changes seen:
+  its head branch, when the head branch is in the same repository. A pull request from a
+  fork, or one whose head repository GitHub does not return to the App, has none. A
+  pull request whose target branch fits the contract also has it as `base_ref`; one
+  whose target branch does not has neither. See
+  [Pull requests in Qory Apiary](README.md#pull-requests-in-qory-apiary).
+- `qory-github-server serve` sends `change.review_commented` for each comment and review
+  on a pull request of a person that Qory Apiary took in changes seen, named by
+  `change_ref`, by the rules of the pull requests of a change request, for those made
+  after Qory Apiary took the pull request. It reads the comments and reviews of each
+  such pull request at each periodic check, 3 requests for each. See
+  [Events about the pull requests of people](README.md#events-about-the-pull-requests-of-people).
 - A run credential call for `work` with access `read` may list several repositories in
   `resources`, all of one connection and one installation. `qory-github-server serve`
   mints one token for them, with `contents: read`, and answers one credential with the
@@ -31,11 +57,12 @@ change what the program does, and notes it under Upgrading.
   request; the address of the target is checked for the host and for the shape
   `owner/name` and is not what finds the repository. For each entry it sends Qory Apiary
   one reply with the address of the base commit and of each commit in `data`, the pull
-  request's `address` (its `url`, and its number as `ref`), the action `created`,
-  `updated` or `kept`, and in `data` the pull request's number, title and state. It
-  updates the pull request at the entry's `previous.address` when the `ref` there is a
-  pull request number from the entry's branch, and otherwise finds the pull request by its
-  head branch and repository, and never by its base branch. Found by the branch, only an
+  request's `address` (its `url`, and its number as `ref`, such as `#31`), the action
+  `created`, `updated` or `kept`, and in `data` the pull request's number, title and
+  state. It updates the pull request at the entry's `previous.address` when the `ref`
+  there has the form `#31`, "#" then the number of a pull request from the entry's
+  branch, and only in that form; otherwise it finds the pull request by its head branch
+  and repository, and never by its base branch. Found by the branch, only an
   open pull request counts, so an entry with no `previous.address`, or with one that is
   unusable or gone, gets a new pull request, with the action `created`, when the branch
   has only closed or merged ones. It opens a pull request when it finds none, and changes
@@ -136,8 +163,44 @@ change what the program does, and notes it under Upgrading.
   adapter moves its cursor past the entry and applies the entries after it.
 - A `resolve` result that a grant covers contains `path`, the repository's
   `owner/name` in the letter case that GitHub returns.
+- `qory-github-server serve` sends Qory Apiary work item events,
+  `POST /v1/work-item-events`, about each pull request that it opens or updates from a
+  `change_request` entry. It sends `change.conflicted`, `change.out_of_date`,
+  `change.checks_failed` and `change.base_failed`, each `open`, and `cleared` when it
+  ends. It sends `change.review_commented` for each new comment and for each submitted
+  review that has text, approves or requests changes. Comments from bots count too. A
+  merged or closed pull request clears each of its open conditions. The description
+  lists the kinds in `roles.source.event_kinds`. See
+  [Events about the pull requests of a change request](README.md#events-about-the-pull-requests-of-a-change-request).
+- The adapter also sends `change.accepted` when a pull request it watches is merged,
+  with the merge commit as the key; `change.closed` when the pull request is closed
+  without merging, and `cleared` when it is reopened, with the head commit at the close
+  as the key; `change.handed_over` while the pull request is ready for review, and
+  `cleared` when it is converted to a draft, with the head commit at that moment as the
+  key; and `change.checks_running` while a check run on the head commit has not completed
+  or a commit status is pending, and `cleared` when they all finished, with
+  the head commit as the key. The adapter keeps reading a merged or closed pull request
+  until Qory Apiary takes its `change.accepted` or `change.closed`, for 30 days at most.
+- The adapter sends an event when a webhook from GitHub shows a change, and checks each
+  pull request again once per sync interval. It never brings a branch up to date with
+  its base, never merges, and starts no run.
+- The App that the setup page of `qory-github-server serve` makes has the permission
+  Commit statuses: read and the events Check suite, Check run, Status, Pull request
+  review and Pull request review comment.
 
 ### Changed
+
+- The pull request of a `change_request` entry is only one that the App's bot opened. A
+  person's pull request from the entry's branch is never read as the entry's and never
+  written to. When one is open into the entry's base branch, GitHub refuses the new pull
+  request, and the entry is `refused` with the detail "Another pull request is open on
+  branch qory/x. Close it, then submit again." Before, the adapter updated it.
+- The reply's `address.ref` is the pull request's number as GitHub shows it, such as
+  `#31`. Before, it was the bare number, such as `31`. The adapter reads
+  `previous.address.ref` only in that form; any other `ref` finds the pull request by its
+  branch.
+- The App that the setup page of `qory-github-server serve` makes no longer has the
+  permission Administration: read. Before, it had it, and no code used it.
 
 - For several repositories, `qory-github credential` and the run credential list each path
   template for every repository in turn, then the next template: `/owner/a.git/*`,
@@ -306,25 +369,46 @@ change what the program does, and notes it under Upgrading.
   `created`. Any other 422 is handled as before. Before, the entry got a failure report
   with the reason `refused`, and the repository got no pull request.
 - A `change_request` entry's `handed_over` decides whether its pull request is a draft,
-  and `data.draft` is no longer read. `qory-github-server serve` opens the pull request as
-  a draft when `handed_over` is `false`, or a ready one where the repository cannot have
-  drafts, and ready for review when it is `true`. An update of a pull request at
-  `previous.address` also marks a draft ready for review when `handed_over` is `true`,
-  and turns a ready pull request into a draft when it is `false`, with GitHub's GraphQL
-  mutations `markPullRequestReadyForReview` and `convertPullRequestToDraft`. Where the
-  repository cannot have drafts, the pull request stays ready, and the action is `kept`
-  when nothing else changed. The reply's action is `updated` when the state, the title
-  or the description changed, and `kept` when nothing changed. An entry without
-  `handed_over`, or with a value that is not `true` or `false`, is reported as `refused`
-  before any request to GitHub, with a `detail` that starts with the fix. `draft` in
-  `data` is a member that the adapter does not define: it is ignored, and a
-  `must_understand` that lists `/data/draft` is reported as `refused`. Before, the
-  adapter opened a draft when `data.draft` was `true` or missing, refused a `data.draft`
-  that was not `true` or `false`, and never changed whether an existing pull request was
-  a draft.
+  and `data.draft` is no longer read. `qory-github-server serve` opens the pull request
+  as a draft when `handed_over` is `false`, or a ready one where the repository cannot
+  have drafts, and ready for review when it is `true`. An update of the App's pull
+  request also marks a draft ready for review when `handed_over` is `true`, and turns a
+  ready pull request into a draft when it is `false`, with GitHub's GraphQL mutations
+  `markPullRequestReadyForReview` and `convertPullRequestToDraft`. Where the repository
+  cannot have drafts, the pull request stays ready. The reply's action is `updated` when
+  the state, the title or the description changed, and `kept` when nothing changed. An
+  entry without `handed_over`, or with a value that is not `true` or `false`, is
+  reported as `refused` before any request to GitHub, with a `detail` that starts with
+  the fix. `draft` in `data` is a member that the adapter does not define: it is
+  ignored, and a `must_understand` that lists `/data/draft` is reported as `refused`.
+  Before, the adapter opened a draft when `data.draft` was `true` or missing, refused a
+  `data.draft` that was not `true` or `false`, and never changed whether an existing
+  pull request was a draft.
 
 ### Upgrading
 
+- You can deploy this `qory-github-server` before a Qory Apiary that takes
+  `POST /v1/changes-seen`. Until then, `qory-github-server serve` sends no pull request
+  there, watches no pull request of a person, and logs that at most once a day. The
+  App needs no new permission or event for changes seen.
+- An entry whose `previous.address.ref` was written before this version, such as `31`,
+  is no longer read by number: the adapter finds the pull request by its branch. If a
+  person closed or merged that pull request and the branch has no open one, the adapter
+  opens a new pull request.
+- You can deploy this `qory-github-server` before a Qory Apiary that takes
+  `POST /v1/work-item-events`. Until then, `qory-github-server serve` drops the events
+  and logs that at most once a day. After the Qory Apiary upgrade, the next periodic
+  check sends what Qory Apiary missed.
+- On an App made on the setup page of an earlier `qory-github-server serve`, add the
+  permission Commit statuses: read and the events Check suite, Check run, Status, Pull
+  request review and Pull request review comment, set Administration to No access, then
+  have each installation's owner approve Commit statuses. The steps are in
+  [An App made on an earlier setup page](README.md#an-app-made-on-an-earlier-setup-page).
+  Until the App has the events, the adapter finds those changes at the next periodic
+  check, once per sync interval. Until an installation's owner approves, it reads no
+  commit status there.
+- A pull request opened before this version gets events once the next
+  `change_request` entry for it is applied.
 - This `qory-github-server` needs a Qory Apiary whose integrations contract has
   `handed_over` on the `change_request` entry. It reports an entry without
   `handed_over` as `refused`.

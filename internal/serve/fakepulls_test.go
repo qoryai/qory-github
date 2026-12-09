@@ -13,12 +13,23 @@ import (
 
 // ghPullRec is a pull request of the stand-in GitHub: where it is, its head and base,
 // and its state. headRepo is the repository the head branch is in, repo when empty, as
-// for a pull request from a fork.
+// for a pull request from a fork. sha is the head commit, left out of the answers when
+// empty; mergeable is GitHub's mergeable, null when nil; mergeSHA is GitHub's
+// merge_commit_sha, null when empty.
 type ghPullRec struct {
 	repo, headRepo, head, base string
 	number                     int
 	title, body                string
 	draft, closed, merged      bool
+	sha                        string
+	mergeable                  *bool
+	mergeSHA                   string
+	// author is the login of the person who opened the pull request, empty for the
+	// App's bot; closing are the addresses of the issues GitHub records it as closing,
+	// and commits its commit messages, oldest first.
+	author  string
+	closing []string
+	commits []string
 }
 
 // pullStore is the stand-in GitHub's pull requests, under f.mu, with what a test may
@@ -41,6 +52,8 @@ type pullStore struct {
 	// pullMint, when set, answers the mint of the token for pull requests, which asks for
 	// pull_requests, with the status and the body it returns.
 	pullMint func() (int, string)
+	// pullHead, when set, is the head commit of each pull request GitHub opens.
+	pullHead string
 }
 
 // pullsRoute reports whether path is one of the pull request API's of a repository the
@@ -206,7 +219,7 @@ func (f *fakeGitHub) openPull(w http.ResponseWriter, repo string, b []byte) {
 			}
 		}
 	}
-	p := &ghPullRec{repo: repo, head: req.Head, base: req.Base, number: n + 1, title: req.Title, body: req.Body, draft: req.Draft}
+	p := &ghPullRec{repo: repo, head: req.Head, base: req.Base, number: n + 1, title: req.Title, body: req.Body, draft: req.Draft, sha: f.pullHead}
 	f.pulls = append(f.pulls, p)
 	w.WriteHeader(201)
 	json.NewEncoder(w).Encode(p.json(true))
@@ -235,14 +248,29 @@ func (p *ghPullRec) json(full bool) map[string]any {
 	if p.merged {
 		mergedAt = "2026-11-17T00:00:00Z"
 	}
+	head := map[string]any{"ref": p.head, "repo": map[string]any{"full_name": p.headRepoName()}}
+	if p.sha != "" {
+		head["sha"] = p.sha
+	}
 	out := map[string]any{
 		"number": p.number, "node_id": p.nodeID(), "html_url": "https://github.com/" + p.repo + "/pull/" + strconv.Itoa(p.number),
 		"state": state, "draft": p.draft, "title": p.title, "body": body, "merged_at": mergedAt,
-		"head": map[string]any{"ref": p.head, "repo": map[string]any{"full_name": p.headRepoName()}},
-		"base": map[string]any{"ref": p.base},
+		"head": head, "base": map[string]any{"ref": p.base}, "user": map[string]any{"login": testSlug + "[bot]", "type": "Bot"},
+	}
+	if p.author != "" {
+		kind := "User"
+		if strings.HasSuffix(p.author, "[bot]") {
+			kind = "Bot"
+		}
+		out["user"] = map[string]any{"login": p.author, "type": kind}
 	}
 	if full {
 		out["merged"] = p.merged
+		out["mergeable"] = p.mergeable
+		out["merge_commit_sha"] = nil
+		if p.mergeSHA != "" {
+			out["merge_commit_sha"] = p.mergeSHA
+		}
 	}
 	return out
 }
@@ -319,4 +347,117 @@ func (f *fakeGitHub) pullCalls() []string {
 		}
 	}
 	return out
+}
+
+// seenPulls answers GraphQL's reads for changes seen, see [github.Watch.SeenPull] and
+// [github.Watch.ListSeen]: one pull request of acme/widgets by its number, or a page of
+// its open pull requests, first to a page after the cursor, which is the place in
+// f.pulls. A pull request with no title is answered with "Change" and its number.
+// pullFail("POST", "/graphql") answers with its status. f.mu is held.
+func (f *fakeGitHub) seenPulls(w http.ResponseWriter, b []byte) {
+	var req struct {
+		Query     string `json:"query"`
+		Variables struct {
+			Owner, Name string
+			Number      int
+			First       int
+			After       *string
+		} `json:"variables"`
+	}
+	json.Unmarshal(b, &req)
+	f.seenAsked++
+	if f.pullFail != nil {
+		if status, body := f.pullFail(http.MethodPost, "/graphql"); status != 0 {
+			w.WriteHeader(status)
+			io.WriteString(w, body)
+			return
+		}
+	}
+	name := req.Variables.Owner + "/" + req.Variables.Name
+	repo := map[string]any{"fullDatabaseId": strconv.FormatInt(repoID(name), 10)}
+	if !strings.Contains(req.Query, "pullRequests(") {
+		var found any
+		for _, p := range f.pulls {
+			if p.repo == name && p.number == req.Variables.Number {
+				found = p.seenNode()
+			}
+		}
+		repo["pullRequest"] = found
+		json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": repo}})
+		return
+	}
+	from := 0
+	if req.Variables.After != nil {
+		from, _ = strconv.Atoi(*req.Variables.After)
+	}
+	nodes := []any{}
+	more := false
+	end := strconv.Itoa(from)
+	for i, p := range f.pulls {
+		if i < from || p.repo != name || p.closed || p.merged {
+			continue
+		}
+		if len(nodes) == req.Variables.First {
+			more = true
+			break
+		}
+		nodes = append(nodes, p.seenNode())
+		end = strconv.Itoa(i + 1)
+	}
+	repo["pullRequests"] = map[string]any{"pageInfo": map[string]any{"hasNextPage": more, "endCursor": end}, "nodes": nodes}
+	json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": repo}})
+}
+
+// seenNode is the pull request as GraphQL answers the reads for changes seen.
+func (p *ghPullRec) seenNode() map[string]any {
+	state := "OPEN"
+	switch {
+	case p.merged:
+		state = "MERGED"
+	case p.closed:
+		state = "CLOSED"
+	}
+	mergeable := "UNKNOWN"
+	if p.mergeable != nil {
+		mergeable = map[bool]string{true: "MERGEABLE", false: "CONFLICTING"}[*p.mergeable]
+	}
+	title := p.title
+	if title == "" {
+		title = "Change " + strconv.Itoa(p.number)
+	}
+	head := p.sha
+	if head == "" {
+		head = strings.Repeat("0", 40)
+	}
+	author := map[string]any{"login": testSlug, "__typename": "Bot"}
+	if p.author != "" {
+		author = map[string]any{"login": p.author, "__typename": "User"}
+	}
+	closing := []any{}
+	for _, u := range p.closing {
+		closing = append(closing, map[string]any{"url": u})
+	}
+	commits := []any{}
+	for _, m := range p.commits {
+		commits = append(commits, map[string]any{"commit": map[string]any{"message": m}})
+	}
+	var mergeCommit any
+	if p.merged && p.mergeSHA != "" {
+		mergeCommit = map[string]any{"oid": p.mergeSHA}
+	}
+	return map[string]any{
+		"number": p.number, "url": "https://github.com/" + p.repo + "/pull/" + strconv.Itoa(p.number),
+		"title": title, "body": p.body, "state": state, "isDraft": p.draft, "mergeable": mergeable, "merged": p.merged,
+		"headRepository": map[string]any{"fullDatabaseId": strconv.FormatInt(repoID(p.headRepoName()), 10)},
+		"headRefName":    p.head, "headRefOid": head, "baseRefName": p.base, "mergeCommit": mergeCommit,
+		"author": author, "closingIssuesReferences": map[string]any{"nodes": closing},
+		"commits": map[string]any{"nodes": commits},
+	}
+}
+
+// seenAskedNow is how many reads for changes seen GitHub was asked for.
+func (f *fakeGitHub) seenAskedNow() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.seenAsked
 }

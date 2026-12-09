@@ -29,6 +29,7 @@ import (
 	"unicode"
 
 	"github.com/qoryai/integrations/conformance"
+	"github.com/qoryai/integrations/contracts"
 	"github.com/qoryai/qory-github"
 	"github.com/qoryai/qory-github/internal/ownerfile"
 	"gopkg.in/yaml.v3"
@@ -457,7 +458,8 @@ func TestDescribeLeavesTheSourceRoleOutWithoutFactory(t *testing.T) {
 // names factory, names the source role, qory-github-server, with every member the
 // integration contract requires, item_noun, issue and issues, collection_noun,
 // repository and repositories, comments, true, change_kinds, pull-request, change_nouns,
-// pull request and pull requests for pull-request, targets, true, secrets, the four the
+// pull request and pull requests for pull-request, event_kinds, the nine kinds of work
+// item event the adapter sends, each with its label, targets, true, secrets, the four the
 // adapter stores in Qory Apiary, credential_scope, apply, and guide, with steps for setup
 // and for connect in plain text, and that the contract's schema and the contract's
 // reader, as conformance runs them, check that role: the description without any one
@@ -487,8 +489,8 @@ func TestDescribeHasASourceRoleTheContractAccepts(t *testing.T) {
 			t.Errorf("the source role has no %s", m)
 		}
 	}
-	if len(source) != len(members)+10 {
-		t.Errorf("the source role has %d members, want %d: %v", len(source), len(members)+10, source)
+	if len(source) != len(members)+11 {
+		t.Errorf("the source role has %d members, want %d: %v", len(source), len(members)+11, source)
 	}
 	guide, _ := source["guide"].(map[string]any)
 	for _, part := range []string{"setup", "connect"} {
@@ -521,6 +523,26 @@ func TestDescribeHasASourceRoleTheContractAccepts(t *testing.T) {
 	}
 	if got := fmt.Sprint(source["change_nouns"]); got != "map["+github.ChangeKindPullRequest+":map[one:pull request other:pull requests]]" {
 		t.Errorf("the source role's change_nouns is %s, want pull request and pull requests for pull-request: Qory Apiary shows them in place of change request", got)
+	}
+	var events struct {
+		Roles github.Roles `json:"roles"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &events); err != nil {
+		t.Fatal(err)
+	}
+	wantEvents := []github.EventKind{
+		{Kind: contracts.EventChangeConflicted, Label: "When the pull request has merge conflicts"},
+		{Kind: contracts.EventChangeOutOfDate, Label: "When the pull request is behind its base branch"},
+		{Kind: contracts.EventChangeChecksFailed, Label: "When checks fail on the pull request"},
+		{Kind: contracts.EventChangeBaseFailed, Label: "When checks fail on the base branch"},
+		{Kind: contracts.EventChangeReviewCommented, Label: "When someone comments on or reviews the pull request"},
+		{Kind: contracts.EventChangeAccepted, Label: "When the pull request is merged"},
+		{Kind: contracts.EventChangeClosed, Label: "When the pull request is closed without merging"},
+		{Kind: contracts.EventChangeHandedOver, Label: "When the pull request is ready for review"},
+		{Kind: contracts.EventChangeChecksRunning, Label: "When checks run on the pull request"},
+	}
+	if got := events.Roles.Source.EventKinds; !slices.Equal(got, wantEvents) {
+		t.Errorf("the source role's event_kinds are %v, want %v: Qory Apiary refuses an event of a kind the list lacks, and shows each label", got, wantEvents)
 	}
 	if source["comments"] != true {
 		t.Errorf("the source role's comments is %v, want true: Qory Apiary writes a comment entry for each comment a person writes on a work item taken in from an issue", source["comments"])
@@ -576,6 +598,15 @@ func TestDescribeHasASourceRoleTheContractAccepts(t *testing.T) {
 		},
 		"a collection noun with an unknown member": func(s map[string]any) {
 			s["collection_noun"].(map[string]any)["few"] = "repos"
+		},
+		"no event kind in the list": func(s map[string]any) { s["event_kinds"] = []any{} },
+		"an event kind in capitals": func(s map[string]any) { s["event_kinds"].([]any)[0].(map[string]any)["kind"] = "Change.conflicted" },
+		"an event kind named twice": func(s map[string]any) {
+			s["event_kinds"].([]any)[1].(map[string]any)["kind"] = contracts.EventChangeConflicted
+		},
+		"an event kind without label": func(s map[string]any) { delete(s["event_kinds"].([]any)[0].(map[string]any), "label") },
+		"an event label of 101 characters": func(s map[string]any) {
+			s["event_kinds"].([]any)[0].(map[string]any)["label"] = strings.Repeat("a", 101)
 		},
 		"change nouns in capitals": func(s map[string]any) {
 			s["change_nouns"].(map[string]any)[github.ChangeKindPullRequest].(map[string]any)["one"] = "Pull request"

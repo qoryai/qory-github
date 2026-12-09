@@ -48,6 +48,8 @@ import (
 //   - environments: the environment_ref serve last sent for a collection, by its ref,
 //     kept once Qory Apiary took the listing's part that names the collection, none for
 //     a collection sent with none, see [keepEnvironment].
+//   - watched: the pull requests serve opened from change_request entries and watches,
+//     with their base branches, one record of a repository by its ref, see [nsWatched].
 const (
 	nsInstallations = "installations"
 	nsCollections   = "collections"
@@ -445,9 +447,9 @@ func wasDeleted(st *store.Store, installation int64) (bool, error) {
 
 // dropInstallation drops what the store keeps of the installation: the records of the
 // collections it reaches, which are its repositories, whether they are linked, their
-// pulls and the environment_refs sent for them, and then its link. A repository's
-// record that a listing of another installation claimed meanwhile stays, see
-// [dropReach].
+// pulls, the environment_refs sent for them and the pull requests watched in them, and
+// then its link. A repository's record that a listing of another installation claimed
+// meanwhile stays, see [dropReach].
 func dropInstallation(st *store.Store, installation int64) error {
 	refs, err := reachedBy(st, installation)
 	if err != nil {
@@ -457,10 +459,8 @@ func dropInstallation(st *store.Store, installation int64) error {
 		if err := dropReach(st, ref, installation); err != nil {
 			return err
 		}
-		for _, ns := range repositoryRecords {
-			if err := st.Delete(ns, collectionKey(ref)); err != nil {
-				return err
-			}
+		if err := dropRepositoryRecords(st, ref); err != nil {
+			return err
 		}
 		if err := unlinkCollection(st, ref); err != nil {
 			return err
@@ -513,24 +513,32 @@ func linkCollection(st *store.Store, ref string) error {
 	return st.Put(nsCollections, collectionKey(ref), []byte("linked"), 0)
 }
 
-// unlinkCollection marks the collection not linked, as the change feed says.
+// unlinkCollection marks the collection not linked, as the change feed says, and drops
+// the pull requests watched in it, see [dropWatched].
 func unlinkCollection(st *store.Store, ref string) error {
 	linkMu.Lock()
 	defer linkMu.Unlock()
-	return st.Delete(nsCollections, collectionKey(ref))
+	if err := st.Delete(nsCollections, collectionKey(ref)); err != nil {
+		return err
+	}
+	return dropWatched(st, ref)
 }
 
 // unlinkSince marks the collection not linked, as Qory Apiary's answer to a request
 // that began at the moment began says, or as serve's drop of the repository's records
 // that began then does, unless a link was stored after that moment, and says whether it
-// did.
+// did. When it does, it drops the pull requests watched in the collection, see
+// [dropWatched].
 func unlinkSince(st *store.Store, ref string, began uint64) (bool, error) {
 	linkMu.Lock()
 	defer linkMu.Unlock()
 	if at, ok := linkedAt.Load(linkMark{st, collectionKey(ref)}); ok && at.(uint64) > began {
 		return false, nil
 	}
-	return true, st.Delete(nsCollections, collectionKey(ref))
+	if err := st.Delete(nsCollections, collectionKey(ref)); err != nil {
+		return true, err
+	}
+	return true, dropWatched(st, ref)
 }
 
 // collectionLinked is whether the collection is linked.
@@ -611,12 +619,20 @@ func dropReach(st *store.Store, ref string, installation int64) error {
 	return st.Delete(nsRepositories, collectionKey(ref))
 }
 
-// repositoryRecords are the namespaces that keep a record of a repository by its
-// collection's key, which a drop of the repository's records drops besides which
-// installation reaches it, see [dropReach]: its pulls and the environment_ref sent for
-// it. Whether its collection is linked is dropped apart, see [unlinkCollection] and
-// [unlinkSince].
-var repositoryRecords = []string{nsPulls, nsEnvironments}
+// dropRepositoryRecords drops the records of the repository of the collection ref that
+// a drop of the repository drops besides which installation reaches it, see
+// [dropReach]: its pulls, the environment_ref sent for it and the pull requests watched
+// in it, through [dropWatched], so their commits leave the index and an update under
+// way is not kept. Whether its collection is linked is dropped apart, see
+// [unlinkCollection] and [unlinkSince], which drop the pull requests watched with it.
+func dropRepositoryRecords(st *store.Store, ref string) error {
+	for _, ns := range []string{nsPulls, nsEnvironments} {
+		if err := st.Delete(ns, collectionKey(ref)); err != nil {
+			return err
+		}
+	}
+	return dropWatched(st, ref)
+}
 
 // keepEnvironment keeps env as the environment_ref serve last sent for the collection
 // ref, once Qory Apiary took the listing's part that names it; none drops what was kept.

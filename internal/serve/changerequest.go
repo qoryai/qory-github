@@ -143,7 +143,7 @@ func (a *Adapter) repositoryOf(ctx context.Context, id int64, ch contracts.Chang
 		Client: a.GitHub,
 		Pacer:  a.pacer(installation),
 		Token:  func(ctx context.Context) (string, error) { return a.token(ctx, installation, id, "read") },
-		Slug:   a.Slug,
+		Slug:   a.slug(),
 	}
 	repo, _, err := l.ReadRepository(ctx, id)
 	err = a.forgetOn401(installation, github.Scrubbed(err))
@@ -259,7 +259,7 @@ func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, u
 	case err != nil:
 		return contracts.ChangesSubmitted{}, fmt.Errorf("%w%s", err, where)
 	}
-	d := github.Draft{Repository: repo, Branch: data.Branch, Base: data.BaseBranch, Title: ch.Title, Description: ch.Text, AsDraft: !ch.HandedOver}
+	d := github.Draft{Repository: repo, Branch: data.Branch, Base: data.BaseBranch, Title: ch.Title, Description: ch.Text, AsDraft: !ch.HandedOver, App: a.slug(), AppNow: a.appSlugNow}
 	if ch.Previous != nil {
 		d.PreviousTitle = ch.Previous.Title
 		d.Number = previousNumber(ch.Previous.Address)
@@ -276,9 +276,17 @@ func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, u
 	default:
 		return contracts.ChangesSubmitted{}, fmt.Errorf("%w%s", err, where)
 	}
+	if err := watchDraft(a.Store, a.clock(), ch, installation, data, got); err != nil {
+		return contracts.ChangesSubmitted{}, fmt.Errorf("%w%s", err, where)
+	}
+	if a.events != nil {
+		// Read beside the feed, so a conflict or an out-of-date head that the pull
+		// request has as it opens is seen before the periodic check.
+		a.readSoon(watchRepo{installation: installation, id: id, ref: ch.Target.Collection, repo: repo}, got.Number)
+	}
 	result.Draft = &replyDraft{Number: int64(got.Number), Title: replyTitle(got.Title, ch.Title), State: got.State}
 	reply.Action = actions[got.Action]
-	reply.Address = &contracts.ChangeAddress{URL: got.URL, Ref: strconv.Itoa(got.Number)}
+	reply.Address = &contracts.ChangeAddress{URL: got.URL, Ref: "#" + strconv.Itoa(got.Number)}
 	return withData(reply, result)
 }
 
@@ -286,18 +294,24 @@ func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, u
 // or is not true or false, as an earlier Qory Apiary writes it.
 const fixHandedOver = "Update Qory Apiary, so that each change request has handed_over set to true or false."
 
-// previousNumber is the number of the pull request at the address that the adapter
-// reported for the previous version, read from its ref, or 0 when the entry has no
-// address or the ref is no number from 1 to 9223372036854775807 as the reply writes it.
-// The number is a hint: [github.Client.SubmitDraft] uses it only when GitHub has a pull
-// request with that number from the entry's branch, and otherwise finds the pull request
-// by the branch.
+// previousNumber is the number of the pull request at previous.address, the newest
+// address that the adapter reported for this change request, read from its ref. The ref
+// has the form #31, "#" then the number, from 1 to 9223372036854775807, as the reply
+// writes it. previousNumber is 0 when the entry has no address or the ref has another
+// form. The number is a hint: [github.Client.SubmitDraft] uses it only when GitHub has a
+// pull request with that number from the entry's branch, and otherwise finds the pull
+// request by the branch.
 func previousNumber(address *contracts.ChangeAddress) int {
-	// The reply writes the number as decimal digits, with no sign and no leading zero.
-	if address == nil || address.Ref == "" || address.Ref[0] == '0' || strings.Trim(address.Ref, "0123456789") != "" {
+	// The reply writes "#" and the number as decimal digits, with no sign and no leading
+	// zero.
+	if address == nil {
 		return 0
 	}
-	n, err := strconv.ParseInt(address.Ref, 10, 64)
+	digits, ok := strings.CutPrefix(address.Ref, "#")
+	if !ok || digits == "" || digits[0] == '0' || strings.Trim(digits, "0123456789") != "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(digits, 10, 64)
 	if err != nil {
 		return 0
 	}

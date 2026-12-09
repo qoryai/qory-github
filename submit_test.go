@@ -71,7 +71,7 @@ func TestSubmitDraftStopsATitleOrATextThatBreaksTheRulesBeforeAnyRequest(t *test
 		{"a stopped character", "T\u202e", "D", fixTitleStopped},
 		{"a blank title", " \u200d ", "D", fixTitleBlank},
 	} {
-		_, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, "tok", Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, Branch: "qory/wi_1", Base: "main", Title: tc.title, Description: tc.text})
+		_, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, "tok", Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, App: "qory", Branch: "qory/wi_1", Base: "main", Title: tc.title, Description: tc.text})
 		refused, ok := err.(*SubmitRefused)
 		if !ok || refused.Reason != ReasonRefused || refused.Fix != tc.fix {
 			t.Errorf("%s: %#v", tc.name, err)
@@ -92,7 +92,7 @@ func TestAnAnswerThatEchoesTheTokenDoesNotCarryItInTheRefusal(t *testing.T) {
 		w.Write([]byte(`{"message":"Bad credentials ` + tok + ` sent"}`))
 	}))
 	defer srv.Close()
-	_, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, tok, Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D"})
+	_, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, tok, Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, App: "qory", Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D"})
 	refused, ok := err.(*SubmitRefused)
 	if !ok || refused.Reason != ReasonRefused || refused.Status != 400 || strings.Contains(refused.Message, tok) || !strings.Contains(refused.Detail(), "GitHub returned 400: Bad credentials [removed] sent") {
 		t.Errorf("%#v", err)
@@ -512,7 +512,7 @@ func postedDrafts(t *testing.T, asDraft bool, answer func(draft bool) (int, stri
 		}
 	}))
 	defer srv.Close()
-	d := Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D", AsDraft: asDraft}
+	d := Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, App: "qory", Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D", AsDraft: asDraft}
 	res, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, "tok", d)
 	return res, posted, err
 }
@@ -626,6 +626,115 @@ func TestAReadyPullRequestThatGetsTheDraftRefusalIsRefusedAfterOneRequest(t *tes
 	}
 	if len(posted) != 1 || posted[0]["draft"] != false {
 		t.Errorf("the requests to open are %v", posted)
+	}
+}
+
+// existsAnswer is GitHub's 422 that a pull request from qory/wi_1 exists already.
+const existsAnswer = `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for acme:qory/wi_1."}]}`
+
+// pullOn is pull request 7 from qory/wi_1 of acme/widgets into main, opened by login of
+// type kind, as GitHub writes it.
+func pullOn(login, kind string) string {
+	return `{"number":7,"html_url":"https://github.com/acme/widgets/pull/7","state":"open","draft":true,"title":"T","body":null,"user":{"login":"` + login + `","type":"` + kind + `"},"head":{"ref":"qory/wi_1","sha":"0123456789abcdef0123456789abcdef01234567","repo":{"full_name":"acme/widgets"}},"base":{"ref":"main"}}`
+}
+
+// existsServer answers the listings of the branch's open pull requests with lists, in
+// order, the requests to open with opens, in order, the read of pull request 7 with
+// pull, and its update with 200, and counts the updates.
+func existsServer(t *testing.T, lists []string, opens []int, pull string, patched *int) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls" && len(lists) > 0:
+			io.WriteString(w, lists[0])
+			lists = lists[1:]
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/pulls" && len(opens) > 0:
+			status := opens[0]
+			opens = opens[1:]
+			w.WriteHeader(status)
+			if status == 422 {
+				io.WriteString(w, existsAnswer)
+			} else {
+				io.WriteString(w, `{"message":"Bad Gateway"}`)
+			}
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/7":
+			io.WriteString(w, pull)
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/widgets/pulls/7":
+			*patched++
+			io.WriteString(w, pull)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestAPullRequestThatExistsAlreadyIsTriedAgainUnlessItIsAnothers: the App's request to
+// open fails with a 502 though GitHub opened the pull request, which the next listing
+// misses; the next request to open gets the 422 that it exists, and the listing after
+// it has the App's, so the call may pass; the next call finds and updates it. A 422 when
+// the listing has neither the App's nor another's may pass too. A 422 when the listing
+// has a person's pull request into main, and none of the App's, is refused with the fix
+// alone, and nothing is written to it.
+func TestAPullRequestThatExistsAlreadyIsTriedAgainUnlessItIsAnothers(t *testing.T) {
+	d := Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, App: "qory", Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D", AsDraft: true}
+	ctx := context.Background()
+	var refused *SubmitRefused
+	patched := 0
+	app := pullOn("qory[bot]", "Bot")
+	c := Client{API: existsServer(t, []string{`[]`, `[]`, `[` + app + `]`, `[` + app + `]`}, []int{502, 422}, app, &patched).URL}
+	for try := 1; try <= 2; try++ {
+		if _, err := c.SubmitDraft(ctx, nil, "tok", d); err == nil || errors.As(err, &refused) {
+			t.Fatalf("try %d: %#v", try, err)
+		}
+	}
+	if res, err := c.SubmitDraft(ctx, nil, "tok", d); err != nil || res.Number != 7 || res.Action != DraftUpdated || patched != 1 {
+		t.Errorf("the third try: %+v, %v, %d updates", res, err, patched)
+	}
+	c = Client{API: existsServer(t, []string{`[]`, `[]`}, []int{422}, "", &patched).URL}
+	if _, err := c.SubmitDraft(ctx, nil, "tok", d); errors.As(err, &refused) {
+		t.Errorf("none found: %#v", err)
+	} else if status, _ := AnswerOf(err); status != 422 {
+		t.Errorf("none found: the status is %d", status)
+	}
+	patched = 0
+	dana := pullOn("dana", "User")
+	c = Client{API: existsServer(t, []string{`[` + dana + `]`, `[` + dana + `]`}, []int{422}, dana, &patched).URL}
+	_, err := c.SubmitDraft(ctx, nil, "tok", d)
+	const want = "Another pull request is open on branch qory/wi_1. Close it, then submit again."
+	if !errors.As(err, &refused) || refused.Reason != ReasonRefused || refused.Detail() != want || patched != 0 {
+		t.Errorf("a person's: %#v, %d updates", err, patched)
+	}
+}
+
+// TestSubmitDraftReturnsTheHeadCommitGitHubAnswers: the head commit in GitHub's answer,
+// to the request that opens the pull request or to the read of one that is kept, is the
+// result's HeadSHA; an answer with no commit's id there leaves it empty.
+func TestSubmitDraftReturnsTheHeadCommitGitHubAnswers(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	for _, c := range []struct{ head, want string }{{`{"ref":"qory/wi_1","sha":"` + sha + `"}`, sha}, {`{"ref":"qory/wi_1","sha":"main"}`, ""}, {`{"ref":"qory/wi_1"}`, ""}} {
+		res, _, err := postedDrafts(t, false, func(bool) (int, string) {
+			return 201, `{"number":7,"html_url":"https://github.com/acme/widgets/pull/7","state":"open","title":"T","head":` + c.head + `}`
+		})
+		if err != nil || res.HeadSHA != c.want {
+			t.Errorf("opened, head %s: %+v, %v", c.head, res, err)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/repos/acme/widgets/pulls/7" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write([]byte(`{"number":7,"html_url":"https://github.com/acme/widgets/pull/7","state":"closed","merged":true,"title":"T","user":{"login":"qory[bot]","type":"Bot"},"head":{"ref":"qory/wi_1","sha":"` + sha + `","repo":{"full_name":"acme/widgets"}}}`))
+	}))
+	defer srv.Close()
+	d := Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, App: "qory", Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D", Number: 7}
+	res, err := Client{API: srv.URL}.SubmitDraft(context.Background(), nil, "tok", d)
+	if err != nil || res.Action != DraftKept || res.HeadSHA != sha {
+		t.Errorf("kept: %+v, %v", res, err)
 	}
 }
 

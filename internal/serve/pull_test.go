@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1889,12 +1890,19 @@ func roundAt(p *puller, clock *pullClock, at time.Duration) {
 }
 
 // listPagesAfterRefusal are the pages of the installation's repositories GitHub was
-// asked for after its last answer to a mint, in order.
+// asked for after its last answer to a mint before the last such page, in order: the
+// periodic check of the pull requests mints after it.
 func (f *fakeGitHub) listPagesAfterRefusal() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	last := -1
+	lastPage := len(f.requests)
 	for i, r := range f.requests {
+		if strings.HasPrefix(r, "GET /installation/repositories") {
+			lastPage = i
+		}
+	}
+	last := -1
+	for i, r := range f.requests[:lastPage] {
 		if strings.HasSuffix(r, "/access_tokens") {
 			last = i
 		}
@@ -2989,4 +2997,490 @@ func TestAGrantEndRefusedForGoodIsNotSentByLaterRounds(t *testing.T) {
 	if held, _ := grantOf(w.st, 42); held != testConnection {
 		t.Errorf("the grant is %q", held)
 	}
+}
+
+// sweeping is [pulling] with an outbox of work item events on the fake clock and its
+// sender, which keeps in the watch record what the fake Qory Apiary took, and
+// acme/widgets pulled an hour ago, so a round reads what changed in it and then checks
+// the pull requests serve watches there.
+func sweeping(t *testing.T) (*wired, *puller, *pullClock) {
+	t.Helper()
+	w, _, p, clock := pulling(t)
+	keepPulled(w.st, refOf("acme/widgets"), pullMark{Since: pullStart.Add(-time.Hour), Listed: pullStart})
+	w.adapter.events = newOutbox(w.st, clock.now)
+	t.Cleanup(w.adapter.stopRechecks)
+	setGitHub(w.gh, func(f *fakeGitHub) { f.watchFake = newWatchFake() })
+	s := &eventSender{outbox: w.adapter.events, apiary: w.client, log: w.client.Log, subject: watchSubjectOf(w.st), delivered: watchDelivered(w.adapter.events, w.client.Log), dropped: watchRefused(w.adapter.events, w.client.Log)}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); s.run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return w, p, clock
+}
+
+// issueCommentOn is a comment by dana in the conversation of acme/widgets's pull
+// request n, made at at, as GitHub lists it.
+func issueCommentOn(n int, node string, at time.Time) map[string]any {
+	return map[string]any{
+		"node_id": node, "user": map[string]any{"login": "dana"}, "body": "Looks good.",
+		"html_url": "https://github.com/acme/widgets/pull/" + strconv.Itoa(n) + "#issuecomment-1", "created_at": at.Format(time.RFC3339),
+	}
+}
+
+// TestTheRoundChecksThePullRequestsServeWatches has the round check two watched pull
+// requests with no webhook: 1 into main conflicts, is 2 commits behind, its build
+// failed, and has a comment; 2 into release is 3 commits behind, and its checks pass.
+// main's checks fail. The round sends 1's conflict, out-of-date, failed checks and
+// comment, 2's out-of-date, and main's failure. The next round, once 1's build passes,
+// clears its failed checks, does not send the comment again, and forgets a comment key
+// seen long ago.
+func TestTheRoundChecksThePullRequestsServeWatches(t *testing.T) {
+	w, p, clock := sweeping(t)
+	w.watchPull(t, 1, sha(5), "main", isFalse)
+	w.watchPull(t, 2, sha(7), "release", isTrue)
+	commented := pullStart.Add(-time.Minute)
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.tips["main"], f.tips["release"] = sha(6), sha(8)
+		f.behind[sha(6)+"..."+sha(5)], f.behind[sha(8)+"..."+sha(7)] = 2, 3
+		f.runs[sha(5)], f.runs[sha(6)] = []map[string]any{failedRun("build")}, []map[string]any{failedRun("test")}
+		f.runs[sha(7)] = []map[string]any{{"name": "build", "status": "completed", "conclusion": "success"}}
+		f.pullComments["issues/1/comments"] = []map[string]any{issueCommentOn(1, "IC_1", commented)}
+	})
+	roundAt(p, clock, 0)
+	key := sha(5) + "/" + sha(6)
+	want := []string{
+		"change.base_failed open " + sha(6) + ": Checks fail on main at " + shortSha(sha(6)) + ".",
+		"change.checks_failed open " + sha(5) + ": 1 check failed on the pull request: build.",
+		"change.conflicted open " + key + ": The pull request has merge conflicts with main.",
+		"change.out_of_date open " + key + ": The pull request is 2 commits behind main.",
+		"change.out_of_date open " + sha(7) + "/" + sha(8) + ": The pull request is 3 commits behind release.",
+		"change.review_commented open IC_1: dana commented on the pull request.",
+	}
+	if got := w.eventsSent(t, 6); !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
+	}
+	eventually(t, "the opens and the comment kept", func() bool {
+		d := watchedDraftOf(t, w.st, widgetsRef, 1)
+		return len(d.Open) == 3 && d.Seen["IC_1"] != 0
+	})
+	if d := watchedDraftOf(t, w.st, widgetsRef, 1); !d.CommentsSince.Equal(commented) || !d.ReadAt.Equal(pullStart) {
+		t.Errorf("the record %+v", d)
+	}
+	if err := updateWatched(w.st, widgetsRef, pullStart, func(r *watched) error {
+		r.Drafts[1].Seen["IC_old"] = commented.Add(-2 * time.Hour).Unix()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.runs[sha(5)] = []map[string]any{{"name": "build", "status": "completed", "conclusion": "success"}}
+	})
+	roundAt(p, clock, time.Hour)
+	if got := w.eventsSent(t, 7)[6]; brief(got) != "change.checks_failed cleared "+sha(5)+": The checks on the pull request pass." {
+		t.Errorf("event %q", brief(got))
+	}
+	if asked := w.ghRequests("/repos/acme/widgets/issues/1/comments?"); asked != 2 || w.ghRequests("/issues/1/comments?per_page=100&since=2026-03-01T11%3A54%3A00Z") != 1 {
+		t.Errorf("the comments were read %d times, not from 5 minutes before the comment", asked)
+	}
+	if d := watchedDraftOf(t, w.st, widgetsRef, 1); len(d.Seen) != 1 || d.Seen["IC_1"] == 0 {
+		t.Errorf("seen %v", d.Seen)
+	}
+}
+
+// TestACommentWhoseEventWasDroppedIsSentAgain has the round read two comments on the
+// watched pull request 1, A made two hours before B: Qory Apiary answers 404 to A's
+// event, so it is dropped, and takes B's. comments_since stays at A, so the next round
+// reads the comments from before A, sends A again, and not B.
+func TestACommentWhoseEventWasDroppedIsSentAgain(t *testing.T) {
+	w, p, clock := sweeping(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	commentA, commentB := pullStart.Add(-2*time.Hour), pullStart.Add(-time.Minute)
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.tips["main"] = sha(6)
+		f.pullComments["issues/1/comments"] = []map[string]any{issueCommentOn(1, "IC_A", commentA), issueCommentOn(1, "IC_B", commentB)}
+	})
+	w.apiary.refuse = func(route string, n int) (int, string) {
+		if route == routeWorkItemEvents && n == 1 {
+			return 404, `{"error":"not_found"}`
+		}
+		return 0, ""
+	}
+	roundAt(p, clock, 0)
+	got := w.eventsSent(t, 2)
+	if got[0].Key != "IC_A" || got[1].Key != "IC_B" {
+		t.Fatalf("events %q", briefs(got))
+	}
+	eventually(t, "B kept as seen", func() bool { return watchedDraftOf(t, w.st, widgetsRef, 1).Seen["IC_B"] != 0 })
+	if d := watchedDraftOf(t, w.st, widgetsRef, 1); !d.CommentsSince.Equal(commentA) || d.Seen["IC_A"] != 0 {
+		t.Fatalf("the record %+v", d)
+	}
+	roundAt(p, clock, time.Hour)
+	if got := w.eventsSent(t, 3)[2]; brief(got) != "change.review_commented open IC_A: dana commented on the pull request." {
+		t.Errorf("event %q", brief(got))
+	}
+	eventually(t, "A kept as seen", func() bool { return watchedDraftOf(t, w.st, widgetsRef, 1).Seen["IC_A"] != 0 })
+	if d := watchedDraftOf(t, w.st, widgetsRef, 1); !d.CommentsSince.Equal(commentA) {
+		t.Errorf("the record %+v", d)
+	}
+}
+
+// TestTheRoundSendsACommentAWebhookMissed has the watched pull request 1 read for
+// comments up to an hour before the round: comment M, made 5 minutes after, came with
+// no webhook, and comment W, made 20 minutes after, came with one, and Qory Apiary took
+// it. comments_since stays where the last round put it, so the round reads M and sends
+// it, and not W again.
+func TestTheRoundSendsACommentAWebhookMissed(t *testing.T) {
+	w, p, clock := sweeping(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	since := pullStart.Add(-time.Hour)
+	missed, hooked := since.Add(5*time.Minute), since.Add(20*time.Minute)
+	if err := updateWatched(w.st, widgetsRef, pullStart, func(r *watched) error {
+		r.Drafts[1].CommentsSince = since
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.tips["main"] = sha(6)
+		f.pullComments["issues/1/comments"] = []map[string]any{issueCommentOn(1, "IC_M", missed), issueCommentOn(1, "IC_W", hooked)}
+	})
+	webhook := github.CommentRead{Kind: github.CommentOnIssue, NodeID: "IC_W", Author: "dana", Body: "Looks good.", URL: "https://github.com/acme/widgets/pull/1#issuecomment-1", At: hooked}
+	if err := w.adapter.events.applyWatch(widgetsRef, watchReads{Pulls: map[int]pullReads{1: {Comments: []github.CommentRead{webhook}}}}); err != nil {
+		t.Fatal(err)
+	}
+	w.eventsSent(t, 1)
+	eventually(t, "W kept as seen", func() bool { return watchedDraftOf(t, w.st, widgetsRef, 1).Seen["IC_W"] != 0 })
+	if d := watchedDraftOf(t, w.st, widgetsRef, 1); !d.CommentsSince.Equal(since) {
+		t.Fatalf("a comment from a webhook moved comments_since to %v", d.CommentsSince)
+	}
+	roundAt(p, clock, 0)
+	if got := w.eventsSent(t, 2)[1]; got.Key != "IC_M" {
+		t.Errorf("event %q", brief(got))
+	}
+	if d := watchedDraftOf(t, w.st, widgetsRef, 1); !d.CommentsSince.Equal(missed) {
+		t.Errorf("comments_since %v, want the comment not yet taken", d.CommentsSince)
+	}
+}
+
+// TestTheRoundReadsAClosedPullRequestForAWeek has the record keep four watched pull
+// requests closed: 1 eight days ago with nothing open, 2 eight days ago with its
+// conflict open, 3 two days ago, and 4 eight days ago with its change.closed not taken
+// by Qory Apiary. Qory Apiary took the change.closed of 1, 2 and 3. The round reads 2,
+// whose condition is held, 3, which may still be reopened, and 4, whose change.closed
+// it sends, and not 1.
+func TestTheRoundReadsAClosedPullRequestForAWeek(t *testing.T) {
+	w, p, clock := sweeping(t)
+	for n := 1; n <= 4; n++ {
+		w.watchPull(t, n, sha(5), "main", isTrue)
+		w.setPull(n, func(p *ghPullRec) { p.closed = true })
+	}
+	if err := updateWatched(w.st, widgetsRef, pullStart, func(r *watched) error {
+		for n := 1; n <= 3; n++ {
+			r.Drafts[n].took(contracts.EventChangeClosed, contracts.EventOpen, sha(5))
+		}
+		r.Drafts[1].ClosedAt = pullStart.Add(-8 * 24 * time.Hour)
+		r.Drafts[2].ClosedAt = pullStart.Add(-8 * 24 * time.Hour)
+		r.Drafts[2].took(contracts.EventChangeConflicted, contracts.EventOpen, sha(5)+"/"+sha(6))
+		r.Drafts[3].ClosedAt = pullStart.Add(-2 * 24 * time.Hour)
+		r.Drafts[4].ClosedAt = pullStart.Add(-8 * 24 * time.Hour)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	roundAt(p, clock, 0)
+	got := w.eventsSent(t, 2)
+	want := []string{
+		"change.closed open " + sha(5) + ": The pull request was closed.",
+		"change.conflicted cleared " + sha(5) + "/" + sha(6) + ": The pull request was closed.",
+	}
+	if !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
+	}
+	for n, want := range map[int]int{1: 0, 2: 1, 3: 1, 4: 1} {
+		if got := w.ghRequests("GET /repos/acme/widgets/pulls/" + strconv.Itoa(n)); got != want {
+			t.Errorf("the pull request %d was read %d times, want %d", n, got, want)
+		}
+	}
+}
+
+// TestTheRoundClearsAClosedAndAMergedPullRequest has the round find two watched pull
+// requests into main conflicting, and main's checks failing; then GitHub has 1 closed
+// and 2 merged. The next round clears each conflict, says how each ended, sends
+// change.closed for 1 and change.accepted for 2, and keeps main watched while its
+// failure is open; the round after reads each closed pull request alone, nothing else
+// of it, and sends nothing again; once main's checks pass, the round clears main's
+// failure, and the record drops main.
+func TestTheRoundClearsAClosedAndAMergedPullRequest(t *testing.T) {
+	w, p, clock := sweeping(t)
+	w.watchPull(t, 1, sha(5), "main", isFalse)
+	w.watchPull(t, 2, sha(7), "main", isFalse)
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.tips["main"] = sha(6)
+		f.runs[sha(6)] = []map[string]any{failedRun("test")}
+	})
+	roundAt(p, clock, 0)
+	w.eventsSent(t, 3)
+	eventually(t, "the opens kept", func() bool {
+		w, err := loadWatched(w.st, widgetsRef)
+		return err == nil && len(w.Drafts[1].Open) == 1 && len(w.Drafts[2].Open) == 1 && slices.Equal(w.Bases["main"].Open, []string{sha(6)})
+	})
+	w.setPull(1, func(p *ghPullRec) { p.closed = true })
+	w.setPull(2, func(p *ghPullRec) { p.merged = true })
+	roundAt(p, clock, time.Hour)
+	want := []string{
+		"change.accepted open " + sha(902) + ": The pull request was merged.",
+		"change.closed open " + sha(5) + ": The pull request was closed.",
+		"change.conflicted cleared " + sha(5) + "/" + sha(6) + ": The pull request was closed.",
+		"change.conflicted cleared " + sha(7) + "/" + sha(6) + ": The pull request was merged.",
+	}
+	if got := w.eventsSent(t, 7)[3:]; !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
+	}
+	eventually(t, "only the ends open", func() bool {
+		w, err := loadWatched(w.st, widgetsRef)
+		return err == nil && reflect.DeepEqual(w.Drafts[1].Open, map[string][]string{contracts.EventChangeClosed: {sha(5)}}) &&
+			reflect.DeepEqual(w.Drafts[2].Open, map[string][]string{contracts.EventChangeAccepted: {sha(902)}})
+	})
+	if d := watchedDraftOf(t, w.st, widgetsRef, 2); !d.ClosedAt.Equal(pullStart.Add(time.Hour)) {
+		t.Errorf("closed_at %v", d.ClosedAt)
+	}
+	closedReads := func() (pulls, more int) {
+		pulls = w.ghRequests("GET /repos/acme/widgets/pulls/1") + w.ghRequests("GET /repos/acme/widgets/pulls/2")
+		more = w.ghRequests("/compare/") + w.ghRequests("/commits/"+sha(5)) + w.ghRequests("/commits/"+sha(7)) + w.ghRequests("/comments") + w.ghRequests("/reviews")
+		return pulls, more
+	}
+	pulls, more := closedReads()
+	roundAt(p, clock, 2*time.Hour)
+	if n, m := closedReads(); n != pulls+2 || m != more {
+		t.Errorf("the closed pull requests were read %d times, and %d other reads made of them", n-pulls, m-more)
+	}
+	if r, err := loadWatched(w.st, widgetsRef); err != nil || r.Bases["main"] == nil {
+		t.Fatalf("main is no longer watched: %v", err)
+	}
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.runs[sha(6)] = []map[string]any{{"name": "test", "status": "completed", "conclusion": "success"}}
+	})
+	roundAt(p, clock, 3*time.Hour)
+	if got := w.eventsSent(t, 8)[7]; brief(got) != "change.base_failed cleared "+sha(6)+": Checks pass on main." {
+		t.Errorf("event %q", brief(got))
+	}
+	eventually(t, "main dropped", func() bool {
+		r, err := loadWatched(w.st, widgetsRef)
+		return err == nil && len(r.Bases) == 0
+	})
+}
+
+// TestTheRoundSendsReadyForReviewAndRunningChecks has the watched pull request 1 ready
+// for review on GitHub, with its build in progress, and no webhook: the round opens
+// change.handed_over and change.checks_running for its head. Once the build passes and
+// the pull request is a draft again, the next round clears both.
+func TestTheRoundSendsReadyForReviewAndRunningChecks(t *testing.T) {
+	w, p, clock := sweeping(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	w.setPull(1, func(p *ghPullRec) { p.draft = false })
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.tips["main"] = sha(6)
+		f.runs[sha(5)] = []map[string]any{{"name": "build", "status": "in_progress", "conclusion": nil}}
+	})
+	roundAt(p, clock, 0)
+	want := []string{
+		"change.checks_running open " + sha(5) + ": Checks are running on the pull request.",
+		"change.handed_over open " + sha(5) + ": The pull request is ready for review.",
+	}
+	if got := w.eventsSent(t, 2); !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
+	}
+	eventually(t, "the opens kept", func() bool { return len(watchedDraftOf(t, w.st, widgetsRef, 1).Open) == 2 })
+	w.setPull(1, func(p *ghPullRec) { p.draft = true })
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.runs[sha(5)] = []map[string]any{{"name": "build", "status": "completed", "conclusion": "success"}}
+	})
+	roundAt(p, clock, time.Hour)
+	want = []string{
+		"change.checks_running cleared " + sha(5) + ": The checks on the pull request finished.",
+		"change.handed_over cleared " + sha(5) + ": The pull request was converted to a draft.",
+	}
+	if got := w.eventsSent(t, 4)[2:]; !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
+	}
+}
+
+// TestTheRoundSeesAPullRequestReopenedWithNoWebhook has the record keep the watched pull
+// request 1 closed, as GitHub has it: the round reads the pull request alone and sends
+// change.closed. Then it is reopened, conflicting with main, and no webhook comes: the
+// next round reads it in full, clears change.closed, sends the conflict, and the record
+// has it open.
+func TestTheRoundSeesAPullRequestReopenedWithNoWebhook(t *testing.T) {
+	w, p, clock := sweeping(t)
+	w.watchPull(t, 1, sha(5), "main", isFalse)
+	if err := updateWatched(w.st, widgetsRef, pullStart, func(r *watched) error {
+		r.Drafts[1].ClosedAt = pullStart.Add(-time.Hour)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.setPull(1, func(p *ghPullRec) { p.closed = true })
+	setGitHub(w.gh, func(f *fakeGitHub) { f.tips["main"] = sha(6) })
+	roundAt(p, clock, 0)
+	if n := w.ghRequests("GET /repos/acme/widgets/pulls/1"); n != 1 {
+		t.Errorf("the closed pull request was read %d times", n)
+	}
+	if n := w.ghRequests("/compare/") + w.ghRequests("/commits/"+sha(5)) + w.ghRequests("/issues/1/comments"); n != 0 {
+		t.Errorf("%d reads of the closed pull request's head or comments", n)
+	}
+	if got := w.eventsSent(t, 1)[0]; brief(got) != "change.closed open "+sha(5)+": The pull request was closed." {
+		t.Errorf("event %q", brief(got))
+	}
+	eventually(t, "change.closed taken", func() bool { return len(watchedDraftOf(t, w.st, widgetsRef, 1).Open) == 1 })
+	w.setPull(1, func(p *ghPullRec) { p.closed = false })
+	roundAt(p, clock, time.Hour)
+	want := []string{
+		"change.closed cleared " + sha(5) + ": The pull request was reopened.",
+		"change.conflicted open " + sha(5) + "/" + sha(6) + ": The pull request has merge conflicts with main.",
+	}
+	if got := w.eventsSent(t, 3)[1:]; !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
+	}
+	if d := watchedDraftOf(t, w.st, widgetsRef, 1); !d.ClosedAt.IsZero() {
+		t.Errorf("the record has it closed at %v", d.ClosedAt)
+	}
+}
+
+// TestAFailedReadOfAPullRequestLeavesTheOthers has GitHub answer the read of the watched
+// pull request 1 with 502: the round logs it and still sends the conflict of 2, and the
+// record of 1 is as it was.
+func TestAFailedReadOfAPullRequestLeavesTheOthers(t *testing.T) {
+	w, p, clock := sweeping(t)
+	w.watchPull(t, 1, sha(5), "main", isFalse)
+	w.watchPull(t, 2, sha(7), "main", isFalse)
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.tips["main"] = sha(6)
+		f.pullFail = func(method, path string) (int, string) {
+			if path == "/repos/acme/widgets/pulls/1" {
+				return 502, `{"message":"Bad Gateway"}`
+			}
+			return 0, ""
+		}
+	})
+	roundAt(p, clock, time.Hour)
+	got := w.eventsSent(t, 1)
+	if brief(got[0]) != "change.conflicted open "+sha(7)+"/"+sha(6)+": The pull request has merge conflicts with main." {
+		t.Errorf("event %q", brief(got[0]))
+	}
+	if d := watchedDraftOf(t, w.st, widgetsRef, 1); !d.ReadAt.Equal(pullStart) || d.HeadSHA != sha(5) {
+		t.Errorf("the record of 1: %+v", d)
+	}
+	if log := w.log.String(); !strings.Contains(log, "checking a pull request serve watches") || !strings.Contains(log, `"number":1`) {
+		t.Errorf("the log %s", log)
+	}
+}
+
+// TestASweepReadOlderThanAWebhooksIsNotApplied has the round read the watched pull
+// request 1 at sha(5); GitHub answers, then the pull request moves to sha(7), which
+// conflicts, and a webhook's read of it, which began a second later, is applied before
+// the round's read ends. The round's read does not take the record back to sha(5), and
+// sends nothing for it. The webhook's read is applied as the handler applies it, since a
+// read of GitHub would wait for the round's, which holds the installation's turn.
+func TestASweepReadOlderThanAWebhooksIsNotApplied(t *testing.T) {
+	w, p, clock := sweeping(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	repo := watchRepo{installation: 42, id: widgetsID, ref: widgetsRef, repo: github.Repository{Owner: "acme", Name: "widgets"}}
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.tips["main"] = sha(6)
+		f.runs[sha(5)] = []map[string]any{failedRun("build")}
+		f.answered = func(f *fakeGitHub, request string, _ []byte) {
+			if request != "GET /repos/acme/widgets/pulls/1" {
+				return
+			}
+			f.answered = nil
+			for _, p := range f.pulls {
+				p.sha, p.mergeable = sha(7), isFalse
+			}
+			clock.mu.Lock()
+			clock.t = clock.t.Add(time.Second)
+			clock.mu.Unlock()
+			newer := watchReads{
+				Pulls: map[int]pullReads{1: {Pull: &github.PullRead{Number: 1, State: "open", Draft: true, Mergeable: isFalse, HeadSHA: sha(7), HeadRef: testBranch + "-1", BaseRef: "main"}, Behind: ptr(0), Checks: checksIn(github.ChecksNone)}},
+				Bases: map[string]baseReads{"main": {Tip: sha(6), Checks: checksIn(github.ChecksNone)}},
+				At:    w.adapter.clock(),
+			}
+			if err := w.adapter.applyRead(repo, newer); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	roundAt(p, clock, 0)
+	got := w.eventsSent(t, 1)
+	if brief(got[0]) != "change.conflicted open "+sha(7)+"/"+sha(6)+": The pull request has merge conflicts with main." {
+		t.Errorf("event %q", brief(got[0]))
+	}
+	if d := watchedDraftOf(t, w.st, widgetsRef, 1); d.HeadSHA != sha(7) || !d.ReadAt.Equal(pullStart.Add(time.Second)) {
+		t.Errorf("the record %+v", d)
+	}
+}
+
+// TestASweepReadOlderThanAChangeRequestsHeadIsNotApplied has the round read the watched
+// pull request 1 at sha(5), whose build failed; GitHub answers, then a change request
+// entry updates the pull request, whose head GitHub returns at sha(7), a second later.
+// The round's read does not take the record back to sha(5), and sends nothing for it.
+func TestASweepReadOlderThanAChangeRequestsHeadIsNotApplied(t *testing.T) {
+	w, p, clock := sweeping(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	entry := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft))
+	data, err := github.ParsePullRequestData(entry.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data.BaseBranch = "main"
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.tips["main"] = sha(6)
+		f.runs[sha(5)] = []map[string]any{failedRun("build")}
+		f.answered = func(f *fakeGitHub, request string, _ []byte) {
+			if request != "GET /repos/acme/widgets/pulls/1" {
+				return
+			}
+			f.answered = nil
+			for _, p := range f.pulls {
+				p.sha = sha(7)
+			}
+			clock.mu.Lock()
+			clock.t = clock.t.Add(time.Second)
+			clock.mu.Unlock()
+			got := github.DraftResult{Number: 1, State: github.DraftStateOpen, Action: github.DraftUpdated, HeadSHA: sha(7)}
+			if err := watchDraft(w.st, w.adapter.clock(), entry, 42, data, got); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	roundAt(p, clock, 0)
+	if d := watchedDraftOf(t, w.st, widgetsRef, 1); d.HeadSHA != sha(7) || !d.ReadAt.Equal(pullStart.Add(time.Second)) {
+		t.Errorf("the record %+v", d)
+	}
+	if got, _, err := w.adapter.events.waiting(); err != nil || len(got) != 0 || len(w.workItemEvents(t)) != 0 {
+		t.Errorf("events for the old head: %+v, %v", got, err)
+	}
+}
+
+// TestTheRoundClearsWhatAClosedPullRequestLeftOpen has the record keep the watched pull
+// request 1 closed with its conflict still open, as when the cleared event was dropped,
+// and its change.closed taken: the round reads it, closed on GitHub, and clears the
+// conflict again, and sends nothing else.
+func TestTheRoundClearsWhatAClosedPullRequestLeftOpen(t *testing.T) {
+	w, p, clock := sweeping(t)
+	w.watchPull(t, 1, sha(5), "main", isFalse)
+	key := sha(5) + "/" + sha(6)
+	if err := updateWatched(w.st, widgetsRef, pullStart, func(r *watched) error {
+		r.Drafts[1].ClosedAt = pullStart.Add(-time.Hour)
+		r.Drafts[1].took(contracts.EventChangeConflicted, contracts.EventOpen, key)
+		r.Drafts[1].took(contracts.EventChangeClosed, contracts.EventOpen, sha(5))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.setPull(1, func(p *ghPullRec) { p.closed = true })
+	roundAt(p, clock, 0)
+	if got := w.eventsSent(t, 1)[0]; brief(got) != "change.conflicted cleared "+key+": The pull request was closed." {
+		t.Errorf("event %q", brief(got))
+	}
+	eventually(t, "nothing open but the close", func() bool { return len(watchedDraftOf(t, w.st, widgetsRef, 1).Open) == 1 })
 }

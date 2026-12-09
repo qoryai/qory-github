@@ -42,6 +42,12 @@ const (
 	routeChangesSubmitted = "/v1/work-items/changes/submitted"
 	// routeConnectionsDisconnect ends a connection the source no longer grants access.
 	routeConnectionsDisconnect = "/v1/connections/disconnect"
+	// routeWorkItemEvents takes the work item events of the pull requests serve opened,
+	// see [Apiary.WorkItemEvent].
+	routeWorkItemEvents = "/v1/work-item-events"
+	// routeChangesSeen takes the pull requests of the linked repositories, see
+	// [Apiary.ChangesSeen].
+	routeChangesSeen = "/v1/changes-seen"
 	// headerContractVersion carries contracts.Revision on every request. It is not
 	// part of what the request's signature covers.
 	headerContractVersion = "X-Qory-Contract-Version"
@@ -340,6 +346,22 @@ func (a *Apiary) Items(ctx context.Context, req contracts.SourceItems) error {
 	return a.unlinkOn(err, req.CollectionRef, began)
 }
 
+// ChangesSeen sends POST /v1/changes-seen once: its time is when the pull requests were
+// read, and a retry needs a later time, which only a read again gives. A 429 is the
+// error, not waited out here: the caller waits, reads the pull requests again and sends
+// the new body, see [Adapter.seePull]. When Qory Apiary answers
+// 409 collection_not_linked, [Apiary.Unlinked] is called with the collection's ref, as
+// for [Apiary.Items], and the error is [Permanent].
+func (a *Apiary) ChangesSeen(ctx context.Context, req contracts.ChangesSeen) error {
+	began := linkMoment()
+	of := ""
+	if a.ConnectionOf != nil {
+		of = a.ConnectionOf(req.CollectionRef)
+	}
+	err := a.postOnce(ctx, nil, "sending the changes seen of "+req.CollectionRef, routeChangesSeen, "", of, req)
+	return a.unlinkOn(err, req.CollectionRef, began)
+}
+
 // Comments sends POST /v1/source-items/comments. An item's ref is the repository's id,
 // #, and the issue's number, so its collection is the part before #. Qory Apiary
 // answers 409 collection_not_linked for an item of a collection that is not linked,
@@ -624,21 +646,7 @@ func (a *Apiary) postAs(ctx context.Context, what, route, connection, of string,
 // or else with the enrolment in use as each try is sent.
 func (a *Apiary) postWith(ctx context.Context, e *enrolment, what, route, connection, of string, body func(time string) any) error {
 	for try := 1; ; try++ {
-		b, err := json.Marshal(body(contracts.FormatTime(a.now())))
-		if err != nil {
-			return Permanent(fmt.Errorf("%s: %w", what, err))
-		}
-		if len(b) > contracts.MaxRequest {
-			return Permanent(fmt.Errorf("%s: the request is larger than %d bytes, which Qory Apiary refuses", what, contracts.MaxRequest))
-		}
-		in := a.current()
-		if e != nil {
-			in = *e
-		}
-		ans, err := a.sendWith(ctx, in, what, http.MethodPost, route, b, maxPostAnswer, postTimeout)
-		if err == nil {
-			err = a.judge(what, ans, connection, of)
-		}
+		err := a.postOnce(ctx, e, what, route, connection, of, body(contracts.FormatTime(a.now())))
 		if wait, ok := retryWait(err); ok && try < rateLimitedTries {
 			if err := a.sleep(ctx, wait); err != nil {
 				return fmt.Errorf("%s: %w", what, err)
@@ -647,6 +655,27 @@ func (a *Apiary) postWith(ctx context.Context, e *enrolment, what, route, connec
 		}
 		return err
 	}
+}
+
+// postOnce sends body once, as [Apiary.postWith] sends each try, and returns the
+// answer as [Apiary.judge] reads it: a 429 is the error, not waited out.
+func (a *Apiary) postOnce(ctx context.Context, e *enrolment, what, route, connection, of string, body any) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return Permanent(fmt.Errorf("%s: %w", what, err))
+	}
+	if len(b) > contracts.MaxRequest {
+		return Permanent(fmt.Errorf("%s: the request is larger than %d bytes, which Qory Apiary refuses", what, contracts.MaxRequest))
+	}
+	in := a.current()
+	if e != nil {
+		in = *e
+	}
+	ans, err := a.sendWith(ctx, in, what, http.MethodPost, route, b, maxPostAnswer, postTimeout)
+	if err != nil {
+		return err
+	}
+	return a.judge(what, ans, connection, of)
 }
 
 // answer is Qory Apiary's answer to one request: its status, its body, whether its
@@ -808,7 +837,7 @@ func (a *Apiary) judge(what string, ans *answer, connection, of string) error {
 		return Held(fmt.Errorf("%s: Qory Apiary answered 401 unauthorized", what))
 	}
 	if !ans.signed {
-		return Outage(fmt.Errorf("%s: Qory Apiary's answer, %d, is not signed under a key of apiary_public_key, so it is not used", what, ans.status))
+		return Outage(&unsignedError{what: what, status: ans.status})
 	}
 	var refusal contracts.Refusal
 	if ans.status < 200 || ans.status >= 300 {
@@ -862,6 +891,17 @@ func (e *refusedError) Error() string {
 		return fmt.Sprintf("%s: Qory Apiary answered %d", e.what, e.status)
 	}
 	return fmt.Sprintf("%s: Qory Apiary answered %d %s", e.what, e.status, e.code)
+}
+
+// unsignedError is Qory Apiary's answer that is not signed under the pin: the request
+// it answers, as post names it, and the status, which is all serve reads of it.
+type unsignedError struct {
+	what   string
+	status int
+}
+
+func (e *unsignedError) Error() string {
+	return fmt.Sprintf("%s: Qory Apiary's answer, %d, is not signed under a key of apiary_public_key, so it is not used", e.what, e.status)
 }
 
 // sentAgain is whether err is a signed refusal of Qory Apiary's that changes nothing

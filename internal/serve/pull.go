@@ -611,7 +611,9 @@ func (p *puller) listReplaced(ctx context.Context) {
 // nothing of it changes, and the next round lists it again. Nothing holds back a
 // listing the same as the one before, so a repository whose Issues were turned off or
 // on since the last listing is sent with items false, or with no items, by the next
-// round that lists the installation, see [github.Lister.ListRepositories].
+// round that lists the installation, see [github.Lister.ListRepositories]. Once every
+// target is pulled, it sends their open pull requests in changes seen and checks the
+// pull requests serve watches in them, see [puller.sweep].
 func (p *puller) installationRound(ctx context.Context, installation int64, targets []pullTarget, start time.Time, begin time.Duration) {
 	if p.wait(ctx, start.Add(begin).Sub(p.clock())) != nil {
 		return
@@ -647,6 +649,7 @@ func (p *puller) installationRound(ctx context.Context, installation int64, targ
 			}
 		}
 	}
+	p.sweep(ctx, installation, targets)
 }
 
 // installationGone is a round's answer to GitHub's 404 for the installation's check,
@@ -867,7 +870,7 @@ func (p *puller) pull(ctx context.Context, ref string, installation int64, liste
 		Client: a.GitHub,
 		Pacer:  a.pacer(installation),
 		Token:  func(ctx context.Context) (string, error) { return a.token(ctx, installation, id, "read") },
-		Slug:   a.Slug,
+		Slug:   a.slug(),
 		Sink:   linkedSink{Sink: a.Sink, adapter: a, ref: ref},
 		Logf:   a.logf,
 		LogCut: a.logCut,

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/qoryai/integrations/contracts"
@@ -38,16 +39,31 @@ type Adapter struct {
 	AppID string
 	Key   *rsa.PrivateKey
 	// Slug is the App's slug, whose bot writes the work item comment and the comments
-	// it posts for people's comments in Qory Apiary.
+	// it posts for people's comments in Qory Apiary. Read it with [Adapter.slug].
 	Slug string
 	// Sink is Qory Apiary's client.
 	Sink github.Sink
 	// Log takes what is skipped or failed; nil logs nothing.
 	Log *slog.Logger
 
+	// events is the outbox of work item events that serve made, see [outbox.applyWatch],
+	// nil when the adapter sends none: the handlers of the pull requests serve watches
+	// then read and queue nothing.
+	events *outbox
+	// rechecks are the pull requests read again in memory, see [Adapter.recheckSoon].
+	rechecks rechecks
+
+	// renamed is the App's slug read from GitHub after the start, see
+	// [Adapter.appSlugNow], nil while Slug is the one read last.
+	renamed atomic.Pointer[string]
+
 	mu     sync.Mutex
 	pacers map[int64]*github.Pacer
 	tokens map[string]github.InstallationToken
+	// watchTokens are the tokens that read the pull requests serve watches, see
+	// [Adapter.watchToken], kept as tokens are, and watchMint mints them.
+	watchTokens map[string]github.WatchToken
+	watchMint   *github.WatchTokens
 	// gens are the installations' token generations, see [Adapter.generation], which
 	// [Adapter.forgetTokens] moves on and [Adapter.forgetInstallation] forgets: a token
 	// minted across either is used and not kept. genSeq is the last generation given,
@@ -105,6 +121,17 @@ type Adapter struct {
 	cuts     *throttle
 	envsOnce sync.Once
 	envs     *throttle
+	// seenOnce makes seenLog, which logs once a day at most that Qory Apiary does not
+	// take changes seen, see [Adapter.seenRefused].
+	seenOnce sync.Once
+	seenLog  *throttle
+	// seenLast, under seenMu, is the body of changes seen sent last for each pull
+	// request, by its collection and ref, see [Adapter.seenAgain].
+	seenMu   sync.Mutex
+	seenLast map[string]seenBody
+	// seenSleep, when set, waits out Qory Apiary's 429 to changes seen; nil waits on a
+	// timer.
+	seenSleep func(ctx context.Context, d time.Duration) error
 }
 
 func (a *Adapter) log() *slog.Logger {
@@ -115,10 +142,11 @@ func (a *Adapter) log() *slog.Logger {
 }
 
 // Register registers the adapter's handlers: installation, installation_repositories,
-// issues, issue_comment, repository and push. workflow_run and pull_request have none,
-// so their deliveries are not kept, see [Receiver.Handlers]. Each delivery that
-// names a repository, whatever its event, is a sign for the pull rounds, see
-// [Adapter.delivered].
+// issues, issue_comment, repository, push, and for the pull requests serve watches,
+// pull_request, pull_request_review, pull_request_review_comment, check_suite,
+// check_run and status. workflow_run has none, so its deliveries are not kept, see
+// [Receiver.Handlers]. Each delivery that names a repository, whatever its event, is a
+// sign for the pull rounds, see [Adapter.delivered].
 func (a *Adapter) Register(hs *Handlers) {
 	hs.HandleFunc("installation", a.linked(a.installation))
 	hs.HandleFunc("installation_repositories", a.linked(a.installationRepositories))
@@ -126,6 +154,12 @@ func (a *Adapter) Register(hs *Handlers) {
 	hs.HandleFunc("issue_comment", a.linked(a.issueComment))
 	hs.HandleFunc("repository", a.linked(a.repository))
 	hs.HandleFunc("push", a.linked(a.push))
+	hs.HandleFunc("pull_request", a.linked(a.pullRequest))
+	hs.HandleFunc("pull_request_review", a.linked(a.pullRequestReview))
+	hs.HandleFunc("pull_request_review_comment", a.linked(a.pullRequestReviewComment))
+	hs.HandleFunc("check_suite", a.linked(a.commitChecks))
+	hs.HandleFunc("check_run", a.linked(a.commitChecks))
+	hs.HandleFunc("status", a.linked(a.commitChecks))
 	hs.handleSeen(a.delivered)
 }
 
@@ -287,6 +321,11 @@ func (a *Adapter) forgetTokensLocked(installation int64) {
 			delete(a.tokens, key)
 		}
 	}
+	for key := range a.watchTokens {
+		if strings.HasPrefix(key, prefix) {
+			delete(a.watchTokens, key)
+		}
+	}
 }
 
 // generation is the installation's generation in gens, for a caller that holds mu: the
@@ -326,7 +365,7 @@ func (a *Adapter) String() string {
 	a.mu.Lock()
 	n := len(a.tokens)
 	a.mu.Unlock()
-	return fmt.Sprintf("serve.Adapter{AppID: %q, Slug: %q, tokens: %d kept}", a.AppID, a.Slug, n)
+	return fmt.Sprintf("serve.Adapter{AppID: %q, Slug: %q, tokens: %d kept}", a.AppID, a.slug(), n)
 }
 
 // GoString is String, for %#v.
@@ -735,7 +774,7 @@ func (a *Adapter) lister(installation int64, connection string) github.Lister {
 		Client:       a.GitHub,
 		Pacer:        a.pacer(installation),
 		Token:        func(ctx context.Context) (string, error) { return a.token(ctx, installation, 0, "") },
-		Slug:         a.Slug,
+		Slug:         a.slug(),
 		ConnectionID: connection,
 		GrantRef:     grantRef(installation),
 		Sink:         reachSink{Sink: a.Sink, adapter: a, st: a.Store, installation: installation, connection: connection, seen: &a.presence, held: new(bool)},
@@ -1279,10 +1318,8 @@ func (a *Adapter) dropRepository(ctx context.Context, ref string, installation i
 	if err := dropReach(a.Store, ref, installation); err != nil {
 		return false, err
 	}
-	for _, ns := range repositoryRecords {
-		if err := a.Store.Delete(ns, collectionKey(ref)); err != nil {
-			return false, err
-		}
+	if err := dropRepositoryRecords(a.Store, ref); err != nil {
+		return false, err
 	}
 	if _, err := unlinkSince(a.Store, ref, began); err != nil {
 		return false, err
@@ -1402,8 +1439,22 @@ func (a *Adapter) confirmGone(ctx context.Context, installation, id int64, liste
 	return !listed.ids[id], nil
 }
 
-// push handles the push event of a linked installation: a push to the default branch,
-// whose ref is refs/heads/ and the repository's default_branch, of a repository whose
+// push handles the push event of a linked installation: what it does for a branch that
+// pull requests serve watches go into, see [Adapter.pushWatched], and what it does for
+// the default branch, see [Adapter.pushEnvironment]. Both run whatever the other
+// returns, and the first error is returned: a retry runs both again, which changes
+// nothing that is done.
+func (a *Adapter) push(ctx context.Context, d Delivery) error {
+	err := a.pushWatched(ctx, d)
+	if envErr := a.pushEnvironment(ctx, d); err == nil {
+		err = envErr
+	}
+	return err
+}
+
+// pushEnvironment handles the push event of a linked installation: a push to the
+// default branch, whose ref is refs/heads/ and the repository's default_branch, of a
+// repository whose
 // collection is linked and which the store holds as the installation's, see [reachOf],
 // reads the repository's environment_ref, as a listing reads it, see
 // [github.Lister.ReadEnvironmentRef], with the listing's token; when it is not the one
@@ -1412,7 +1463,7 @@ func (a *Adapter) confirmGone(ctx context.Context, installation, id int64, liste
 // one that deletes its ref, and one of a repository whose collection is not linked
 // change nothing. A read that fails is logged, throttled as [Adapter.logCut] is, and
 // changes nothing: the next listing, the pull round's among them, reads it again.
-func (a *Adapter) push(ctx context.Context, d Delivery) error {
+func (a *Adapter) pushEnvironment(ctx context.Context, d Delivery) error {
 	var ev struct {
 		Ref        string `json:"ref"`
 		Deleted    bool   `json:"deleted"`
@@ -1537,10 +1588,14 @@ func (a *Adapter) issues(ctx context.Context, d Delivery) error {
 	return a.send(ctx, t)
 }
 
-// issueComment handles the issue_comment event, as [github.IssueCommentWebhook] makes
-// it, as [Adapter.issues] does.
+// issueComment handles the issue_comment event: a comment on a pull request as
+// [Adapter.issueCommentOnPull] does, and a comment on an issue as
+// [github.IssueCommentWebhook] makes it, as [Adapter.issues] does.
 func (a *Adapter) issueComment(ctx context.Context, d Delivery) error {
-	t, err := github.IssueCommentWebhook(d.Body, a.Slug)
+	if onPull, err := a.issueCommentOnPull(d); onPull {
+		return err
+	}
+	t, err := github.IssueCommentWebhook(d.Body, a.slug())
 	if err != nil {
 		return Permanent(err)
 	}
@@ -1652,7 +1707,7 @@ func (a *Adapter) fill(ctx context.Context, ref string) error {
 		Client: a.GitHub,
 		Pacer:  a.pacer(installation),
 		Token:  func(ctx context.Context) (string, error) { return a.token(ctx, installation, id, "read") },
-		Slug:   a.Slug,
+		Slug:   a.slug(),
 		Sink:   a.Sink,
 		Logf:   a.logf,
 		LogCut: a.logCut,
@@ -1702,7 +1757,7 @@ func (a *Adapter) applyChange(ctx context.Context, ch contracts.Change) error {
 	token := func(ctx context.Context, repository int64) (string, error) {
 		return a.token(ctx, installation, repository, "write")
 	}
-	err = a.forgetOn401(installation, a.GitHub.ApplyChange(ctx, a.pacer(installation), token, a.Slug, github.Change{WorkItemID: ch.WorkItemID, Ref: ch.Ref, Status: ch.Status, URL: ch.URL}))
+	err = a.forgetOn401(installation, a.GitHub.ApplyChange(ctx, a.pacer(installation), token, a.slug(), github.Change{WorkItemID: ch.WorkItemID, Ref: ch.Ref, Status: ch.Status, URL: ch.URL}))
 	if errors.Is(err, github.ErrMintRefused) || errors.Is(err, github.ErrSuspended) {
 		return Permanent(err)
 	}
@@ -1744,7 +1799,7 @@ func (a *Adapter) applyComment(ctx context.Context, ch contracts.Change) error {
 		return a.token(ctx, installation, repository, "write")
 	}
 	c := github.Comment{CommentID: ch.CommentID, Ref: ch.Ref, AuthorName: ch.AuthorName, Body: ch.Body}
-	err = a.forgetOn401(installation, a.GitHub.PostComment(ctx, a.pacer(installation), token, a.Slug, c))
+	err = a.forgetOn401(installation, a.GitHub.PostComment(ctx, a.pacer(installation), token, a.slug(), c))
 	var refused *github.CommentRefused
 	switch {
 	case err == nil:

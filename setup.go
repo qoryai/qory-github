@@ -128,19 +128,23 @@ const (
 // Connect links only that account's installation, which a self-hosted organisation
 // wants; what Connect needs, see [ConnectManifest]; a webhook, active, at
 // [WebhookPath], for the events issues, issue_comment, repository, workflow_run,
-// pull_request and push; and, in place of those [Manifest] sets, the permissions
+// pull_request, push, check_suite, check_run, status, pull_request_review and
+// pull_request_review_comment; and, in place of those [Manifest] sets, the permissions
 // metadata read, issues write, members read, contents write, pull_requests write,
-// actions write, checks write and administration read, which an installation approves
-// once, when it is made. Each installation token serve mints is narrowed to its step
-// all the same, see [Client.MintListingToken] and [Client.MintInstallationToken].
+// actions write, checks write and statuses read, which an installation approves once,
+// when it is made. Each installation token serve mints is narrowed to its step all the
+// same, see [Client.MintListingToken] and [Client.MintInstallationToken].
 func serveManifest(m map[string]any, publicURL string, public bool) {
 	ConnectManifest(m, publicURL)
 	m["public"] = public
 	m["hook_attributes"] = map[string]any{"url": publicURL + WebhookPath, "active": true}
-	m["default_events"] = []string{"issues", "issue_comment", "repository", "workflow_run", "pull_request", "push"}
+	m["default_events"] = []string{
+		"issues", "issue_comment", "repository", "workflow_run", "pull_request", "push",
+		"check_suite", "check_run", "status", "pull_request_review", "pull_request_review_comment",
+	}
 	m["default_permissions"] = map[string]string{
 		"metadata": "read", "issues": "write", "members": "read", "contents": "write",
-		"pull_requests": "write", "actions": "write", "checks": "write", "administration": "read",
+		"pull_requests": "write", "actions": "write", "checks": "write", "statuses": "read",
 	}
 }
 

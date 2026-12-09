@@ -316,3 +316,41 @@ func TestDataDraftIsIgnored(t *testing.T) {
 		}
 	}
 }
+
+// TestAPersonsPullRequestIsNeverMovedByHandedOver: dana's pull request from the entry's
+// branch into its base is in the state that the entry's handed_over does not ask for, a
+// draft for true and ready for false, with a previous address that points at it and
+// with none. No mutation is sent and nothing is written to it: the entry is refused with
+// the fix alone, as for any pull request of a person on the branch.
+func TestAPersonsPullRequestIsNeverMovedByHandedOver(t *testing.T) {
+	for _, handedOver := range []bool{true, false} {
+		for _, draft := range []*draftAsk{update(1), openDraft} {
+			w := newChangeWired(t)
+			setGitHub(w.gh, func(f *fakeGitHub) {
+				f.pulls = append(f.pulls, &ghPullRec{repo: "acme/widgets", head: testBranch, base: "main", number: 1, author: "dana", title: "Dana's", body: "Dana's text.", draft: handedOver})
+			})
+			target := targetOf("acme/widgets", 1, draft)
+			target.ready = handedOver
+			w.apiary.add(changeOf(testChangeID, testTitle, "Text.", target))
+			if err := w.feed.step(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) || len(w.apiary.replies()) != 0 {
+				t.Errorf("handed_over %v, number %d: reports %v, replies %d", handedOver, draft.Number, r, len(w.apiary.replies()))
+			}
+			if d := detailOf(w, 0); d != "Another pull request is open on branch "+testBranch+". Close it, then submit again." {
+				t.Errorf("handed_over %v, number %d: the detail is %q", handedOver, draft.Number, d)
+			}
+			if moves := w.gh.pullMoves(); len(moves) != 0 {
+				t.Errorf("handed_over %v, number %d: the moves are %v", handedOver, draft.Number, moves)
+			}
+			pulls := w.gh.pullRequests("acme/widgets")
+			if len(pulls) != 1 || pulls[0].draft != handedOver || pulls[0].title != "Dana's" || pulls[0].body != "Dana's text." {
+				t.Errorf("handed_over %v, number %d: pull requests %+v", handedOver, draft.Number, pulls)
+			}
+			if c := w.gh.pullCalls(); slices.ContainsFunc(c, func(s string) bool { return strings.HasPrefix(s, "PATCH") }) {
+				t.Errorf("handed_over %v, number %d: the calls are %v", handedOver, draft.Number, c)
+			}
+		}
+	}
+}

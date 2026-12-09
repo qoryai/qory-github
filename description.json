@@ -71,6 +71,17 @@
       "comments": true,
       "change_kinds": ["pull-request"],
       "change_nouns": {"pull-request": {"one": "pull request", "other": "pull requests"}},
+      "event_kinds": [
+        {"kind": "change.conflicted", "label": "When the pull request has merge conflicts"},
+        {"kind": "change.out_of_date", "label": "When the pull request is behind its base branch"},
+        {"kind": "change.checks_failed", "label": "When checks fail on the pull request"},
+        {"kind": "change.base_failed", "label": "When checks fail on the base branch"},
+        {"kind": "change.review_commented", "label": "When someone comments on or reviews the pull request"},
+        {"kind": "change.accepted", "label": "When the pull request is merged"},
+        {"kind": "change.closed", "label": "When the pull request is closed without merging"},
+        {"kind": "change.handed_over", "label": "When the pull request is ready for review"},
+        {"kind": "change.checks_running", "label": "When checks run on the pull request"}
+      ],
       "targets": true,
       "program": "qory-github-server",
       "setup": {

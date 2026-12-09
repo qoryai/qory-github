@@ -507,10 +507,11 @@ loop:
 		r.confirmCancel()
 		<-r.confirmed
 	}
-	// The grant ends sent again stop once nothing starts one, and a count of lines held
-	// back is logged before serve stops.
+	// The grant ends sent again and the pull requests read again stop once nothing
+	// starts one, and a count of lines held back is logged before serve stops.
 	if r.worker != nil {
 		r.adapter.stopEnds()
+		r.adapter.stopRechecks()
 		r.rc.stopLog()
 		r.adapter.stopLog()
 	}
@@ -694,16 +695,23 @@ func (r *runner) serveApp(a *app, atStart bool) {
 	}
 	adapter := &Adapter{Store: st, GitHub: github.Client{API: s.APIURL}, AppID: a.id, Key: a.key, Slug: a.slug, Sink: r.apiary, Log: log}
 	r.apiary.Ended = adapter.forgetEnded(r.apiary.Ended)
+	// The outbox of work item events, which the adapter's handlers and the pull queue
+	// to, see [outbox.applyWatch], and its sender, which keeps in the watch record what
+	// Qory Apiary took, see [watchDelivered].
+	adapter.events = newOutbox(st, r.apiary.now)
+	events := &eventSender{outbox: adapter.events, apiary: r.apiary, log: log, subject: watchSubjectOf(st), delivered: watchDelivered(adapter.events, log), dropped: watchRefused(adapter.events, log)}
 	// The adapter's handlers serve only a linked installation, so the receiver keeps no
 	// other's delivery but those [Receiver.Linked] names.
 	handlers, linked := r.opts.Handlers, func(int64) (bool, error) { return true, nil }
+	var wanted func(string, []byte) bool
 	if handlers == nil {
 		handlers = &Handlers{}
 		adapter.Register(handlers)
 		linked = func(id int64) (bool, error) { return granted(st, id, adapter.clock()) }
+		wanted = adapter.wanted
 	}
 	worker := &Worker{Store: st, Handlers: handlers, Log: log}
-	rc := &Receiver{Secret: a.webhookSecret, Store: st, Log: log, Stored: worker.Notify, Handlers: handlers, Linked: linked, refusalEvery: r.opts.refusalEvery}
+	rc := &Receiver{Secret: a.webhookSecret, Store: st, Log: log, Stored: worker.Notify, Handlers: handlers, Linked: linked, Wanted: wanted, refusalEvery: r.opts.refusalEvery}
 	in := r.creds.get()
 	connect := &Connect{
 		Store: st, Adapter: adapter, Pin: in.pin, AdapterID: in.adapterID, Key: in.key, ClientID: a.clientID, ClientSecret: a.clientSecret,
@@ -745,6 +753,17 @@ func (r *runner) serveApp(a *app, atStart bool) {
 			case <-feedCtx.Done():
 			}
 		}()
+		// The sender starts once the adapter is declared, so Qory Apiary knows the kinds
+		// of its events.
+		sent := make(chan struct{})
+		go func() {
+			defer close(sent)
+			select {
+			case <-declared:
+				events.run(feedCtx)
+			case <-feedCtx.Done():
+			}
+		}()
 		stored := make(chan struct{})
 		go func() {
 			defer close(stored)
@@ -758,6 +777,7 @@ func (r *runner) serveApp(a *app, atStart bool) {
 			stopFeed()
 			<-fed
 			<-pulled
+			<-sent
 			<-stored
 		}
 	}

@@ -171,6 +171,48 @@ A token never gets more than the App has. The App `setup` creates has contents a
 requests `write` and metadata `read`. For more, for example `issues`, change the App's
 permissions on GitHub and accept the change on the installation.
 
+## An App made on an earlier setup page
+
+If you made the App on the setup page of `qory-github-server serve`, and the App has no
+**Commit statuses** permission or still has the **Administration** permission, change the
+App's permissions and events. `qory-github-server serve` needs Commit statuses and five
+events for the
+[events about the pull requests of a change request](#events-about-the-pull-requests-of-a-change-request).
+
+1. Open the App's settings on GitHub. For an App of your account, go to **Settings >
+   Developer settings > GitHub Apps** and click **Edit** next to the App. For an App of
+   an organization, go to **Your organizations**, open the organization's **Settings >
+   Developer settings > GitHub Apps** and click **Edit** next to the App.
+2. Click **Permissions & events**.
+3. Under **Repository permissions**, set **Commit statuses** to **Read-only**. Set it
+   before the events: GitHub shows the event Status only when the App has this
+   permission. Then set **Administration** to **No access**: `qory-github-server serve`
+   does not use it.
+4. Under **Subscribe to events**, tick **Check suite**, **Check run**, **Status**,
+   **Pull request review** and **Pull request review comment**.
+5. Click **Save changes**.
+
+GitHub removes Administration when you save. It asks the owner of each installation to
+[approve Commit statuses](https://docs.github.com/en/apps/using-github-apps/approving-updated-permissions-for-a-github-app):
+the user, for an installation on a user account, or the owners of the organization.
+Until that owner approves Commit statuses, the App keeps working on the installation,
+and `qory-github-server serve` reads no commit status there.
+
+`qory-github-server serve` uses the permission and the events for the pull requests of a
+change request:
+
+- Commit statuses, `read`: to read the commit statuses of a pull request's newest commit
+  and of its base branch's newest commit.
+- Check suite: to read the checks of a pull request and of its base branch again when
+  the checks on a commit complete.
+- Check run: to read the checks of a pull request again when a check starts on its
+  newest commit.
+- Status: to read the checks of a pull request and of its base branch again when a commit
+  status changes.
+- Pull request review: to send each review submitted on a pull request to Qory Apiary.
+- Pull request review comment: to send each new comment on the lines of a pull request's
+  changes to Qory Apiary.
+
 ## What the token reaches
 
 This section describes the token that the command `qory-github credential` returns. For
@@ -292,6 +334,47 @@ target is that `ref` and, as optional data, the address of the repository: `syst
 `github.com` and `path` `owner/name`. After a rename, the next listing has the new `path`
 under the same `ref`. Each issue is an item whose target has the same `ref` and address.
 
+### Pull requests in Qory Apiary
+
+`qory-github-server serve` sends Qory Apiary each open pull request of each repository
+that Qory Apiary links, whether a run or a person opened it, and one from a fork too,
+with a signed `POST /v1/changes-seen`. Qory Apiary uses them to link a pull request to a
+work item. The adapter decides no link.
+
+Each pull request is sent with:
+
+- `ref`: its number as GitHub shows it, such as `#34`, and `url`, its page on GitHub;
+- `change_kind`: `pull-request`;
+- `title`: the first line of its title, cut to 256 characters;
+- `links`: the addresses of the issues that GitHub records the pull request as closing,
+  such as one that its description names with `Fixes #12`, 32 at most;
+- `urls`: the https addresses in its description, 32 at most;
+- `texts`: its head branch, then the first line of each of its 64 newest commit
+  messages, newest first, 64 texts at most. A text longer than 300 characters is left
+  out, never cut, since a cut text can end inside a ticket's key;
+- `write_path`: its head branch when the head branch is in the same repository; none for
+  a fork or a head repository GitHub does not return. A branch longer than 255
+  characters, or with a character a line may not have, has none;
+- `base_ref`: the branch that it targets, from a fork too. A branch past the limits of
+  `write_path` has none, and then the pull request has no `write_path` either.
+
+The adapter reads a pull request with one GraphQL request when GitHub sends the webhook
+`pull_request` with `opened`, `edited`, `reopened` or `synchronize`, and sends it while
+it is open. Each periodic check sends a listing of the repository's open pull requests:
+one GraphQL request for each 25 pull requests, and parts of at most 100 pull requests
+and 1 MiB. The last part says that the listing is complete, unless a pull request was
+left out, such as one whose title has no visible character.
+
+The adapter sends each body once. When Qory Apiary returns 429, the adapter waits for
+its Retry-After, reads the pull request again and sends it again, 5 times at most. A
+body that does not reach Qory Apiary, or a listing part that fails, is not sent again:
+the next periodic listing reports the pull request.
+
+If Qory Apiary does not take `POST /v1/changes-seen` yet, its endpoint returns 404: the
+adapter sends nothing more, and logs at most once a day that Qory Apiary does not take
+changes seen yet. The next periodic check after the upgrade of Qory Apiary sends every
+open pull request.
+
 ### Pull requests of a change request
 
 `qory-github-server serve` opens or updates the pull request for each
@@ -344,28 +427,33 @@ For each entry, the adapter:
 - Sends Qory Apiary the address of the base commit and of each listed commit,
   `https://github.com/owner/name/commit/<commit>`, in the `data` of the reply.
 - Looks for the pull request to update. When the entry has `previous.address` and its
-  `ref` is a pull request number (decimal digits, no sign, no leading zero, at most
-  9223372036854775807), the adapter requests that pull request of the repository from
-  GitHub, and uses it, whatever its state, when it is from the entry's branch in that
-  repository. Otherwise, and when GitHub has no such pull request, it lists the open pull
-  requests from the head branch of the entry in that repository, and takes the one with
-  the highest number. It never looks by the base branch: a pull request from a fork is not
+  `ref` has the form `#31`, "#" then a pull request number (decimal digits, no sign, no
+  leading zero, at most 9223372036854775807), as the adapter's reply writes it, the
+  adapter requests that pull request of the repository from GitHub, and uses it,
+  whatever its state, when it is from the entry's branch in that repository and the
+  App's bot opened it. Otherwise, it lists the open pull requests from the head branch
+  of the entry in that repository, and takes the one with the highest number that the
+  App's bot opened. It never looks by the base branch: a pull request from a fork is not
   that pull request, and a pull request into another base branch is. A closed or merged
   pull request found only by the branch is not used: an entry with no `previous.address`,
   or with one that is unusable or gone, makes the change at the target, so a branch with
   only closed or merged pull requests gets a new pull request, with the action `created`.
   If GitHub refuses the new pull request because the branch has no commits that the base
   lacks (422), the entry gets a failure report with the reason `refused` and the fix "Push
-  a commit that the base branch lacks, then submit again."
-- Opens a pull request from the branch into the entry's `base_branch` when it finds none,
-  as a draft when `handed_over` is `false`, and ready for review when it is `true`. If
-  GitHub refuses the draft because the repository cannot have draft pull requests (422
-  "Draft pull requests are not supported in this repository.", as for a private
-  repository on GitHub Free or GitHub Pro), it opens a ready pull request with the same
-  title and text, and reports
-  the state `open` with the action `created`. It never changes the base branch of an
-  existing pull request, so a later entry with another `base_branch` edits the same pull
-  request and leaves its base as the person set it.
+  a commit that the base branch lacks, then submit again." If GitHub refuses it because
+  another pull request from the branch into the base branch is open (422), such as a
+  person's, the entry gets the reason `refused` and the detail "Another pull request is
+  open on branch qory/x. Close it, then submit again." The pull request of an App
+  renamed since serve started is updated, not refused.
+- Opens a pull request from the branch into the entry's `base_branch` when it finds
+  none, as a draft when `handed_over` is `false`, and ready for review when it is
+  `true`. If GitHub refuses the draft because the repository cannot have draft pull
+  requests (422 "Draft pull requests are not supported in this repository.", as for a
+  private repository on GitHub Free or GitHub Pro), it opens a ready pull request with
+  the same title and text, and reports the state `open` with the action `created`. It
+  never changes the base branch of an existing pull request, so a later entry with
+  another `base_branch` edits the same pull request and leaves its base as the person
+  set it.
 - Changes nothing in a pull request at `previous.address` that is closed or merged, and
   reports its state (`closed` or `merged`) with the action `kept`.
 - Changes an open or draft pull request only where something differs, and reports
@@ -435,12 +523,13 @@ without a code never counts toward the end of a connection. A 403 with a code, s
 handled as before.
 
 The adapter sends Qory Apiary one reply for the entry, with the entry's target, the
-`address` of the pull request (its `url`, and its number as `ref`) and the `action`
-(`created`, `updated` or `kept`). The `data` of the reply has the commit addresses and the
-pull request's `number`, `title` and `state` (`draft`, `open`, `closed` or `merged`). An
-entry that fails for good gets a failure report, as below, and no reply. While an entry
-fails and may succeed on a retry, for example after a 5xx status, the adapter applies the
-entry again, and the entries after it for the same repository wait. When the retries end,
+`address` of the pull request (its `url`, and as `ref` its number as GitHub shows it,
+such as `#31`) and the `action` (`created`, `updated` or `kept`). The `data` of the reply
+has the commit addresses and the pull request's `number`, `title` and `state` (`draft`,
+`open`, `closed` or `merged`). An entry that fails for good gets a failure report, as
+below, and no reply. While an entry fails and may succeed on a retry, for example after
+a 5xx status, the adapter applies the entry again, and the entries after it for the
+same repository wait. When the retries end,
 after a day of failures, it reports the entry as `unreachable`. If Qory Apiary does not
 take the reply for a day more, the adapter reports the entry as `unreachable`, with a
 `detail` that states that the pull request exists. The cursor of the feed is in the store;
@@ -484,8 +573,151 @@ header and no address with a password.
 | `not_permitted` | GitHub returned 404 for a request about the pull request, or 302 or 307 to the lookup of the installation, or 403 for something other than a rate limit, or GraphQL returned an error of the type `FORBIDDEN` or `NOT_FOUND` to the change between draft and ready, or the App has no installation on the repository, or the installation is suspended, or GitHub returned 401 until the retries ended, also for the token of the installation. The fix is to give the App the Pull requests permission and access to the repository. |
 | `target_gone` | GitHub returned 404, 410, 301 or 308 for the read of the repository by its id, or 301 or 308 for the lookup of its installation or for a pull request call. The fix for the read by id is to check that the repository exists and the App's installation reaches it. The fix for the lookup or a pull request call is to link the repository by its new name. |
 | `too_long` | The run's title or description is over 256 or 20000 characters, or the description of the pull request would pass 65536 characters, or GitHub's 422 says a text is too long. The fix names the text to shorten. |
-| `refused` | The entry's `change_kind` is not `pull-request`, or its `must_understand` lists a pointer that the adapter does not define or is not a list of JSON Pointers, or its `handed_over` is missing or is not `true` or `false`, or GraphQL returned an error of the type `UNPROCESSABLE` to the change between draft and ready, or GitHub's answer has no `node_id` for the pull request or no `isDraft` after the change, or its `data` breaks a rule of the kind, or its `title` has a character that the title rule stops or no character that is not a space, U+200C or U+200D, or its `text` has a marker line, or GitHub's 422 says the head branch or the base branch does not exist (the fix is to push the branch again, or to create the base branch), or GitHub returned 400, or 422 for any other cause than a length limit (a 422 for a draft in a repository that cannot have draft pull requests is not refused: the adapter opens a ready pull request), or another 4xx status that a retry does not change, also from the lookup of the installation, or an answer that arrived but cannot be used (it is no JSON of the documented shape, or it is larger than the limit), or an error that is neither an answer nor a failure to reach GitHub, or a 422 that says a pull request exists when none is found, after the retries ended: the same request fails again. The `detail` has GitHub's status and message, or for a GraphQL error its type and message, except for a `must_understand` that the adapter cannot meet and a `handed_over` that is missing or not `true` or `false`: that `detail` starts with the fix, has the pointer when there is one, and has no GitHub status or message. |
+| `refused` | The entry's `change_kind` is not `pull-request`, or its `must_understand` lists a pointer that the adapter does not define or is not a list of JSON Pointers, or its `handed_over` is missing or is not `true` or `false`, or GraphQL returned an error of the type `UNPROCESSABLE` to the change between draft and ready, or GitHub's answer has no `node_id` for the pull request or no `isDraft` after the change, or its `data` breaks a rule of the kind, or its `title` has a character that the title rule stops or no character that is not a space, U+200C or U+200D, or its `text` has a marker line, or GitHub's 422 says the head branch or the base branch does not exist (the fix is to push the branch again, or to create the base branch), or GitHub returned 400, or 422 for any other cause than a length limit (a 422 for a draft in a repository that cannot have draft pull requests is not refused: the adapter opens a ready pull request), or another 4xx status that a retry does not change, also from the lookup of the installation, or an answer that arrived but cannot be used (it is no JSON of the documented shape, or it is larger than the limit), or an error that is neither an answer nor a failure to reach GitHub, or a 422 that says a pull request exists when none is found, after the retries ended, or a 422 that says a pull request exists when another pull request from the branch into the base branch is open and none of the App's: the same request fails again. The `detail` has GitHub's status and message, or for a GraphQL error its type and message, except in two cases. For a `must_understand` that the adapter cannot meet and a `handed_over` that is missing or not `true` or `false`, the `detail` starts with the fix, has the pointer when there is one, and has no GitHub status or message. For another pull request that is open, the `detail` is the fix alone. |
 | `unreachable` | GitHub timed out, did not connect, closed the connection while its answer was read, was busy, rate limited or returned 5xx for a day, or GraphQL returned a rate limit, an error with no type or a type other than `FORBIDDEN`, `NOT_FOUND` and `UNPROCESSABLE` for a day. Each entry is reported by the last error of its tries. |
+
+### Events about the pull requests of a change request
+
+`qory-github-server serve` tells Qory Apiary when a pull request of a change request
+needs attention, is merged or closed, is ready for review, or has checks running, and
+when each of these ends. The adapter watches each pull request that it
+opened or updated from a `change_request` entry, and the base branch that the pull
+request goes into. It sends Qory Apiary a work item event about each: a signed
+`POST /v1/work-item-events`.
+It never brings a pull request's branch up to date with its base branch, never merges a
+pull request, and starts no run.
+
+| Kind | Sent when | Ended when |
+|---|---|---|
+| `change.conflicted` | The pull request has merge conflicts with its base branch. | The conflicts are gone, or the pull request is merged or closed. |
+| `change.out_of_date` | The pull request is behind its base branch. | The pull request is up to date, merged or closed. |
+| `change.checks_failed` | A check failed on the pull request's newest commit. | The checks pass, the pull request gets new commits, or the pull request is merged or closed. |
+| `change.base_failed` | A check failed on the newest commit of the base branch. | The checks on the base branch's newest commit pass. |
+| `change.review_commented` | Someone comments on the pull request or submits a review. | Never: each comment is one event. |
+| `change.accepted` | The pull request is merged. | Never: a merge is one event. |
+| `change.closed` | The pull request is closed without merging. | The pull request is reopened, or merged after it is reopened. |
+| `change.handed_over` | The pull request is ready for review. | The pull request is converted to a draft. |
+| `change.checks_running` | A check runs on the pull request's newest commit. | Every check on that commit finished, the pull request gets new commits, or the pull request is merged or closed. |
+
+- Each event has a summary, one line that a person reads in Qory Apiary, such as "The
+  pull request is 3 commits behind main." An event that ends is sent again with the
+  state `cleared` and a summary such as "The pull request was merged."
+- When the pull request or its base branch gets new commits, the adapter ends the event
+  about the old commits, and sends a new event when the condition holds for the new
+  commits. For `change.base_failed`, the event about the old commit stays open until
+  the checks on the new commit finish. If the new commit has no checks, the event stays
+  open until the checks of a later commit finish.
+- Right after the adapter opens or updates a pull request, it reads the pull request
+  once to learn whether the pull request has merge conflicts. While GitHub has not yet
+  worked out whether the pull request has merge conflicts, `change.conflicted` does not
+  change, and the adapter reads the pull request again after 10 seconds, 30 seconds, 90
+  seconds and 5 minutes, then every 15 minutes until GitHub has the result.
+- A check fails when a check run ends as `failure` or `timed_out`, or a commit status is
+  `failure` or `error`. A cancelled, skipped or neutral check run is not a failure.
+- A check runs while a check run has not completed, such as one that is queued, in
+  progress or waiting for an approval, or while a commit status is `pending`. When one
+  check fails while others still run, both `change.checks_failed` and
+  `change.checks_running` are open.
+- Each event has a key, the state of the pull request that the event is about. For
+  `change.accepted` the key is the merge commit. For `change.closed` and
+  `change.handed_over` the key is the pull request's newest commit when it was closed or
+  became ready for review; new commits after that do not change it. For
+  `change.checks_running` the key is the newest commit, as for `change.checks_failed`.
+- A pull request that the adapter opens ready for review, not as a draft, gets
+  `change.handed_over` at the first check.
+- The adapter keeps checking a merged or closed pull request until Qory Apiary takes its
+  `change.accepted` or `change.closed`, for 30 days after the merge or the close at
+  most. `change.handed_over` stays as it was when the pull request is merged or closed.
+- The adapter sends each comment in the pull request's conversation, each comment on a
+  line of its changes, and each review submitted on it, from people and bots alike. A
+  review with no text is sent only when it approves or requests changes. The event has
+  the comment's text, its author's GitHub login and a link to the comment. An edited or
+  deleted comment sends nothing.
+- The description of the adapter lists the nine kinds in `roles.source.event_kinds`,
+  each with the line that Qory Apiary shows for it.
+
+The adapter sends an event when a webhook from GitHub shows a change. It also checks
+each pull request and base branch again once per sync interval (the periodic check), so
+an event whose webhook did not arrive is sent at the next periodic check. The sync
+interval is 3600 seconds unless Qory Apiary sets another, from 900 to 86400 seconds.
+
+The adapter checks a pull request from the first `change_request` entry that it applies
+to it, whether the entry opened, updated or kept the pull request. A pull request that an
+earlier `qory-github-server` opened is checked once the next entry for it is applied.
+
+The adapter needs the permission Commit statuses: read and the events Check suite,
+Check run, Status, Pull request review and Pull request review comment. The setup page
+of an earlier `qory-github-server serve` did not give them to the App. An App made on
+the setup page of this `qory-github-server serve` has them all. To add them to an App
+made earlier, follow
+[An App made on an earlier setup page](#an-app-made-on-an-earlier-setup-page).
+On an installation that has not approved Commit statuses, the adapter reads check runs
+alone, so a failed commit status sends no event there, and it logs that once a day.
+
+The adapter records an event as sent only once Qory Apiary takes it. Until then:
+
+- If Qory Apiary does not support work item events yet, its endpoint returns 404. The
+  adapter drops the event, and logs at most once a day that Qory Apiary does not support
+  work item events yet. After Qory Apiary is upgraded, the next periodic check sends what
+  Qory Apiary missed: each condition that holds, the end of each condition that Qory
+  Apiary has open, and each comment made after the newest comment that Qory Apiary took.
+- If Qory Apiary cannot be reached, or returns a failure that may pass, such as a 5xx
+  status, the adapter sends the event again, with waits from 2 seconds that double to 5
+  minutes. It drops the event when a try fails 24 hours after the event was queued, and
+  the next periodic check sends it again. While Qory Apiary reports the connection as
+  suspended, the adapter sends the event again with no 24-hour limit. Events that wait
+  are kept across a restart of `qory-github-server serve`.
+- If Qory Apiary returns an error that says the event is not valid, such as 400, the
+  adapter drops the event, and the log has its kind and key. The adapter does not send
+  an event with the same key again, so a comment in such an event is not sent again.
+
+### Events about the pull requests of people
+
+`qory-github-server serve` also watches each pull request that a person opened in a
+repository that Qory Apiary links, once Qory Apiary took the pull request in changes seen
+(see [Pull requests in Qory Apiary](#pull-requests-in-qory-apiary)). It sends the events
+`change.conflicted`, `change.out_of_date`, `change.checks_failed`,
+`change.checks_running`, `change.accepted`, `change.closed`, `change.handed_over` and
+`change.review_commented` for such a pull request, by the rules, keys and summaries of
+[Events about the pull requests of a change request](#events-about-the-pull-requests-of-a-change-request).
+It differs from a pull request of a change request in five ways:
+
+- The event names the pull request by `change_ref`: the repository's collection and the
+  pull request's number, such as `#34`. Qory Apiary returns 204 and changes nothing for
+  a pull request that it does not hold.
+- The adapter sends no `change.base_failed` for a base branch that only people's pull
+  requests go into.
+- The adapter sends only the comments and reviews made after Qory Apiary took the pull
+  request in changes seen.
+- A push to the base branch does not read each person's pull request into it again. The
+  adapter reads a person's pull request again when GitHub sends a webhook about the pull
+  request or about the checks on its newest commit, and at each periodic check. When
+  GitHub has not yet worked out whether the pull request has merge conflicts, the
+  periodic check reads it once more 10 seconds later; it does not read it again after
+  10 seconds, 30 seconds and so on, as it does for a pull request of a change request.
+- The adapter never writes to a person's pull request.
+
+A pull request that the App opened is watched as a pull request of a change request
+only, so the events of one pull request are never sent under both subjects.
+
+At each periodic check the adapter reads, for each open pull request of a person:
+
+- nothing more for the pull request itself, which the listing of changes seen read, or
+  1 request when that listing failed;
+- 1 request for how far it is behind its base branch, only when its newest commit or
+  the base branch's newest commit changed since the last time the adapter read it;
+- 1 request for its check runs, and 1 more for its commit statuses on an installation
+  that approved Commit statuses, each with one more request for each further 100
+  check runs or statuses;
+- 3 requests for its comments and reviews, each with one more request for each
+  further 100;
+- 1 more request for the pull request, 10 seconds later, when GitHub had not yet worked
+  out whether it has merge conflicts.
+
+The adapter also reads, once per repository, its name, and once per base branch, its
+newest commit. A pull request that a run opened costs what it cost before: 1 request
+for the pull request, 1 for how far it is behind, 2 for its checks and 3 for its
+comments and reviews.
 
 ### Token expiry
 

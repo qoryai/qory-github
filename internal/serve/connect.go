@@ -520,7 +520,7 @@ func (c *Connect) proceed(w http.ResponseWriter, r *http.Request, _ url.Values) 
 		c.failed(w, r, id, "keeping the session", err)
 		return
 	}
-	redirect(w, github.App{Slug: c.Adapter.Slug}.InstallURL(c.Adapter.GitHub.Web())+"?"+url.Values{"state": {s.State}}.Encode())
+	redirect(w, github.App{Slug: c.Adapter.slug()}.InstallURL(c.Adapter.GitHub.Web())+"?"+url.Values{"state": {s.State}}.Encode())
 }
 
 // signIn sends the browser to GitHub's sign-in, with state, and the callback URL under
@@ -1126,7 +1126,7 @@ func (c *Connect) heldBy(other int64, s session) (bool, *refusal, error) {
 // alone, where the person removes the App from the account they picked.
 func (c *Connect) held() *refusal {
 	rf := refuseHeld
-	rf.link = github.App{Slug: c.Adapter.Slug}.InstallURL(c.Adapter.GitHub.Web())
+	rf.link = github.App{Slug: c.Adapter.slug()}.InstallURL(c.Adapter.GitHub.Web())
 	return &rf
 }
 
