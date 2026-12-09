@@ -97,7 +97,7 @@ func (p *puller) sweepCollection(ctx context.Context, installation int64, ref st
 		Client: a.GitHub,
 		Pacer:  a.pacer(installation),
 		Token:  func(ctx context.Context) (string, error) { return a.token(ctx, installation, id, "read") },
-		Slug:   a.Slug,
+		Slug:   a.slug(),
 	}
 	// The repository's owner/name, which the reads of a pull request take, as GitHub has
 	// it now, so a repository renamed is still read.

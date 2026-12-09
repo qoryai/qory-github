@@ -870,7 +870,7 @@ func (p *puller) pull(ctx context.Context, ref string, installation int64, liste
 		Client: a.GitHub,
 		Pacer:  a.pacer(installation),
 		Token:  func(ctx context.Context) (string, error) { return a.token(ctx, installation, id, "read") },
-		Slug:   a.Slug,
+		Slug:   a.slug(),
 		Sink:   linkedSink{Sink: a.Sink, adapter: a, ref: ref},
 		Logf:   a.logf,
 		LogCut: a.logCut,

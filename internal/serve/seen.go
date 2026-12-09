@@ -118,7 +118,7 @@ func (a *Adapter) seePull(ctx context.Context, t watchRepo, number int) (added b
 		return false, a.watchFailed(t, err)
 	}
 	for try := 1; ; try++ {
-		p, err := w.SeenPull(ctx, t.id, number, a.Slug)
+		p, err := w.SeenPull(ctx, t.id, number, a.slug())
 		switch {
 		case github.Gone(err):
 			return false, nil
@@ -178,7 +178,7 @@ func (a *Adapter) seenWait(ctx context.Context, d time.Duration) error {
 // stops once the collection is no longer linked, or that Qory Apiary refuses, see
 // [Adapter.seenRefused], returns nil with no error.
 func (a *Adapter) listSeen(ctx context.Context, sink changesSeenSink, t watchRepo, w github.Watch) (map[int]github.PullRead, error) {
-	open, err := w.ListSeen(ctx, t.id, a.Slug, func(ctx context.Context, req contracts.ChangesSeen, pulls []github.SeenPull) error {
+	open, err := w.ListSeen(ctx, t.id, a.slug(), func(ctx context.Context, req contracts.ChangesSeen, pulls []github.SeenPull) error {
 		if ok, err := collectionLinked(a.Store, t.ref); err != nil || !ok {
 			if err != nil {
 				return err

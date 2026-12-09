@@ -917,6 +917,39 @@ func TestAPersonsPullRequestOnTheBranchIsNeverTheDraft(t *testing.T) {
 	}
 }
 
+// TestARenamedAppTakesItsPullRequestOnTheBranch: serve still has the App's old slug, and
+// the App's pull request on the entry's branch is by the bot of its new slug: GitHub's
+// 422 that a pull request exists has serve read the App's slug again, take the new one,
+// and update that pull request. Another bot's pull request is still refused.
+func TestARenamedAppTakesItsPullRequestOnTheBranch(t *testing.T) {
+	w := newChangeWired(t)
+	w.adapter.Slug = "qory-old"
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.pulls = append(f.pulls, &ghPullRec{repo: "acme/widgets", head: testBranch, base: "main", number: 1, title: testTitle, draft: true})
+	})
+	w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, update(1))))
+	w.stepOK(t)
+	if d := w.apiary.draftsReplied()["acme/widgets"]; d == nil || d.Number != 1 || d.Action != "updated" || len(w.apiary.changeReports()) != 0 {
+		t.Errorf("the draft %+v, reports %v", d, w.apiary.changeReports())
+	}
+	if w.adapter.slug() != testSlug || !strings.Contains(w.log.String(), "so serve uses "+testSlug+" in place of qory-old") {
+		t.Errorf("the slug is %q; log %s", w.adapter.slug(), w.log.String())
+	}
+
+	w = newChangeWired(t)
+	setGitHub(w.gh, func(f *fakeGitHub) {
+		f.pulls = append(f.pulls, &ghPullRec{repo: "acme/widgets", head: testBranch, base: "main", number: 1, author: "ci-bot[bot]", title: "Bot's", body: "Bot's text."})
+	})
+	w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft)))
+	w.stepOK(t)
+	if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) || w.adapter.slug() != testSlug {
+		t.Errorf("another bot's: reports %v, slug %q", r, w.adapter.slug())
+	}
+	if p := w.gh.pullRequests("acme/widgets"); len(p) != 1 || p[0].body != "Bot's text." {
+		t.Errorf("another bot's: %+v", p)
+	}
+}
+
 // TestAChangeRequestThatCannotBePutOnGitHubIsReportedWithItsReason: each case is an entry
 // whose draft a retry cannot open or update; one failure report, which passes the
 // contract's schema, has the change_request_id, the target as the entry has it, the
@@ -2235,6 +2268,24 @@ func TestWhenTheRetriesEndEachEntryIsReportedByItsLastCause(t *testing.T) {
 	}
 	if d := detailOf(w, 1); !strings.Contains(d, "GitHub's answer could not be read") || strings.Contains(d, "502") {
 		t.Errorf("the second detail is %q", d)
+	}
+}
+
+// TestAPullRequestThatExistsWhenNoneIsFoundIsRefusedWhenTheRetriesEnd: GitHub answers
+// each request to open with the 422 that a pull request exists, and lists no open pull
+// request from the branch, so the entry is tried again, and refused once the retries
+// end, with GitHub's message in its detail.
+func TestAPullRequestThatExistsWhenNoneIsFoundIsRefusedWhenTheRetriesEnd(t *testing.T) {
+	w := newChangeWired(t)
+	setGitHub(w.gh, failAt("POST", "/repos/acme/widgets/pulls", 422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for acme:qory/wi_42."}]}`))
+	// A sync entry applies, so the step is not one where every entry fails, see [feed.step].
+	w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft)), contracts.Change{Kind: contracts.ChangeSync})
+	runPastRetries(t, w)
+	if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) {
+		t.Fatalf("reports %v", r)
+	}
+	if d := detailOf(w, 0); !strings.Contains(d, "GitHub returned 422: Validation Failed; PullRequest custom A pull request already exists") {
+		t.Errorf("the detail is %q", d)
 	}
 }
 

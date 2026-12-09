@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/qoryai/integrations/contracts"
@@ -38,7 +39,7 @@ type Adapter struct {
 	AppID string
 	Key   *rsa.PrivateKey
 	// Slug is the App's slug, whose bot writes the work item comment and the comments
-	// it posts for people's comments in Qory Apiary.
+	// it posts for people's comments in Qory Apiary. Read it with [Adapter.slug].
 	Slug string
 	// Sink is Qory Apiary's client.
 	Sink github.Sink
@@ -51,6 +52,10 @@ type Adapter struct {
 	events *outbox
 	// rechecks are the pull requests read again in memory, see [Adapter.recheckSoon].
 	rechecks rechecks
+
+	// renamed is the App's slug read from GitHub after the start, see
+	// [Adapter.appSlugNow], nil while Slug is the one read last.
+	renamed atomic.Pointer[string]
 
 	mu     sync.Mutex
 	pacers map[int64]*github.Pacer
@@ -360,7 +365,7 @@ func (a *Adapter) String() string {
 	a.mu.Lock()
 	n := len(a.tokens)
 	a.mu.Unlock()
-	return fmt.Sprintf("serve.Adapter{AppID: %q, Slug: %q, tokens: %d kept}", a.AppID, a.Slug, n)
+	return fmt.Sprintf("serve.Adapter{AppID: %q, Slug: %q, tokens: %d kept}", a.AppID, a.slug(), n)
 }
 
 // GoString is String, for %#v.
@@ -769,7 +774,7 @@ func (a *Adapter) lister(installation int64, connection string) github.Lister {
 		Client:       a.GitHub,
 		Pacer:        a.pacer(installation),
 		Token:        func(ctx context.Context) (string, error) { return a.token(ctx, installation, 0, "") },
-		Slug:         a.Slug,
+		Slug:         a.slug(),
 		ConnectionID: connection,
 		GrantRef:     grantRef(installation),
 		Sink:         reachSink{Sink: a.Sink, adapter: a, st: a.Store, installation: installation, connection: connection, seen: &a.presence, held: new(bool)},
@@ -1590,7 +1595,7 @@ func (a *Adapter) issueComment(ctx context.Context, d Delivery) error {
 	if onPull, err := a.issueCommentOnPull(d); onPull {
 		return err
 	}
-	t, err := github.IssueCommentWebhook(d.Body, a.Slug)
+	t, err := github.IssueCommentWebhook(d.Body, a.slug())
 	if err != nil {
 		return Permanent(err)
 	}
@@ -1702,7 +1707,7 @@ func (a *Adapter) fill(ctx context.Context, ref string) error {
 		Client: a.GitHub,
 		Pacer:  a.pacer(installation),
 		Token:  func(ctx context.Context) (string, error) { return a.token(ctx, installation, id, "read") },
-		Slug:   a.Slug,
+		Slug:   a.slug(),
 		Sink:   a.Sink,
 		Logf:   a.logf,
 		LogCut: a.logCut,
@@ -1752,7 +1757,7 @@ func (a *Adapter) applyChange(ctx context.Context, ch contracts.Change) error {
 	token := func(ctx context.Context, repository int64) (string, error) {
 		return a.token(ctx, installation, repository, "write")
 	}
-	err = a.forgetOn401(installation, a.GitHub.ApplyChange(ctx, a.pacer(installation), token, a.Slug, github.Change{WorkItemID: ch.WorkItemID, Ref: ch.Ref, Status: ch.Status, URL: ch.URL}))
+	err = a.forgetOn401(installation, a.GitHub.ApplyChange(ctx, a.pacer(installation), token, a.slug(), github.Change{WorkItemID: ch.WorkItemID, Ref: ch.Ref, Status: ch.Status, URL: ch.URL}))
 	if errors.Is(err, github.ErrMintRefused) || errors.Is(err, github.ErrSuspended) {
 		return Permanent(err)
 	}
@@ -1794,7 +1799,7 @@ func (a *Adapter) applyComment(ctx context.Context, ch contracts.Change) error {
 		return a.token(ctx, installation, repository, "write")
 	}
 	c := github.Comment{CommentID: ch.CommentID, Ref: ch.Ref, AuthorName: ch.AuthorName, Body: ch.Body}
-	err = a.forgetOn401(installation, a.GitHub.PostComment(ctx, a.pacer(installation), token, a.Slug, c))
+	err = a.forgetOn401(installation, a.GitHub.PostComment(ctx, a.pacer(installation), token, a.slug(), c))
 	var refused *github.CommentRefused
 	switch {
 	case err == nil:

@@ -1,6 +1,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -179,7 +180,8 @@ func CheckChangeRequestID(id string) error {
 // unusable. Description is the content of the marked block of the description, see
 // [markedDescription]. PreviousTitle is the title of the previous version, see
 // [nextTitle]. App is the App's slug: only a pull request that its bot opened is the
-// draft's, see [ghPull.isDraftOf].
+// draft's, see [ghPull.isDraftOf]. AppNow, when set, reads the App's slug from GitHub
+// again, for an App renamed since App was read, see [Client.openPull].
 type Draft struct {
 	Repository         Repository
 	Branch, Base       string
@@ -188,6 +190,7 @@ type Draft struct {
 	Title, Description string
 	PreviousTitle      string
 	App                string
+	AppNow             func(context.Context) (string, error)
 }
 
 // DraftResult is the pull request after [Client.SubmitDraft]: its number, address, title
@@ -574,7 +577,9 @@ func (c Client) openFromBranch(ctx context.Context, p *Pacer, tok string, d Draf
 // lists the open pull requests from the branch again: when one into d.Base is open that
 // the App did not open, and none is the App's, the draft is refused. Otherwise the 422
 // is returned to be tried again, as when the App's request to open timed out but GitHub
-// opened the pull request, which the next call finds.
+// opened the pull request, which the next call finds. Before it refuses for a pull
+// request a bot opened, it reads the App's slug again with d.AppNow: when the App was
+// renamed and its bot opened that pull request, it updates that pull request.
 func (c Client) openPull(ctx context.Context, p *Pacer, tok string, d Draft) (DraftResult, error) {
 	const opening = "opening the pull request"
 	req := map[string]any{"title": d.Title, "body": markedDescription("", d.Description), "head": d.Branch, "base": d.Base, "draft": d.AsDraft}
@@ -590,10 +595,28 @@ func (c Client) openPull(ctx context.Context, p *Pacer, tok string, d Draft) (Dr
 	}
 	if a.status == http.StatusUnprocessableEntity && a.validation().exists {
 		err := a.detailedErr(opening)
-		if listed, lerr := c.openFromBranch(ctx, p, tok, d); lerr == nil && anothersOnly(listed, d) {
-			return DraftResult{}, &SubmitRefused{Reason: ReasonRefused, Fix: fmt.Sprintf(fixOtherPull, d.Branch), Err: err}
+		listed, lerr := c.openFromBranch(ctx, p, tok, d)
+		if lerr != nil || !anothersOnly(listed, d) {
+			return DraftResult{}, err
 		}
-		return DraftResult{}, err
+		// A bot's pull request may be the App's, renamed since its slug was read.
+		if d.AppNow != nil && slices.ContainsFunc(listed, func(l ghPull) bool { return l.User != nil && l.User.Type == "Bot" }) {
+			slug, serr := d.AppNow(ctx)
+			if serr != nil {
+				return DraftResult{}, serr
+			}
+			if renamed := d; slug != d.App {
+				renamed.App = slug
+				if !anothersOnly(listed, renamed) {
+					found, ferr := c.findPull(ctx, p, tok, renamed)
+					if ferr != nil || found == nil {
+						return DraftResult{}, cmp.Or(ferr, err)
+					}
+					return c.updatePull(ctx, p, tok, renamed, *found)
+				}
+			}
+		}
+		return DraftResult{}, &SubmitRefused{Reason: ReasonRefused, Fix: fmt.Sprintf(fixOtherPull, d.Branch), Err: err}
 	}
 	if a.status != http.StatusCreated {
 		return DraftResult{}, submitFailed(a, opening, true)

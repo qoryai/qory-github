@@ -253,7 +253,11 @@ func (p *ghPullRec) json(full bool) map[string]any {
 		"head": head, "base": map[string]any{"ref": p.base}, "user": map[string]any{"login": testSlug + "[bot]", "type": "Bot"},
 	}
 	if p.author != "" {
-		out["user"] = map[string]any{"login": p.author, "type": "User"}
+		kind := "User"
+		if strings.HasSuffix(p.author, "[bot]") {
+			kind = "Bot"
+		}
+		out["user"] = map[string]any{"login": p.author, "type": kind}
 	}
 	if full {
 		out["merged"] = p.merged
