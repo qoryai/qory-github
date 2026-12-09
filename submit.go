@@ -365,8 +365,8 @@ func (p ghPull) body() string {
 //     one; the action is [DraftOpened]. When GitHub returns a 422 whose message is that
 //     the repository cannot have draft pull requests, it opens a ready pull request
 //     instead, whose state is open. When GitHub returns a 422 whose message is that a
-//     pull request exists already, which is another's, as a person's from the branch
-//     into d.Base, it is refused.
+//     pull request exists already, and the branch has an open pull request into d.Base
+//     that the App did not open and none that it opened, as a person's, it is refused.
 //   - One found with the number d.Number, closed or merged: it changes nothing; the
 //     action is [DraftKept], and the state is closed or merged.
 //   - One found, open or draft: it changes the description to the one
@@ -384,8 +384,9 @@ func (p ghPull) body() string {
 // a 400, a 422 for a head or base branch that does not exist, any other 422, and any
 // other 4xx status that is no 401, 403, 404, 408 or 429, refused. Each carries GitHub's
 // status and message, see [SubmitRefused.Detail]. Every other error may pass, as a 5xx, a
-// timeout or a 401, and the call can be made again. No error contains the token, the
-// title or the description.
+// timeout or a 401, and the call can be made again; a 422 that says a pull request exists
+// already is among them, unless another's is open, since the next call finds the App's.
+// No error contains the token, the title or the description.
 func (c Client) SubmitDraft(ctx context.Context, p *Pacer, tok string, d Draft) (DraftResult, error) {
 	repo := d.Repository
 	if !ownerShape.MatchString(repo.Owner) || !nameShape.MatchString(repo.Name) || repo.Name == "." || repo.Name == ".." {
@@ -519,18 +520,9 @@ func (c Client) findPull(ctx context.Context, p *Pacer, tok string, d Draft) (*g
 			return nil, submitFailed(a, reading, false)
 		}
 	}
-	const listing = "looking for the pull request from the branch"
-	query := url.Values{"head": {d.Repository.Owner + ":" + d.Branch}, "state": {"open"}, "per_page": {"100"}}
-	a, err := c.send(ctx, p, false, listing, http.MethodGet, pullsPath(d.Repository)+"?"+query.Encode(), tok, nil)
+	listed, err := c.openFromBranch(ctx, p, tok, d)
 	if err != nil {
 		return nil, err
-	}
-	if a.status != http.StatusOK {
-		return nil, submitFailed(a, listing, false)
-	}
-	var listed []ghPull
-	if err := json.Unmarshal(a.body, &listed); err != nil {
-		return nil, unreadable(a.status, listing, err)
 	}
 	var ours []ghPull
 	for _, l := range listed {
@@ -542,7 +534,7 @@ func (c Client) findPull(ctx context.Context, p *Pacer, tok string, d Draft) (*g
 		return nil, nil
 	}
 	const reading = "reading the pull request from the branch"
-	a, err = c.send(ctx, p, false, reading, http.MethodGet, pullsPath(d.Repository)+"/"+strconv.Itoa(chosenOf(ours).Number), tok, nil)
+	a, err := c.send(ctx, p, false, reading, http.MethodGet, pullsPath(d.Repository)+"/"+strconv.Itoa(chosenOf(ours).Number), tok, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -556,11 +548,33 @@ func (c Client) findPull(ctx context.Context, p *Pacer, tok string, d Draft) (*g
 	return &got, nil
 }
 
+// openFromBranch lists the open pull requests from d.Branch of d's repository, 100 at
+// most, whoever opened them.
+func (c Client) openFromBranch(ctx context.Context, p *Pacer, tok string, d Draft) ([]ghPull, error) {
+	const listing = "looking for the pull request from the branch"
+	query := url.Values{"head": {d.Repository.Owner + ":" + d.Branch}, "state": {"open"}, "per_page": {"100"}}
+	a, err := c.send(ctx, p, false, listing, http.MethodGet, pullsPath(d.Repository)+"?"+query.Encode(), tok, nil)
+	if err != nil {
+		return nil, err
+	}
+	if a.status != http.StatusOK {
+		return nil, submitFailed(a, listing, false)
+	}
+	var listed []ghPull
+	if err := json.Unmarshal(a.body, &listed); err != nil {
+		return nil, unreadable(a.status, listing, err)
+	}
+	return listed, nil
+}
+
 // openPull opens the pull request, as a draft when d.AsDraft. When GitHub returns a 422
 // whose message is that the repository cannot have draft pull requests, as for a private
 // repository on GitHub Free or GitHub Pro, it sends the same request once more as a
-// ready pull request. A 422 whose message is that a pull request exists already is
-// refused: [Client.findPull] found none of the App's, so it is another's.
+// ready pull request. On a 422 whose message is that a pull request exists already, it
+// lists the open pull requests from the branch again: when one into d.Base is open that
+// the App did not open, and none is the App's, the draft is refused. Otherwise the 422
+// is returned to be tried again, as when the App's request to open timed out but GitHub
+// opened the pull request, which the next call finds.
 func (c Client) openPull(ctx context.Context, p *Pacer, tok string, d Draft) (DraftResult, error) {
 	const opening = "opening the pull request"
 	req := map[string]any{"title": d.Title, "body": markedDescription("", d.Description), "head": d.Branch, "base": d.Base, "draft": d.AsDraft}
@@ -575,12 +589,29 @@ func (c Client) openPull(ctx context.Context, p *Pacer, tok string, d Draft) (Dr
 		}
 	}
 	if a.status == http.StatusUnprocessableEntity && a.validation().exists {
-		return DraftResult{}, &SubmitRefused{Reason: ReasonRefused, Fix: fmt.Sprintf(fixOtherPull, d.Branch), Err: a.detailedErr(opening)}
+		err := a.detailedErr(opening)
+		if listed, lerr := c.openFromBranch(ctx, p, tok, d); lerr == nil && anothersOnly(listed, d) {
+			return DraftResult{}, &SubmitRefused{Reason: ReasonRefused, Fix: fmt.Sprintf(fixOtherPull, d.Branch), Err: err}
+		}
+		return DraftResult{}, err
 	}
 	if a.status != http.StatusCreated {
 		return DraftResult{}, submitFailed(a, opening, true)
 	}
 	return resultOf(a, opening, DraftOpened)
+}
+
+// anothersOnly is whether listed, the open pull requests from d.Branch, has one into
+// d.Base from d's repository that the App did not open, and none that it opened.
+func anothersOnly(listed []ghPull, d Draft) bool {
+	other := false
+	for _, l := range listed {
+		if l.isDraftOf(d) {
+			return false
+		}
+		other = other || l.Base.Ref == d.Base && l.Head.Ref == d.Branch && l.Head.Repo != nil && strings.EqualFold(l.Head.Repo.FullName, d.Repository.String())
+	}
+	return other
 }
 
 // updatePull changes the title and the description of an open or draft pull request, or
@@ -644,11 +675,11 @@ func (p ghPull) headSHA() string {
 // submitFailed is the error for an answer to a step of [Client.SubmitDraft] whose status
 // is not the step's success status: a [*SubmitRefused] when a retry would get the same
 // status, and GitHub's status and message alone otherwise. A retry gets another status
-// after a 401 (the token is dropped), a rate limit, a 408 or a 5xx. creating is whether
-// the step creates the pull request, whose 422 can name a head or base branch that does
-// not exist. A 422 whose message is that the repository cannot have draft pull requests,
-// or that a pull request exists already, is refused, as any other 422: [Client.openPull]
-// handles both before it calls submitFailed.
+// after a 401 (the token is dropped), a rate limit, a 408, a 5xx, or a 422 that says the
+// pull request exists already. creating is whether the step creates the pull request,
+// whose 422 can name a head or base branch that does not exist. A 422 whose message is
+// that the repository cannot have draft pull requests is refused, as any other 422:
+// [Client.openPull] sends the ready pull request before it calls submitFailed.
 func submitFailed(a *apiReply, what string, creating bool) error {
 	err := a.detailedErr(what)
 	switch {
@@ -661,6 +692,8 @@ func submitFailed(a *apiReply, what string, creating bool) error {
 	case a.status == http.StatusUnprocessableEntity:
 		v := a.validation()
 		switch {
+		case v.exists:
+			return err
 		case v.tooLong:
 			fix := fixPullText
 			switch {

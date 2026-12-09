@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -628,21 +629,83 @@ func TestAReadyPullRequestThatGetsTheDraftRefusalIsRefusedAfterOneRequest(t *tes
 	}
 }
 
-// TestAnotherPullRequestOnTheBranchIsRefused: GitHub returns the 422 that a pull request
-// exists already, as for a person's pull request from the branch into the base, which the
-// listing did not take as the App's: the draft is refused, and the detail is the fix
-// alone.
-func TestAnotherPullRequestOnTheBranchIsRefused(t *testing.T) {
-	_, posted, err := postedDrafts(t, true, func(bool) (int, string) {
-		return 422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for acme:qory/wi_1."}]}`
-	})
+// existsAnswer is GitHub's 422 that a pull request from qory/wi_1 exists already.
+const existsAnswer = `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for acme:qory/wi_1."}]}`
+
+// pullOn is pull request 7 from qory/wi_1 of acme/widgets into main, opened by login of
+// type kind, as GitHub writes it.
+func pullOn(login, kind string) string {
+	return `{"number":7,"html_url":"https://github.com/acme/widgets/pull/7","state":"open","draft":true,"title":"T","body":null,"user":{"login":"` + login + `","type":"` + kind + `"},"head":{"ref":"qory/wi_1","sha":"0123456789abcdef0123456789abcdef01234567","repo":{"full_name":"acme/widgets"}},"base":{"ref":"main"}}`
+}
+
+// existsServer answers the listings of the branch's open pull requests with lists, in
+// order, the requests to open with opens, in order, the read of pull request 7 with
+// pull, and its update with 200, and counts the updates.
+func existsServer(t *testing.T, lists []string, opens []int, pull string, patched *int) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls" && len(lists) > 0:
+			io.WriteString(w, lists[0])
+			lists = lists[1:]
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/pulls" && len(opens) > 0:
+			status := opens[0]
+			opens = opens[1:]
+			w.WriteHeader(status)
+			if status == 422 {
+				io.WriteString(w, existsAnswer)
+			} else {
+				io.WriteString(w, `{"message":"Bad Gateway"}`)
+			}
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/7":
+			io.WriteString(w, pull)
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/widgets/pulls/7":
+			*patched++
+			io.WriteString(w, pull)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestAPullRequestThatExistsAlreadyIsTriedAgainUnlessItIsAnothers: the App's request to
+// open fails with a 502 though GitHub opened the pull request, which the next listing
+// misses; the next request to open gets the 422 that it exists, and the listing after
+// it has the App's, so the call may pass; the next call finds and updates it. A 422 when
+// the listing has neither the App's nor another's may pass too. A 422 when the listing
+// has a person's pull request into main, and none of the App's, is refused with the fix
+// alone, and nothing is written to it.
+func TestAPullRequestThatExistsAlreadyIsTriedAgainUnlessItIsAnothers(t *testing.T) {
+	d := Draft{Repository: Repository{Owner: "acme", Name: "widgets"}, App: "qory", Branch: "qory/wi_1", Base: "main", Title: "T", Description: "D", AsDraft: true}
+	ctx := context.Background()
 	var refused *SubmitRefused
-	const want = "Another pull request is open on branch qory/wi_1. Close it, then submit again."
-	if !errors.As(err, &refused) || refused.Reason != ReasonRefused || refused.Detail() != want {
-		t.Errorf("%#v", err)
+	patched := 0
+	app := pullOn("qory[bot]", "Bot")
+	c := Client{API: existsServer(t, []string{`[]`, `[]`, `[` + app + `]`, `[` + app + `]`}, []int{502, 422}, app, &patched).URL}
+	for try := 1; try <= 2; try++ {
+		if _, err := c.SubmitDraft(ctx, nil, "tok", d); err == nil || errors.As(err, &refused) {
+			t.Fatalf("try %d: %#v", try, err)
+		}
 	}
-	if len(posted) != 1 {
-		t.Errorf("the requests to open are %v", posted)
+	if res, err := c.SubmitDraft(ctx, nil, "tok", d); err != nil || res.Number != 7 || res.Action != DraftUpdated || patched != 1 {
+		t.Errorf("the third try: %+v, %v, %d updates", res, err, patched)
+	}
+	c = Client{API: existsServer(t, []string{`[]`, `[]`}, []int{422}, "", &patched).URL}
+	if _, err := c.SubmitDraft(ctx, nil, "tok", d); errors.As(err, &refused) {
+		t.Errorf("none found: %#v", err)
+	} else if status, _ := AnswerOf(err); status != 422 {
+		t.Errorf("none found: the status is %d", status)
+	}
+	patched = 0
+	dana := pullOn("dana", "User")
+	c = Client{API: existsServer(t, []string{`[` + dana + `]`, `[` + dana + `]`}, []int{422}, dana, &patched).URL}
+	_, err := c.SubmitDraft(ctx, nil, "tok", d)
+	const want = "Another pull request is open on branch qory/wi_1. Close it, then submit again."
+	if !errors.As(err, &refused) || refused.Reason != ReasonRefused || refused.Detail() != want || patched != 0 {
+		t.Errorf("a person's: %#v, %d updates", err, patched)
 	}
 }
 
