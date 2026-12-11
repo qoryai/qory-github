@@ -111,10 +111,9 @@ func endedIn(st *store.Store, log *slog.Logger) func(connection string) {
 }
 
 // answeredIn is what serve does with Qory Apiary's signed answer to a request that
-// names a connection: it notes it, see [noteAnswer], and drops the connection as
-// [endedIn] does once its 403s have lasted.
-func answeredIn(st *store.Store, log *slog.Logger) func(connection string, status int, code string, at time.Time) {
-	ended := endedIn(st, log)
+// names a connection: it notes it, see [noteAnswer], and calls ended once its 403s have
+// lasted, which drops the connection as [Apiary.Ended] does.
+func answeredIn(st *store.Store, log *slog.Logger, ended func(connection string)) func(connection string, status int, code string, at time.Time) {
 	return func(connection string, status int, code string, at time.Time) {
 		end, err := noteAnswer(st, connection, status, code, at)
 		if err != nil {
@@ -374,11 +373,14 @@ func (r *runner) run(ctx context.Context, ln net.Listener) error {
 			}
 		},
 		Ended:        endedIn(st, log),
-		Answered:     answeredIn(st, log),
 		ConnectionOf: func(ref string) string { c, _ := connectionOf(st, ref); return c },
 		PullsAlone:   !s.publicAddress(),
 		creds:        r.creds, refused: refused, lastGet: storeLastGet{st},
 	}
+	// Ended is read at each call, so a drop after lasting 403s also forgets what the
+	// adapter keeps in memory, once [runner.serveApp] wraps Ended.
+	ap := r.apiary
+	ap.Answered = answeredIn(st, log, func(connection string) { ap.Ended(connection) })
 	if r.re != nil {
 		// A new enrolment stops what declares the adapter, drops what the store holds
 		// for the old record when the enrolment is in another one, puts the enrolment

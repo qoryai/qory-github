@@ -474,6 +474,48 @@ func TestARepositoryWithIssuesOffIsListedWithNoItems(t *testing.T) {
 	}
 }
 
+// TestAListingSendsTheDefaultBranchAsDefaultRef lists an installation's repositories:
+// one whose default_branch is main, one GitHub answers with none, and one whose default
+// branch has a line feed, which the contract refuses. Only the first collection has a
+// default_ref, main; the others are sent without one.
+func TestAListingSendsTheDefaultBranchAsDefaultRef(t *testing.T) {
+	f := &fakeIssues{}
+	main := repoJSON(widgetsID, "acme/widgets", "https://github.com/acme/widgets")
+	main["default_branch"] = "main"
+	refused := repoJSON(1296271, "acme/gizmos", "https://github.com/acme/gizmos")
+	refused["default_branch"] = "ma\nin"
+	f.repos = append(f.repos, main, repoJSON(gadgetsID, "acme/gadgets", "https://github.com/acme/gadgets"), refused)
+	s := &sink{}
+	var logs []string
+	l := f.lister(t, s, &logs)
+	if err := l.ListRepositories(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.reqs) != 1 {
+		t.Fatalf("requests %+v", s.reqs)
+	}
+	b, err := json.Marshal(s.reqs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent struct {
+		Collections []map[string]json.RawMessage `json:"collections"`
+	}
+	if err := json.Unmarshal(b, &sent); err != nil || len(sent.Collections) != 3 {
+		t.Fatalf("sent %s, %v", b, err)
+	}
+	for i, want := range []string{`"main"`, "", ""} {
+		c := sent.Collections[i]
+		def, ok := c["default_ref"]
+		if want == "" && ok || want != "" && string(def) != want {
+			t.Errorf("collection %s: default_ref %s, present %v, want %q", c["ref"], def, ok, want)
+		}
+	}
+	if len(logs) != 0 {
+		t.Errorf("logged %v", logs)
+	}
+}
+
 // TestARepositoryWithoutAnIDIsSkippedByItsName lists an installation's repositories,
 // one GitHub answers without an id and one with an id that is not positive, and checks
 // each is skipped and logged by its full_name, since no ref names it, the other sent,

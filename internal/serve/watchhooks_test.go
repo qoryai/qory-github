@@ -825,6 +825,7 @@ func TestAPushWhoseWatchReadFailsStillReadsTheEnvironment(t *testing.T) {
 	w := newWatchWired(t)
 	linkCollection(w.st, widgetsRef)
 	keepEnvironment(w.st, widgetsRef, envBefore)
+	keepDefault(w.st, widgetsRef, "main")
 	w.watchPull(t, 1, sha(5), "main", isTrue)
 	w.gh.mu.Lock()
 	w.gh.envs = map[int64]string{widgetsID: envAfter}

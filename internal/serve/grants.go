@@ -311,6 +311,7 @@ func (a *Adapter) keepGrants(g map[int64]string) ([]int64, error) {
 		if err := dropInstallation(a.Store, id); err != nil {
 			return nil, err
 		}
+		a.forgetDefaultNotes(id)
 		a.log().Info("Qory Apiary's copy of the grants does not contain the installation for its connection, so serve drops its link", slog.Int64("installation", id))
 	}
 	var ends []int64
@@ -462,6 +463,7 @@ func (c *Connect) reportFailed(installation int64, connection string, err error)
 	if derr := dropInstallation(c.Store, installation); derr != nil {
 		attrs = append(attrs, slog.String("drop_error", derr.Error()))
 	}
+	c.Adapter.forgetDefaultNotes(installation)
 	c.log().LogAttrs(context.Background(), slog.LevelWarn, "reporting the installation's grant to Qory Apiary failed, so serve drops its link: connect it again", attrs...)
 }
 
@@ -560,6 +562,7 @@ func (a *Adapter) dropUngranted(installation int64, connection string) (bool, er
 	if err := dropInstallation(a.Store, installation); err != nil {
 		return false, err
 	}
+	a.forgetDefaultNotes(installation)
 	a.log().Info("Qory Apiary's copy of the grants does not contain the installation's grant, so serve sends no grant end and drops its link", slog.Int64("installation", installation), slog.String("connection", connection))
 	return true, nil
 }
@@ -602,6 +605,7 @@ func (a *Adapter) grantEnded(installation int64, connection string, account int6
 			derr = dropInstallation(a.Store, installation)
 		}
 		installMu.Unlock()
+		a.forgetDefaultNotes(installation)
 		if derr != nil {
 			a.log().LogAttrs(context.Background(), slog.LevelError, pick(linked, "dropping the link of an installation whose grant ended", "dropping the grant of an installation that has no link"), append(attrs, slog.String("error", derr.Error()))...)
 			return false

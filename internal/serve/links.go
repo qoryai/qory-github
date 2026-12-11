@@ -48,6 +48,8 @@ import (
 //   - environments: the environment_ref serve last sent for a collection, by its ref,
 //     kept once Qory Apiary took the listing's part that names the collection, none for
 //     a collection sent with none, see [keepEnvironment].
+//   - default_refs: the default_ref serve last sent for a collection, by its ref, kept
+//     as environments is, see [keepDefault].
 //   - watched: the pull requests serve opened from change_request entries and watches,
 //     with their base branches, one record of a repository by its ref, see [nsWatched].
 const (
@@ -61,6 +63,7 @@ const (
 	nsPasses        = "connections_passes"
 	nsDeleted       = "installations_deleted"
 	nsEnvironments  = "environments"
+	nsDefaults      = "default_refs"
 
 	keyInstanceID   = "instance_id"
 	keyCursor       = "cursor"
@@ -447,9 +450,9 @@ func wasDeleted(st *store.Store, installation int64) (bool, error) {
 
 // dropInstallation drops what the store keeps of the installation: the records of the
 // collections it reaches, which are its repositories, whether they are linked, their
-// pulls, the environment_refs sent for them and the pull requests watched in them, and
-// then its link. A repository's record that a listing of another installation claimed
-// meanwhile stays, see [dropReach].
+// pulls, the environment_refs and default_refs sent for them and the pull requests
+// watched in them, and then its link. A repository's record that a listing of another
+// installation claimed meanwhile stays, see [dropReach].
 func dropInstallation(st *store.Store, installation int64) error {
 	refs, err := reachedBy(st, installation)
 	if err != nil {
@@ -621,12 +624,13 @@ func dropReach(st *store.Store, ref string, installation int64) error {
 
 // dropRepositoryRecords drops the records of the repository of the collection ref that
 // a drop of the repository drops besides which installation reaches it, see
-// [dropReach]: its pulls, the environment_ref sent for it and the pull requests watched
-// in it, through [dropWatched], so their commits leave the index and an update under
-// way is not kept. Whether its collection is linked is dropped apart, see
-// [unlinkCollection] and [unlinkSince], which drop the pull requests watched with it.
+// [dropReach]: its pulls, the environment_ref and default_ref sent for it and the pull
+// requests watched in it, through [dropWatched], so their commits leave the index and
+// an update under way is not kept. Whether its collection is linked is dropped apart,
+// see [unlinkCollection] and [unlinkSince], which drop the pull requests watched with
+// it.
 func dropRepositoryRecords(st *store.Store, ref string) error {
-	for _, ns := range []string{nsPulls, nsEnvironments} {
+	for _, ns := range []string{nsPulls, nsEnvironments, nsDefaults} {
 		if err := st.Delete(ns, collectionKey(ref)); err != nil {
 			return err
 		}
@@ -647,6 +651,25 @@ func keepEnvironment(st *store.Store, ref, env string) error {
 // [keepEnvironment], or "" when it sent none or keeps none.
 func sentEnvironment(st *store.Store, ref string) (string, error) {
 	b, err := st.Get(nsEnvironments, collectionKey(ref))
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	return string(b), err
+}
+
+// keepDefault keeps def as the default_ref serve last sent for the collection ref, once
+// Qory Apiary took the listing's part that names it; none drops what was kept.
+func keepDefault(st *store.Store, ref, def string) error {
+	if def == "" {
+		return st.Delete(nsDefaults, collectionKey(ref))
+	}
+	return st.Put(nsDefaults, collectionKey(ref), []byte(def), 0)
+}
+
+// sentDefault is the default_ref serve last sent for the collection ref, see
+// [keepDefault], or "" when it sent none or keeps none.
+func sentDefault(st *store.Store, ref string) (string, error) {
+	b, err := st.Get(nsDefaults, collectionKey(ref))
 	if errors.Is(err, store.ErrNotFound) {
 		return "", nil
 	}

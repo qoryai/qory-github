@@ -9,6 +9,9 @@ change what the program does, and notes it under Upgrading.
 
 ### Added
 
+- `qory-github-server serve` sends each repository's default branch as `default_ref` in
+  the listing of repositories, and lists them again when the default branch changes.
+  See [Repositories in Qory Apiary](README.md#repositories-in-qory-apiary).
 - `qory-github-server serve` sends Qory Apiary each open pull request of a linked
   repository, opened by a run or by a person, from a fork too, with
   `POST /v1/changes-seen`: its `ref`, such as `#34`, its address, title, the addresses of

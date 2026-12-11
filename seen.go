@@ -459,9 +459,9 @@ func seenPullOf(g gqlSeenPull, repository int64, slug string) (SeenPull, error) 
 	// A change with no base_ref reads as one into the default branch, so a pull request
 	// whose base branch the contract does not take gets no write_path either, and no run
 	// writes to it.
-	ch.BaseRef = branchRef(g.BaseRefName)
+	ch.BaseRef = BranchRef(g.BaseRefName)
 	if !fork && ch.BaseRef != "" {
-		ch.WritePath = branchRef(g.HeadRefName)
+		ch.WritePath = BranchRef(g.HeadRefName)
 	}
 	// A login with @ may be an email address, which the contract's author_name never is.
 	if g.Author != nil && !strings.Contains(g.Author.Login, "@") {
@@ -480,11 +480,11 @@ func seenPullOf(g gqlSeenPull, repository int64, slug string) (SeenPull, error) 
 	return SeenPull{Pull: pr, Change: ch, Skip: skip, Fork: fork, ByApp: byApp}, nil
 }
 
-// branchRef is branch as a write_path or base_ref of a change: the branch when the
-// contract's $defs.write_path takes it, empty when it is longer than the limit or has a
-// character that [LineStopped] stops. It never cuts a branch, since a cut name is
-// another branch.
-func branchRef(branch string) string {
+// BranchRef is branch as a write_path or base_ref of a change, or as the default_ref of
+// a collection: the branch when the contract's $defs.write_path takes it, empty when it
+// is longer than the limit or has a character that [LineStopped] stops. It never cuts a
+// branch, since a cut name is another branch.
+func BranchRef(branch string) string {
 	if branch == "" || !utf8.ValidString(branch) || tooLong(branch, contractLimits().seen.writePath) || strings.ContainsFunc(branch, LineStopped) {
 		return ""
 	}
