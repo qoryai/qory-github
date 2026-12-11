@@ -356,7 +356,10 @@ Each pull request is sent with:
   a fork or a head repository GitHub does not return. A branch longer than 255
   characters, or with a character a line may not have, has none;
 - `base_ref`: the branch that it targets, from a fork too. A branch past the limits of
-  `write_path` has none, and then the pull request has no `write_path` either.
+  `write_path` has none, and then the pull request has no `write_path` either;
+- `author_name`: the GitHub login of who opened it;
+- `created_at`: when it was opened;
+- `body`, with `body_format` `markdown`: its description, cut to 65536 characters.
 
 The adapter reads a pull request with one GraphQL request when GitHub sends the webhook
 `pull_request` with `opened`, `edited`, `reopened` or `synchronize`, and sends it while

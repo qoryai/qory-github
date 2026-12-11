@@ -27,9 +27,9 @@ type limits struct {
 
 // seenLimits are the limits of POST /v1/changes-seen: the most changes of a request,
 // the most characters of a title, the most links, addresses and texts of a change, the
-// most characters of a text, and of a write_path or a base_ref.
+// most characters of a text, of a write_path or a base_ref, and of an author_name.
 type seenLimits struct {
-	changes, title, links, urls, texts, text, writePath int
+	changes, title, links, urls, texts, text, writePath, authorName int
 }
 
 // contractLimits are the limits, read once. The schemas are embedded in the contracts
@@ -53,13 +53,14 @@ var contractLimits = sync.OnceValue(func() limits {
 		collections: number(schema("source-collections.schema.json", "properties"), "collections", "maxItems"),
 		urlShape:    regexp.MustCompile(text(defs, "url", "pattern")),
 		seen: seenLimits{
-			changes:   number(schema("changes-seen.schema.json", "properties"), "changes", "maxItems"),
-			title:     number(defs, "change_title", "maxLength"),
-			links:     number(change, "links", "maxItems"),
-			urls:      number(change, "urls", "maxItems"),
-			texts:     number(change, "texts", "maxItems"),
-			text:      number(change, "texts", "items", "maxLength"),
-			writePath: number(defs, "write_path", "maxLength"),
+			changes:    number(schema("changes-seen.schema.json", "properties"), "changes", "maxItems"),
+			title:      number(defs, "change_title", "maxLength"),
+			links:      number(change, "links", "maxItems"),
+			urls:       number(change, "urls", "maxItems"),
+			texts:      number(change, "texts", "maxItems"),
+			text:       number(change, "texts", "items", "maxLength"),
+			writePath:  number(defs, "write_path", "maxLength"),
+			authorName: number(change, "author_name", "maxLength"),
 		},
 	}
 })

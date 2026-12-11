@@ -18,7 +18,6 @@ import (
 // The limits of a work item event's texts, as the contract has them, in characters.
 const (
 	maxEventSummary = 300
-	maxEventAuthor  = 100
 	maxEventText    = 65536
 )
 
@@ -460,23 +459,13 @@ func commentEvents(ref string, number int, d *watchedDraft, comments []github.Co
 	return out
 }
 
-// authorName is the login as the contract's author_name: its characters that a line
-// stops dropped, cut to [maxEventAuthor] characters, and ghost when nothing visible is
-// left, as GitHub shows a deleted account.
+// authorName is the login as the contract's author_name, see [github.AuthorName], and
+// ghost when nothing visible is left, as GitHub shows a deleted account.
 func authorName(login string) string {
-	login = strings.Map(func(r rune) rune {
-		if github.LineStopped(r) {
-			return -1
-		}
-		return r
-	}, strings.ToValidUTF8(login, ""))
-	if r := []rune(login); len(r) > maxEventAuthor {
-		login = string(r[:maxEventAuthor])
+	if name := github.AuthorName(login); name != "" {
+		return name
 	}
-	if !github.HasVisible(login) {
-		return "ghost"
-	}
-	return login
+	return "ghost"
 }
 
 // eventText is the body as the contract's text: without U+0000, which the contract

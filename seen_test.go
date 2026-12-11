@@ -34,6 +34,7 @@ func TestSeenChangeIsThePullRequestAsTheContractTakesIt(t *testing.T) {
 		Links: []string{"https://github.com/octo/app/issues/12"},
 		URLs:  []string{"https://tracker.example.com/browse/SHOP-12"},
 		Texts: []string{"shop-12-delivery-date", "Newest commit", "Fix SHOP-12 on the order page", "First commit"},
+		Body:  "See https://tracker.example.com/browse/SHOP-12.", BodyFormat: "markdown",
 	}
 	if got, _ := json.Marshal(ch); string(got) != string(must(json.Marshal(want))) {
 		t.Errorf("change\n got %s\nwant %s", got, must(json.Marshal(want)))
@@ -164,7 +165,7 @@ func (f *fakeSeenAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // a person, with the title title.
 func seenPullJSON(number int, title string) map[string]any {
 	return map[string]any{
-		"number": number, "url": fmt.Sprintf("https://github.com/octo/app/pull/%d", number), "title": title, "body": "",
+		"number": number, "url": fmt.Sprintf("https://github.com/octo/app/pull/%d", number), "title": title, "body": "", "createdAt": "2026-12-08T08:30:00Z",
 		"state": "OPEN", "isDraft": false, "mergeable": "CONFLICTING", "merged": false,
 		"headRefName": fmt.Sprintf("topic-%d", number), "headRefOid": headSHA, "baseRefName": "main",
 		"headRepository":          map[string]any{"fullDatabaseId": "7"},
@@ -449,6 +450,164 @@ func TestSeenPullSendsTheBaseBranchAsBaseRef(t *testing.T) {
 			doc, _ := jsonschema.UnmarshalJSON(strings.NewReader(string(body)))
 			if err := schema.Validate(doc); err != nil {
 				t.Errorf("the body breaks the schema: %v", err)
+			}
+		})
+	}
+}
+
+// checkSeen fails when the body req breaks the schema of POST /v1/changes-seen or is
+// larger than a request may be.
+func checkSeen(t *testing.T, req contracts.ChangesSeen) {
+	t.Helper()
+	schema, err := contracts.CompileClosed("changes-seen.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) > contracts.MaxRequest {
+		t.Errorf("the body has %d bytes", len(body))
+	}
+	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(doc); err != nil {
+		t.Errorf("the body breaks the schema: %v", err)
+	}
+}
+
+// TestSeenPullSendsTheAuthorTimeAndBody reads one pull request and a listing of it: both
+// send its author, time and text fitted to the contract, and leave out what GitHub does
+// not return or the contract does not take.
+func TestSeenPullSendsTheAuthorTimeAndBody(t *testing.T) {
+	user := func(login string) any { return map[string]any{"login": login, "__typename": "User"} }
+	const created = "2026-12-08T08:30:00Z"
+	for _, c := range []struct {
+		name                          string
+		author, createdAt, body       any
+		wantAuthor, wantTime, wantTxt string
+	}{
+		{name: "all", author: user("dana"), createdAt: created, body: "Closes #12.\r\n\n<b>é</b>", wantAuthor: "dana", wantTime: created, wantTxt: "Closes #12.\r\n\n<b>é</b>"},
+		{name: "a bot", author: map[string]any{"login": "example-bot", "__typename": "Bot"}, createdAt: created, body: "Text", wantAuthor: "example-bot", wantTime: created, wantTxt: "Text"},
+		{name: "no author and no text", createdAt: created, body: "", wantTime: created},
+		{name: "nothing visible", author: user("​ ‍"), createdAt: created, body: "\x00\x00", wantTime: created},
+		{name: "an email address", author: user("dana@example.com"), createdAt: created, body: nil, wantTime: created},
+		{name: "no time", author: user("dana"), createdAt: nil, body: "Text", wantAuthor: "dana", wantTxt: "Text"},
+		{name: "not a time", author: user("dana"), createdAt: "yesterday", body: "Text", wantAuthor: "dana", wantTxt: "Text"},
+		{name: "a time with an offset and a fraction", author: user("dana"), createdAt: "2026-12-08T10:30:00.75+02:00", body: "Text", wantAuthor: "dana", wantTime: created, wantTxt: "Text"},
+		{name: "over the limits", author: user(strings.Repeat("é", 101)), createdAt: created, body: strings.Repeat("\U0001F600", 65537), wantAuthor: strings.Repeat("é", 100), wantTime: created, wantTxt: strings.Repeat("\U0001F600", 65536)},
+		{name: "refused characters", author: user("da\x00na‮\n"), createdAt: created, body: "\x00a\x00b\x01 ", wantAuthor: "dana", wantTime: created, wantTxt: "ab\x01 "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := seenPullJSON(5, "Five")
+			p["author"], p["createdAt"], p["body"] = c.author, c.createdAt, c.body
+			w := seenOn(t, &fakeSeenAPI{pulls: []map[string]any{p}}, time.Now())
+			got, err := w.SeenPull(context.Background(), 7, 5, "qory")
+			if err != nil || got.Skip != "" {
+				t.Fatalf("err %v, skip %q", err, got.Skip)
+			}
+			changes := []contracts.SeenChange{got.Change}
+			checkSeen(t, contracts.ChangesSeen{Version: contracts.Version, Time: created, CollectionRef: "7", Changes: changes})
+			if _, err := w.ListSeen(context.Background(), 7, "qory", func(_ context.Context, req contracts.ChangesSeen, _ []SeenPull) error {
+				checkSeen(t, req)
+				changes = append(changes, req.Changes...)
+				return nil
+			}, nil); err != nil || len(changes) != 2 {
+				t.Fatalf("err %v, %d changes", err, len(changes))
+			}
+			format := ""
+			if c.wantTxt != "" {
+				format = "markdown"
+			}
+			for _, ch := range changes {
+				if ch.AuthorName != c.wantAuthor || ch.CreatedAt != c.wantTime || ch.Body != c.wantTxt || ch.BodyFormat != format {
+					t.Errorf("author %q, time %q, text of %d bytes, format %q", ch.AuthorName, ch.CreatedAt, len(ch.Body), ch.BodyFormat)
+				}
+			}
+		})
+	}
+}
+
+// TestListSeenSplitsLargeBodies lists 26 pull requests whose text is at the contract's
+// limit and 6 bytes a character in JSON: each part fits a request, every pull request is
+// sent with its whole text, and the last part alone says complete.
+func TestListSeenSplitsLargeBodies(t *testing.T) {
+	text := strings.Repeat("\x01", 65536)
+	f := &fakeSeenAPI{}
+	for n := 1; n <= 26; n++ {
+		p := seenPullJSON(n, "Change")
+		p["body"] = text
+		f.pulls = append(f.pulls, p)
+	}
+	var parts []contracts.ChangesSeen
+	var refs []string
+	if _, err := seenOn(t, f, time.Now()).ListSeen(context.Background(), 7, "qory", func(_ context.Context, req contracts.ChangesSeen, _ []SeenPull) error {
+		checkSeen(t, req)
+		parts = append(parts, req)
+		for _, ch := range req.Changes {
+			refs = append(refs, ch.Ref)
+			if ch.Body != text {
+				t.Errorf("%s has a text of %d bytes", ch.Ref, len(ch.Body))
+			}
+		}
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// 25 on the first page, two to a part, and one on the second.
+	if len(parts) != 14 || len(refs) != 26 || refs[25] != "#26" {
+		t.Errorf("%d parts of %q", len(parts), refs)
+	}
+	for i, p := range parts {
+		if p.Listing.Part != i+1 || p.Listing.Complete != (i == len(parts)-1) {
+			t.Errorf("part %d: %+v", i+1, p.Listing)
+		}
+	}
+}
+
+// TestAPullRequestAtEveryLimitFitsARequest lists a pull request with each member at the
+// contract's limit and each character escaped in JSON: it keeps its text with addresses
+// of issues as long as GitHub's, and is sent without it when they are as long as the
+// contract's, which no request fits.
+func TestAPullRequestAtEveryLimitFitsARequest(t *testing.T) {
+	address := func(i int, n int) string {
+		u := fmt.Sprintf("https://example.com/%02d?", i)
+		return u + strings.Repeat("&", n-len(u))
+	}
+	for _, c := range []struct {
+		name string
+		link int
+		want bool
+	}{{"GitHub's addresses", 200, true}, {"the longest addresses", 2048, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			var urls strings.Builder
+			var links, commits []any
+			for i := range 32 {
+				urls.WriteString(address(i, 2048) + "\x01")
+				links = append(links, map[string]any{"url": address(i, c.link)})
+			}
+			for range 64 {
+				commits = append(commits, map[string]any{"commit": map[string]any{"message": strings.Repeat("\x01", 300)}})
+			}
+			p := seenPullJSON(5, strings.Repeat("&", 256))
+			p["url"], p["headRefName"], p["baseRefName"] = address(0, 2048), strings.Repeat("&", 255), strings.Repeat("&", 255)
+			p["author"] = map[string]any{"login": strings.Repeat("&", 100)}
+			p["body"] = urls.String()
+			p["closingIssuesReferences"], p["commits"] = map[string]any{"nodes": links}, map[string]any{"nodes": commits}
+			sent := 0
+			if _, err := seenOn(t, &fakeSeenAPI{pulls: []map[string]any{p}}, time.Now()).ListSeen(context.Background(), 7, "qory", func(_ context.Context, req contracts.ChangesSeen, _ []SeenPull) error {
+				sent++
+				checkSeen(t, req)
+				ch := req.Changes[0]
+				if len(ch.Links) != 32 || len(ch.URLs) != 32 || len(ch.Texts) != 64 || (ch.Body != "") != c.want || (ch.BodyFormat != "") != c.want {
+					t.Errorf("%d links, %d addresses, %d texts, a text of %d bytes, format %q", len(ch.Links), len(ch.URLs), len(ch.Texts), len(ch.Body), ch.BodyFormat)
+				}
+				return nil
+			}, nil); err != nil || sent != 1 {
+				t.Errorf("err %v, %d parts", err, sent)
 			}
 		})
 	}

@@ -32,13 +32,16 @@ const (
 	seenTries = 3
 )
 
+// seenEnvelope is more bytes than a request for changes seen has around its changes.
+const seenEnvelope = 1024
+
 // seenFields are what the reads for changes seen ask GraphQL of a pull request: what
 // [SeenChange] sends, and what [PullRead] has. commits(last: 64) are its 64 newest
 // commits, oldest first; their message is read whole, since a subject is never cut,
 // see [SeenChange]. headRepository is the repository of the head branch, null when
 // GitHub has none, as for a deleted fork, or the token cannot read it.
 const seenFields = `fragment seen on PullRequest {
-  number url title body state isDraft mergeable merged
+  number url title body createdAt state isDraft mergeable merged
   headRefName headRefOid baseRefName
   headRepository { fullDatabaseId }
   mergeCommit { oid }
@@ -76,6 +79,7 @@ type gqlSeenPull struct {
 	URL            string `json:"url"`
 	Title          string `json:"title"`
 	Body           string `json:"body"`
+	CreatedAt      string `json:"createdAt"`
 	State          string `json:"state"`
 	IsDraft        bool   `json:"isDraft"`
 	Mergeable      string `json:"mergeable"`
@@ -459,6 +463,18 @@ func seenPullOf(g gqlSeenPull, repository int64, slug string) (SeenPull, error) 
 	if !fork && ch.BaseRef != "" {
 		ch.WritePath = branchRef(g.HeadRefName)
 	}
+	// A login with @ may be an email address, which the contract's author_name never is.
+	if g.Author != nil && !strings.Contains(g.Author.Login, "@") {
+		ch.AuthorName = AuthorName(g.Author.Login)
+	}
+	if at, err := time.Parse(time.RFC3339, g.CreatedAt); err == nil {
+		ch.CreatedAt = contracts.FormatTime(at)
+	}
+	// A change with every member at its limit and each character escaped is larger than a
+	// request, and a text is never cut to fit one: without its body, every change fits.
+	if size(ch) > contracts.MaxRequest-seenEnvelope {
+		ch.Body, ch.BodyFormat = "", ""
+	}
 	byApp := slug != "" && g.Author != nil && g.Author.Typename == "Bot" &&
 		(strings.EqualFold(g.Author.Login, slug) || strings.EqualFold(g.Author.Login, slug+"[bot]"))
 	return SeenPull{Pull: pr, Change: ch, Skip: skip, Fork: fork, ByApp: byApp}, nil
@@ -489,17 +505,17 @@ func branchRef(branch string) string {
 //   - texts are the head branch, then the first line of each commit message, newest
 //     first, each once its place has text; a text longer than the contract's limit, or
 //     with U+0000, is left out, never cut, and those past the most a change has are
-//     left out too.
+//     left out too;
+//   - body is body without U+0000, cut to the contract's limit, with body_format
+//     markdown; an empty one sends neither.
 func seenChange(number int, url, title, body, branch string, messages, closing []string) (contracts.SeenChange, string) {
 	limit := contractLimits().seen
 	ch := contracts.SeenChange{Ref: "#" + strconv.Itoa(number), URL: url, ChangeKind: ChangeKindPullRequest, Links: []string{}, URLs: bodyURLs(body), Texts: []string{}}
-	line, _, _ := strings.Cut(strings.ReplaceAll(strings.ToValidUTF8(title, ""), "\r", "\n"), "\n")
-	ch.Title = cut(strings.Map(func(r rune) rune {
-		if LineStopped(r) {
-			return -1
-		}
-		return r
-	}, line), limit.title)
+	line, _, _ := strings.Cut(strings.ReplaceAll(title, "\r", "\n"), "\n")
+	ch.Title = fitLine(line, limit.title)
+	if ch.Body = cut(body, contractLimits().body); ch.Body != "" {
+		ch.BodyFormat = FormatMarkdown
+	}
 	for _, l := range closing {
 		if len(ch.Links) < limit.links && seenURL(l) && !slices.Contains(ch.Links, l) {
 			ch.Links = append(ch.Links, l)

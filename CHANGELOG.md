@@ -29,6 +29,9 @@ change what the program does, and notes it under Upgrading.
   pull request whose target branch fits the contract also has it as `base_ref`; one
   whose target branch does not has neither. See
   [Pull requests in Qory Apiary](README.md#pull-requests-in-qory-apiary).
+- `qory-github-server serve` sends each pull request in changes seen with `author_name`,
+  `created_at`, `body` and `body_format`. See
+  [Pull requests in Qory Apiary](README.md#pull-requests-in-qory-apiary).
 - `qory-github-server serve` sends `change.review_commented` for each comment and review
   on a pull request of a person that Qory Apiary took in changes seen, named by
   `change_ref`, by the rules of the pull requests of a change request, for those made

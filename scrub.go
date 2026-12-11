@@ -34,6 +34,25 @@ func HasVisible(s string) bool {
 	})
 }
 
+// fitLine is s without the characters that [LineStopped] stops, cut to n characters.
+func fitLine(s string, n int) string {
+	return cut(strings.Map(func(r rune) rune {
+		if LineStopped(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, "")), n)
+}
+
+// AuthorName is login as the contract's author_name, see [fitLine], or empty when it has
+// no visible character.
+func AuthorName(login string) string {
+	if name := fitLine(login, contractLimits().seen.authorName); HasVisible(name) {
+		return name
+	}
+	return ""
+}
+
 // between matches any number of characters that may split a credential: every character
 // that [LineStopped] stops, and U+200C and U+200D, so every format character. It is for
 // matching only.
