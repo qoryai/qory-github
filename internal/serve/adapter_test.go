@@ -5635,6 +5635,65 @@ func TestAListingKeepsTheEnvironmentRefsQoryApiaryTook(t *testing.T) {
 	}
 }
 
+// sentDefaults are the default_refs the listings' parts Qory Apiary was sent carried, by
+// the collection's ref, the last part's naming it winning; a collection sent without
+// one is "".
+func (w *wired) sentDefaults() map[string]string {
+	got := map[string]string{}
+	for _, r := range w.apiary.sent(routeCollections) {
+		for _, c := range r.body["collections"].([]any) {
+			c := c.(map[string]any)
+			def, _ := c["default_ref"].(string)
+			got[c["ref"].(string)] = def
+		}
+	}
+	return got
+}
+
+// TestAListingKeepsTheDefaultRefsQoryApiaryTook lists the installation's repositories,
+// acme/widgets whose default branch is main and acme/gadgets, which GitHub answers with
+// none: the part carries main for acme/widgets and no default_ref for acme/gadgets, and
+// once Qory Apiary took it the store keeps main and drops what it kept for acme/gadgets.
+// A listing whose part Qory Apiary refuses keeps no new default_ref.
+func TestAListingKeepsTheDefaultRefsQoryApiaryTook(t *testing.T) {
+	w := newWired(t, filepath.Join(t.TempDir(), "state"))
+	grantedLink(w.st, 42, testConnection, linkLive)
+	keepDefault(w.st, gadgetsRef, "trunk")
+	w.gh.defaults = map[string]string{"acme/gadgets": ""}
+	if err := w.adapter.listRepositories(context.Background(), 42); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := w.sentDefaults(), map[string]string{widgetsRef: "main", gadgetsRef: ""}; !reflect.DeepEqual(got, want) {
+		t.Errorf("sent %v", got)
+	}
+	if sent := w.apiary.sent(routeCollections); len(sent) != 1 || strings.Count(string(sent[0].raw), `"default_ref"`) != 1 {
+		t.Errorf("sent %v", sent)
+	}
+	if def, err := sentDefault(w.st, widgetsRef); def != "main" || err != nil {
+		t.Errorf("acme/widgets keeps %q %v", def, err)
+	}
+	if _, err := w.st.Get(nsDefaults, gadgetsRef); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("acme/gadgets keeps a default_ref: %v", err)
+	}
+
+	w.gh.mu.Lock()
+	w.gh.defaults = map[string]string{"acme/widgets": "dev"}
+	w.gh.mu.Unlock()
+	w.apiary.grant("42", testConnection)
+	w.apiary.refuse = func(route string, _ int) (int, string) {
+		if route == routeCollections {
+			return 400, `{"error":"invalid_request"}`
+		}
+		return 0, ""
+	}
+	if err := w.adapter.listRepositories(context.Background(), 42); err == nil {
+		t.Error("a listing Qory Apiary refused passed")
+	}
+	if def, _ := sentDefault(w.st, widgetsRef); def != "main" {
+		t.Errorf("acme/widgets keeps %q after a part Qory Apiary refused", def)
+	}
+}
+
 // TestAListingThatCannotReadTheEnvironmentsLeavesTheCollectionsOut lists the
 // installation's repositories while GraphQL answers an error for each node, and then an
 // error that names none: both collections are left out, the one part says the listing
@@ -5685,7 +5744,7 @@ func pushEvent(installation int64, repo, ref string, deleted bool) map[string]an
 }
 
 // pushWired is a wired adapter whose installation 42 is linked, with acme/widgets's
-// collection linked and its environment_ref last sent envBefore.
+// collection linked, its environment_ref last sent envBefore and its default_ref main.
 func pushWired(t *testing.T) *wired {
 	t.Helper()
 	w := newWired(t, filepath.Join(t.TempDir(), "state"))
@@ -5694,6 +5753,7 @@ func pushWired(t *testing.T) *wired {
 	setReach(w.st, gadgetsRef, 42)
 	linkCollection(w.st, widgetsRef)
 	keepEnvironment(w.st, widgetsRef, envBefore)
+	keepDefault(w.st, widgetsRef, "main")
 	return w
 }
 
@@ -5809,10 +5869,115 @@ func TestAPushWhoseEnvironmentCannotBeReadChangesNothing(t *testing.T) {
 	}
 }
 
-// TestTheEnvironmentRefSentIsDroppedWithTheRepository keeps the environment_ref sent for
-// acme/widgets, acme/gadgets and acme/third, and drops each repository's records: GitHub
-// deletes acme/widgets, the installation_repositories event removes acme/gadgets, and
-// GitHub deletes the installation, which drops the rest, another installation's kept.
+// withDefault is ev, a push or repository event, with the repository's default branch
+// set to branch.
+func withDefault(ev map[string]any, branch string) map[string]any {
+	ev["repository"].(map[string]any)["default_branch"] = branch
+	return ev
+}
+
+// TestAPushWithAnotherDefaultBranchListsTheRepositoriesAgain pushes to a branch other
+// than the default one of acme/widgets, whose default branch is now dev, while main is
+// the default_ref sent last: the installation's repositories are listed again, which
+// sends dev, the store keeps it, the first listings kept are dropped, and the push reads
+// no environment definition beyond the listing's. A second push with dev lists nothing.
+func TestAPushWithAnotherDefaultBranchListsTheRepositoriesAgain(t *testing.T) {
+	w := pushWired(t)
+	w.gh.defaults = map[string]string{"acme/widgets": "dev"}
+	w.gh.envs = map[int64]string{widgetsID: envBefore}
+	w.adapter.firsts = map[firstKey]*firstListing{{42, testConnection}: {}}
+	w.deliver(t, "push", guid1, withDefault(pushEvent(42, "acme/widgets", "refs/heads/feature", false), "dev"))
+	w.deliver(t, "push", guid2, withDefault(pushEvent(42, "acme/widgets", "refs/heads/feature", false), "dev"))
+	for _, g := range []string{guid1, guid2} {
+		if s := state(w.st, g); s != store.Done {
+			t.Errorf("the push is %s", s)
+		}
+	}
+	if n := w.gh.listings(); n != 1 {
+		t.Errorf("%d listings", n)
+	}
+	if got := w.sentDefaults(); got[widgetsRef] != "dev" {
+		t.Errorf("sent %v", got)
+	}
+	if def, _ := sentDefault(w.st, widgetsRef); def != "dev" {
+		t.Errorf("acme/widgets keeps %q", def)
+	}
+	if len(w.gh.envAsked) != 1 {
+		t.Errorf("GraphQL was asked %v", w.gh.envAsked)
+	}
+	w.adapter.mu.Lock()
+	defer w.adapter.mu.Unlock()
+	if len(w.adapter.firsts) != 0 {
+		t.Errorf("first listings kept: %v", w.adapter.firsts)
+	}
+}
+
+// TestAPushListsOnceForADefaultRefTheListingDoesNotKeep pushes to acme/widgets, whose
+// default branch is now dev, while every listing leaves its collection out, since
+// GraphQL answers an error for each node: the first push lists, a second with dev
+// lists nothing, and a push with another default branch lists again.
+func TestAPushListsOnceForADefaultRefTheListingDoesNotKeep(t *testing.T) {
+	w := pushWired(t)
+	w.gh.envFail = "node"
+	w.deliver(t, "push", guid1, withDefault(pushEvent(42, "acme/widgets", "refs/heads/feature", false), "dev"))
+	w.deliver(t, "push", guid2, withDefault(pushEvent(42, "acme/widgets", "refs/heads/feature", false), "dev"))
+	if n := w.gh.listings(); n != 1 {
+		t.Errorf("%d listings after two pushes with dev", n)
+	}
+	w.deliver(t, "push", guid3, withDefault(pushEvent(42, "acme/widgets", "refs/heads/feature", false), "trunk"))
+	if n := w.gh.listings(); n != 2 {
+		t.Errorf("%d listings after a push with trunk", n)
+	}
+	if def, _ := sentDefault(w.st, widgetsRef); def != "main" {
+		t.Errorf("acme/widgets keeps %q", def)
+	}
+}
+
+// TestAnEditedDefaultBranchListsTheRepositoriesAgain delivers the repository event's
+// edited for acme/widgets: with main, the default_ref sent last, nothing is listed; with
+// dev the installation's repositories are listed again, which sends dev, and the store
+// keeps it. An edited of acme/gadgets, whose collection is not linked, and one of
+// another installation list nothing.
+func TestAnEditedDefaultBranchListsTheRepositoriesAgain(t *testing.T) {
+	w := pushWired(t)
+	grantedLink(w.st, 43, otherConnection, linkLive)
+	w.gh.defaults = map[string]string{"acme/widgets": "dev"}
+	w.gh.envs = map[int64]string{widgetsID: envBefore}
+	events := []map[string]any{
+		withDefault(repositoryEvent(42, "acme/widgets", "edited"), "main"),
+		withDefault(repositoryEvent(42, "acme/gadgets", "edited"), "dev"),
+		withDefault(repositoryEvent(43, "acme/widgets", "edited"), "dev"),
+	}
+	for i, ev := range events {
+		g := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		w.deliver(t, "repository", g, ev)
+		if s := state(w.st, g); s != store.Done {
+			t.Errorf("edited %d is %s", i, s)
+		}
+	}
+	if n := w.gh.listings(); n != 0 || w.apiary.count() != 0 {
+		t.Errorf("%d listings, %d requests to Qory Apiary", n, w.apiary.count())
+	}
+	w.deliver(t, "repository", guid1, withDefault(repositoryEvent(42, "acme/widgets", "edited"), "dev"))
+	if s := state(w.st, guid1); s != store.Done {
+		t.Errorf("edited is %s", s)
+	}
+	if n := w.gh.listings(); n != 1 {
+		t.Errorf("%d listings", n)
+	}
+	if got := w.sentDefaults(); got[widgetsRef] != "dev" {
+		t.Errorf("sent %v", got)
+	}
+	if def, _ := sentDefault(w.st, widgetsRef); def != "dev" {
+		t.Errorf("acme/widgets keeps %q", def)
+	}
+}
+
+// TestTheEnvironmentRefSentIsDroppedWithTheRepository keeps the environment_ref and
+// default_ref sent for acme/widgets, acme/gadgets and acme/third, and drops each
+// repository's records: GitHub deletes acme/widgets, the installation_repositories event
+// removes acme/gadgets, and GitHub deletes the installation, which drops the rest,
+// another installation's kept.
 func TestTheEnvironmentRefSentIsDroppedWithTheRepository(t *testing.T) {
 	w := newWired(t, filepath.Join(t.TempDir(), "state"))
 	grantedLink(w.st, 42, testConnection, linkLive)
@@ -5822,6 +5987,7 @@ func TestTheEnvironmentRefSentIsDroppedWithTheRepository(t *testing.T) {
 	for ref, installation := range map[string]int64{widgetsRef: 42, gadgetsRef: 42, third: 42, elsewhere: 43} {
 		setReach(w.st, ref, installation)
 		keepEnvironment(w.st, ref, envBefore)
+		keepDefault(w.st, ref, "main")
 	}
 	// The listing the removal sends names acme/third alone, with the same id, so a
 	// collection's record goes by the drop alone.
@@ -5829,6 +5995,10 @@ func TestTheEnvironmentRefSentIsDroppedWithTheRepository(t *testing.T) {
 	w.gh.envs = map[int64]string{repoID("acme/third"): envBefore}
 	kept := func(ref string) bool {
 		_, err := w.st.Get(nsEnvironments, ref)
+		_, derr := w.st.Get(nsDefaults, ref)
+		if (err == nil) != (derr == nil) {
+			t.Errorf("%s: the environment_ref kept %v, the default_ref kept %v", ref, err == nil, derr == nil)
+		}
 		return err == nil
 	}
 	w.deliver(t, "repository", guid1, repositoryEvent(42, "acme/widgets", "deleted"))

@@ -847,8 +847,11 @@ type fakeGitHub struct {
 	// What the stand-in answers to the reads of a watched pull request, see [watchFake].
 	watchFake
 
-	mu       sync.Mutex
-	repos    []string
+	mu    sync.Mutex
+	repos []string
+	// defaults are the default branches the listing of the installation's repositories
+	// answers, by owner/name; a repository it does not name has main.
+	defaults map[string]string
 	issues   []map[string]any
 	comments map[int][]map[string]any
 	labelled []string
@@ -1131,7 +1134,11 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		repos := []map[string]any{}
 		for _, name := range names {
-			repos = append(repos, map[string]any{"id": repoID(name), "node_id": nodeID(name), "full_name": name, "html_url": "https://github.com/" + name})
+			branch := "main"
+			if b, ok := f.defaults[name]; ok {
+				branch = b
+			}
+			repos = append(repos, map[string]any{"id": repoID(name), "node_id": nodeID(name), "full_name": name, "html_url": "https://github.com/" + name, "default_branch": branch})
 		}
 		json.NewEncoder(w).Encode(map[string]any{"total_count": len(f.repos) + f.repoTotalOff, "repositories": repos})
 		if f.repoAfter != nil {

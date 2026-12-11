@@ -94,6 +94,9 @@ type (
 		// see [ghRepo.issuesOn]. A collection of a repository whose has_issues is false
 		// has items false, see [collectionOf].
 		HasIssues *bool `json:"has_issues"`
+		// DefaultBranch is GitHub's default_branch, which a listing sends as the
+		// collection's default_ref, see [collectionOf].
+		DefaultBranch string `json:"default_branch"`
 	}
 	ghIssue struct {
 		Number      int64     `json:"number"`
@@ -286,9 +289,10 @@ func targetOf(system string, r ghRepo) *contracts.Target {
 // false when the repository's has_issues is false, as GitHub answers for a repository
 // with Issues turned off, so the listing says the collection has no items, and Qory
 // Apiary takes it as not linked; it is nil when has_issues is true or absent, so the
-// collection has items, see [ghRepo.issuesOn].
+// collection has items, see [ghRepo.issuesOn]. DefaultRef is the repository's default
+// branch, empty when it has none or [BranchRef] refuses it.
 func collectionOf(r ghRepo) contracts.Collection {
-	c := contracts.Collection{Ref: CollectionRef(r.ID), URL: r.HTMLURL, Title: r.FullName}
+	c := contracts.Collection{Ref: CollectionRef(r.ID), URL: r.HTMLURL, Title: r.FullName, DefaultRef: BranchRef(r.DefaultBranch)}
 	if !r.issuesOn() {
 		c.Items = new(false)
 	}
@@ -841,6 +845,10 @@ const listingEnd = 10 * time.Second
 // installation's repositories answers has_issues for each, and no webhook is relied on
 // for it: a change of whether Issues are on reaches Qory Apiary with the next listing
 // that includes the repository.
+//
+// Each collection carries its default_ref, the default_branch GitHub answers for its
+// repository, see [BranchRef]; one whose default branch is empty, or does not fit the
+// contract, carries none.
 //
 // Each collection carries its environment_ref, read by GraphQL for each page of up to
 // 100 repositories in one request, see [Lister.environments]; one with none carries

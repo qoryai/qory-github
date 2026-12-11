@@ -91,6 +91,10 @@ type Adapter struct {
 	// collection's disconnect, and the signs that start a count over, see [presence].
 	presence presence
 
+	// defaultsNoted are the default_refs an event's listing was made for and did not
+	// keep, by collection ref, see [Adapter.relistOnDefault], under mu.
+	defaultsNoted map[string]string
+
 	// heldBack are the installations a listing of which left collections out because
 	// Qory Apiary's copy of the grants did not have the installation's grant, see
 	// [reachSink], until a report of the grant is taken, see [Connect.reportSoon]. It
@@ -438,11 +442,11 @@ func (a *Adapter) logLeftOut(installation int64, n int) {
 // which names the installation's connection: before it sends a part, it claims each
 // repository the part lists for the installation, with the listing's started_at, see
 // [claimReach], and once Qory Apiary takes a part, which it does once the connection is
-// made, it keeps the environment_ref the part sent for each collection, see
-// [keepEnvironment], and marks the installation's link live. The part is sent with
-// every repository GitHub granted the installation in it, whether its claim took the
-// record or not, while Qory Apiary's copy of the grants has the installation's grant
-// for the connection. While it does not, as before Qory Apiary takes the grant's report,
+// made, it keeps the environment_ref and default_ref the part sent for each
+// collection, see [keepEnvironment] and [keepDefault], and marks the installation's
+// link live. The part is sent with every repository GitHub granted the installation in
+// it, whether its claim took the record or not, while Qory Apiary's copy of the grants
+// has the installation's grant for the connection. While it does not, as before Qory Apiary takes the grant's report,
 // see [Connect.reportSoon], the part is sent with no collection, and the listing is not
 // complete, see [reachSink.Collections].
 type reachSink struct {
@@ -468,11 +472,11 @@ type reachSink struct {
 // no part of it says it is complete, so the listing disconnects none of the collections
 // it left out. It claims each collection the part sends for the installation, with the
 // listing's started_at, or the zero time when it does not parse, sends the part, and
-// once Qory Apiary took it keeps each collection's environment_ref. When Qory Apiary
-// returns 400 invalid_request for a part that has collections, as for a grant_ref its
-// copy of the grants does not have, it reads that copy again, see [Adapter.readGrants],
-// and when the copy does not have the installation's grant for the connection, it sends
-// the part again, built anew, without its collections. When the copy has the grant, the
+// once Qory Apiary took it keeps each collection's environment_ref and default_ref.
+// When Qory Apiary returns 400 invalid_request for a part that has collections, as for
+// a grant_ref its copy of the grants does not have, it reads that copy again, see
+// [Adapter.readGrants], and when the copy does not have the installation's grant for the
+// connection, it sends the part again, built anew, without its collections. When the copy has the grant, the
 // refusal has another cause, and the part is not sent again.
 func (s reachSink) Collections(ctx context.Context, req contracts.SourceCollections) error {
 	read, err := time.Parse(contracts.TimeLayout, req.Listing.StartedAt)
@@ -502,6 +506,9 @@ func (s reachSink) Collections(ctx context.Context, req contracts.SourceCollecti
 	}
 	for _, c := range sent {
 		if err := keepEnvironment(s.st, c.Ref, c.EnvironmentRef); err != nil {
+			return err
+		}
+		if err := keepDefault(s.st, c.Ref, c.DefaultRef); err != nil {
 			return err
 		}
 	}
@@ -1060,8 +1067,8 @@ func (a *Adapter) endConnection(ctx context.Context, connection string) error {
 // the installation's is disconnected, under the connection of the installation's link,
 // see [Adapter.disconnect], and its records are dropped: which installation reaches it,
 // unless a listing of another installation claimed it since, see [dropReach], the
-// environment_ref sent for it and whether its collection is linked, unless the change
-// feed linked it after serve began to remove it, see [unlinkSince], holding the installation's lock, see
+// environment_ref and default_ref sent for it and whether its collection is linked,
+// unless the change feed linked it after serve began to remove it, see [unlinkSince], holding the installation's lock, see
 // [Adapter.dropRemoved]. One whose disconnect Qory Apiary answers 409
 // connection_suspended keeps its records, see [Adapter.disconnect], and that refusal is
 // returned once the rest is done; one it does not hold is passed; and the
@@ -1148,8 +1155,10 @@ func (a *Adapter) dropRemoved(ctx context.Context, installation int64, removed [
 		if err := dropReach(a.Store, ref, installation); err != nil {
 			return nil, err
 		}
-		if err := a.Store.Delete(nsEnvironments, collectionKey(ref)); err != nil {
-			return nil, err
+		for _, ns := range []string{nsEnvironments, nsDefaults} {
+			if err := a.Store.Delete(ns, collectionKey(ref)); err != nil {
+				return nil, err
+			}
 		}
 		if _, err := unlinkSince(a.Store, ref, began); err != nil {
 			return nil, err
@@ -1178,9 +1187,13 @@ func (a *Adapter) dropRemoved(ctx context.Context, installation int64, removed [
 //     are dropped is sent and not kept; then the repositories are listed again, which
 //     names the repository by the same ref with its new title, URL and target. Nothing
 //     is disconnected.
+//   - edited: GitHub sends it for a change of the default branch, among others. When
+//     the repository's collection is linked and the store holds it as the
+//     installation's, see [reachOf], a default branch that is not the default_ref
+//     serve last sent lists the repositories again, see [Adapter.relistOnDefault].
 //
-// Any other action, archived, unarchived, privatized, publicized and edited among them,
-// changes nothing. transferred is [Adapter.transferred]'s.
+// Any other action, archived, unarchived, privatized and publicized among them, changes
+// nothing. transferred is [Adapter.transferred]'s.
 func (a *Adapter) repository(ctx context.Context, d Delivery) error {
 	switch d.Action {
 	case "deleted":
@@ -1208,8 +1221,85 @@ func (a *Adapter) repository(ctx context.Context, d Delivery) error {
 	case "renamed":
 		a.dropFirsts(d.InstallationID, "")
 		return a.listRepositories(ctx, d.InstallationID)
+	case "edited":
+		var ev struct {
+			Repository struct {
+				DefaultBranch string `json:"default_branch"`
+			} `json:"repository"`
+		}
+		ref, err := repositoryRef(d)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(d.Body, &ev); err != nil {
+			return Permanent(errors.New("the repository event is not JSON GitHub sends"))
+		}
+		if ok, err := a.linkedHere(ref, d.InstallationID); err != nil || !ok {
+			return err
+		}
+		_, err = a.relistOnDefault(ctx, d.InstallationID, ref, ev.Repository.DefaultBranch)
+		return err
 	}
 	return nil
+}
+
+// linkedHere is whether the collection ref is linked and the store holds its repository
+// as the installation's, see [reachOf].
+func (a *Adapter) linkedHere(ref string, installation int64) (bool, error) {
+	linked, err := collectionLinked(a.Store, ref)
+	if err != nil || !linked {
+		return false, err
+	}
+	reached, ok, err := reachOf(a.Store, ref)
+	return ok && reached == installation, err
+}
+
+// relistOnDefault lists the installation's repositories again, and says so, when the
+// repository ref's default branch, as an event names it, is not the default_ref serve
+// last sent for its collection, see [sentDefault], compared as a listing sends it, see
+// [github.BranchRef]. An event that names no default branch lists nothing. It drops the
+// installation's first listings kept first, see [Adapter.sendFirst], so no try of one
+// sends the old default_ref again. A listing that passes but keeps another default_ref,
+// as for a collection it leaves out, is noted, and an event that names the same branch
+// lists nothing more, so not every push lists; the next periodic listing sends it. The
+// note goes once an event finds the default_ref kept equal.
+func (a *Adapter) relistOnDefault(ctx context.Context, installation int64, ref, branch string) (bool, error) {
+	if branch == "" {
+		return false, nil
+	}
+	want := github.BranchRef(branch)
+	sent, err := sentDefault(a.Store, ref)
+	if err != nil {
+		return false, err
+	}
+	a.mu.Lock()
+	noted, ok := a.defaultsNoted[ref]
+	if sent == want {
+		delete(a.defaultsNoted, ref)
+	}
+	a.mu.Unlock()
+	if sent == want || ok && noted == want {
+		return false, nil
+	}
+	a.dropFirsts(installation, "")
+	if err := a.listRepositories(ctx, installation); err != nil {
+		return true, err
+	}
+	sent, err = sentDefault(a.Store, ref)
+	if err != nil {
+		return true, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if sent == want {
+		delete(a.defaultsNoted, ref)
+		return true, nil
+	}
+	if a.defaultsNoted == nil {
+		a.defaultsNoted = map[string]string{}
+	}
+	a.defaultsNoted[ref] = want
+	return true, nil
 }
 
 // transferred handles the repository event's transferred, for any installation whose
@@ -1268,9 +1358,9 @@ func (a *Adapter) transferred(ctx context.Context, d Delivery) error {
 // installation reaches, which names the connection of the installation's link, the
 // connection the collection was listed under, then drops the repository's records,
 // which installation reaches it, unless a listing of another installation claimed it
-// since, see [dropReach], its pulls, the environment_ref sent for it and whether its
-// collection is linked, unless the change feed linked it after the drop began, see
-// [unlinkSince], and the installation's first listings kept, see [Adapter.sendFirst], which name it. It says
+// since, see [dropReach], its pulls, the environment_ref and default_ref sent for it
+// and whether its collection is linked, unless the change feed linked it after the
+// drop began, see [unlinkSince], and the installation's first listings kept, see [Adapter.sendFirst], which name it. It says
 // whether Qory Apiary took the disconnect. A 409 connection_suspended, which the
 // contract says changes no state, keeps the records and is returned, so the collection
 // stays the installation's, and the round's pull sends the disconnect again on its
@@ -1452,14 +1542,17 @@ func (a *Adapter) push(ctx context.Context, d Delivery) error {
 	return err
 }
 
-// pushEnvironment handles the push event of a linked installation: a push to the
-// default branch, whose ref is refs/heads/ and the repository's default_branch, of a
-// repository whose
-// collection is linked and which the store holds as the installation's, see [reachOf],
-// reads the repository's environment_ref, as a listing reads it, see
+// pushEnvironment handles the push event of a linked installation, for a repository
+// whose collection is linked and which the store holds as the installation's, see
+// [reachOf]. A push of any ref that does not delete it compares the repository's
+// default_branch with the default_ref serve last sent, see [Adapter.relistOnDefault];
+// when they differ, the installation's repositories are listed again, which also reads
+// the environment_ref, and nothing more is done. Otherwise a push to the default
+// branch, whose ref is refs/heads/ and the repository's default_branch, reads the
+// repository's environment_ref, as a listing reads it, see
 // [github.Lister.ReadEnvironmentRef], with the listing's token; when it is not the one
 // serve last sent for the collection, see [sentEnvironment], the installation's
-// repositories are listed again, which sends it. A push of another branch or of a tag,
+// repositories are listed again, which sends it. Any other push of a branch or a tag,
 // one that deletes its ref, and one of a repository whose collection is not linked
 // change nothing. A read that fails is logged, throttled as [Adapter.logCut] is, and
 // changes nothing: the next listing, the pull round's among them, reads it again.
@@ -1478,16 +1571,18 @@ func (a *Adapter) pushEnvironment(ctx context.Context, d Delivery) error {
 	}
 	r := ev.Repository
 	ref := github.CollectionRef(r.ID)
-	if ev.Deleted || r.DefaultBranch == "" || ev.Ref != "refs/heads/"+r.DefaultBranch || ref == "" {
+	installation := d.InstallationID
+	if ev.Deleted || ref == "" {
 		return nil
 	}
-	linked, err := collectionLinked(a.Store, ref)
-	if err != nil || !linked {
+	if ok, err := a.linkedHere(ref, installation); err != nil || !ok {
 		return err
 	}
-	installation, ok, err := reachOf(a.Store, ref)
-	if err != nil || !ok || installation != d.InstallationID {
+	if listed, err := a.relistOnDefault(ctx, installation, ref, r.DefaultBranch); err != nil || listed {
 		return err
+	}
+	if r.DefaultBranch == "" || ev.Ref != "refs/heads/"+r.DefaultBranch {
+		return nil
 	}
 	l := github.Lister{
 		Client: a.GitHub,

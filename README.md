@@ -332,7 +332,9 @@ as a collection. The collection's `ref` is the repository's id on GitHub in deci
 as `1296269`, so a rename or a transfer of the repository keeps the `ref`. The collection's
 target is that `ref` and, as optional data, the address of the repository: `system`
 `github.com` and `path` `owner/name`. After a rename, the next listing has the new `path`
-under the same `ref`. Each issue is an item whose target has the same `ref` and address.
+under the same `ref`. The collection's `default_ref` is the repository's default branch;
+when the default branch changes, serve lists the repositories again. Each issue is an
+item whose target has the same `ref` and address.
 
 ### Pull requests in Qory Apiary
 

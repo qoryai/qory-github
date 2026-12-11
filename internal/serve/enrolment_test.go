@@ -1494,7 +1494,7 @@ func recordStateLeft(t *testing.T, dir string) (left, leftInAdapter int, appKept
 // TestOwnStateDropsAnotherRecordsStateAlone pins what a new adapter record drops of
 // the store, and that the same record drops nothing and says nothing.
 func TestOwnStateDropsAnotherRecordsStateAlone(t *testing.T) {
-	want := []string{nsInstallations, nsCollections, nsPulls, nsEnvironments, nsWatched, nsEventsOut, nsForbidden, nsReplaced, nsPasses, nsConnectSessions, nsConnectNonces, nsGrants}
+	want := []string{nsInstallations, nsCollections, nsPulls, nsEnvironments, nsDefaults, nsWatched, nsEventsOut, nsForbidden, nsReplaced, nsPasses, nsConnectSessions, nsConnectNonces, nsGrants}
 	if fmt.Sprint(recordState.Namespaces) != fmt.Sprint(want) || fmt.Sprint(recordState.Keys) != fmt.Sprint(map[string][]string{nsAdapter: {keyCursor, keySyncInterval}}) {
 		t.Errorf("a new record drops %v", recordState)
 	}
@@ -1523,7 +1523,7 @@ func TestOwnStateDropsAnotherRecordsStateAlone(t *testing.T) {
 	var line map[string]any
 	json.Unmarshal([]byte(log.String()), &line)
 	dropped, _ := line["dropped"].(map[string]any)
-	if line["msg"] != "the adapter is enrolled as another adapter in Qory Apiary, so serve dropped the data in its store for the old one: the installations' links, the linked collections, their pulls, the environment_refs sent for them, the pull requests watched in them and the work item events waiting to be sent, the connections' state, the connect flows, the copy of the grants, the change feed's cursor and the sync interval" ||
+	if line["msg"] != "the adapter is enrolled as another adapter in Qory Apiary, so serve dropped the data in its store for the old one: the installations' links, the linked collections, their pulls, the environment_refs and default_refs sent for them, the pull requests watched in them and the work item events waiting to be sent, the connections' state, the connect flows, the copy of the grants, the change feed's cursor and the sync interval" ||
 		line["old_adapter_id"] != testAdapterID || line["adapter_id"] != otherAdapterID || dropped[nsInstallations] != 1.0 || dropped[nsAdapter] != 2.0 || len(dropped) != all+1 {
 		t.Errorf("the log: %s", log.String())
 	}
