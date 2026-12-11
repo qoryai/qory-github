@@ -76,7 +76,7 @@ func newWired(t *testing.T, dir string) *wired {
 	w.client.Log = logger
 	w.client.Unlinked = func(ref string, began uint64) { unlinkSince(st, ref, began) }
 	w.client.Ended = endedIn(st, logger)
-	w.client.Answered = answeredIn(st, logger)
+	w.client.Answered = answeredIn(st, logger, func(connection string) { w.client.Ended(connection) })
 	w.client.ConnectionOf = func(ref string) string { c, _ := connectionOf(st, ref); return c }
 	w.client.Sleep = func(_ context.Context, d time.Duration) error {
 		w.mu.Lock()
@@ -6008,15 +6008,19 @@ func TestADefaultBranchChangeOfAnUnlinkedCollectionListsAgain(t *testing.T) {
 }
 
 // TestAnEditedDefaultBranchIsNotSentOldFromAFirstListingKept lists a pending link's
-// first listing of acme/widgets, whose default branch is main, which Qory Apiary answers
-// 403 connection_unknown, so the listing is kept, and changes the default branch to dev:
-// edited drops the listing kept, and no part sent after it has main.
+// first listing of acme/widgets, whose default branch is main, which Qory Apiary
+// answers 403 connection_unknown, so the listing is kept, and changes the default
+// branch to dev. While the link is pending, the repository event's edited and a push
+// with dev are done and send no listing; edited drops the listing kept. Once Qory
+// Apiary takes the connect return, the next try of the first listing sends dev, and no
+// part has main.
 func TestAnEditedDefaultBranchIsNotSentOldFromAFirstListingKept(t *testing.T) {
 	w := newWired(t, filepath.Join(t.TempDir(), "state"))
 	grantedPutLink(w.st, 42, link{Connection: testConnection, State: linkPending, Return: time.Now().Add(returnFor).Unix()})
 	w.gh.installed("acme/widgets")
-	w.apiary.refuse = func(route string, n int) (int, string) {
-		if route == routeCollections && n == 1 {
+	var taken atomic.Bool
+	w.apiary.refuse = func(route string, _ int) (int, string) {
+		if route == routeCollections && !taken.Load() {
 			return 403, `{"error":"connection_unknown"}`
 		}
 		return 0, ""
@@ -6030,24 +6034,56 @@ func TestAnEditedDefaultBranchIsNotSentOldFromAFirstListingKept(t *testing.T) {
 	w.gh.mu.Lock()
 	w.gh.defaults = map[string]string{"acme/widgets": "dev"}
 	w.gh.mu.Unlock()
+	before, listings := len(w.apiary.sent(routeCollections)), w.gh.listings()
 	w.deliver(t, "repository", guid1, withDefault(repositoryEvent(42, "acme/widgets", "edited"), "dev"))
-	if s := state(w.st, guid1); s != store.Done {
-		t.Errorf("the delivery is %v", s)
+	w.deliver(t, "push", guid2, withDefault(pushEvent(42, "acme/widgets", "refs/heads/feature", false), "dev"))
+	for _, g := range []string{guid1, guid2} {
+		if s := state(w.st, g); s != store.Done {
+			t.Errorf("the delivery is %v", s)
+		}
+	}
+	if n, l := len(w.apiary.sent(routeCollections)), w.gh.listings(); n != before || l != listings {
+		t.Errorf("the deliveries sent %d parts and read %d listings", n-before, l-listings)
 	}
 	if w.adapter.keptFirst(42, testConnection) {
 		t.Error("the first listing read before the change is kept")
 	}
+	if want, ok := w.adapter.noted(widgetsRef); ok {
+		t.Errorf("noted %q while the link is pending", want)
+	}
+	taken.Store(true)
 	if err := w.adapter.listFirst(context.Background(), 42, testConnection); err != nil {
 		t.Fatalf("the next try: %v", err)
 	}
 	sent := w.apiary.sent(routeCollections)
-	if len(sent) < 2 || !strings.Contains(string(sent[0].raw), `"default_ref":"main"`) {
+	if len(sent) <= before || !strings.Contains(string(sent[0].raw), `"default_ref":"main"`) {
 		t.Fatalf("parts sent: %v", sent)
 	}
-	for i, p := range sent[1:] {
+	for i, p := range sent[before:] {
 		if !strings.Contains(string(p.raw), `"default_ref":"dev"`) || strings.Contains(string(p.raw), `"main"`) {
 			t.Errorf("part %d after the change: %s", i+1, p.raw)
 		}
+	}
+}
+
+// TestADropAfterLasting403sForgetsTheDefaultRefNotes notes a default_ref for
+// acme/widgets and has Qory Apiary answer the connection 403 connection_unknown for
+// [forbiddenFor]: the connection is dropped, and so is the note.
+func TestADropAfterLasting403sForgetsTheDefaultRefNotes(t *testing.T) {
+	w := newWired(t, filepath.Join(t.TempDir(), "state"))
+	grantedLink(w.st, 42, testConnection, linkLive)
+	setReach(w.st, widgetsRef, 42)
+	w.adapter.mu.Lock()
+	w.adapter.defaultsNoted = map[string]defaultNote{widgetsRef: {installation: 42, want: "dev"}}
+	w.adapter.mu.Unlock()
+	first := time.Now().Add(-forbiddenFor)
+	w.client.Answered(testConnection, http.StatusForbidden, codeConnectionUnknown, first)
+	w.client.Answered(testConnection, http.StatusForbidden, codeConnectionUnknown, time.Now())
+	if _, ok, _ := linkOf(w.st, 42); ok {
+		t.Fatal("the link is kept")
+	}
+	if want, ok := w.adapter.noted(widgetsRef); ok {
+		t.Errorf("noted %q after the connection was dropped", want)
 	}
 }
 

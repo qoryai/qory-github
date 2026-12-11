@@ -1274,16 +1274,21 @@ type defaultNote struct {
 // relistOnDefault lists the installation's repositories again, and says so, when the
 // repository ref's default branch, as an event names it, is not the default_ref serve
 // last sent for its collection, see [sentDefault], compared as a listing sends it, see
-// [github.BranchRef]. An event that names no default branch lists nothing. It first
-// drops the installation's first listings kept, see [Adapter.sendFirst], so no try of
-// one sends the old default_ref again. It notes the default_ref it lists for, and an
-// event that names the same branch lists nothing while the note stays, so not every
-// push lists for a collection the listing leaves out; the next periodic listing sends
-// it. A listing that keeps a default_ref for the collection drops the note, and so does
-// a listing that fails, so the retry lists again.
+// [github.BranchRef]. An event that names no default branch lists nothing, and so does
+// one for an installation whose link is pending, which Qory Apiary answers 403
+// connection_unknown: the next try of its first listing reads GitHub again, once edited
+// dropped the listing kept. It first drops the installation's first listings kept, see
+// [Adapter.sendFirst], so no try of one sends the old default_ref again. It notes the
+// default_ref it lists for, and an event that names the same branch lists nothing while
+// the note stays, so not every push lists for a collection the listing leaves out; the
+// next periodic listing sends it. A listing that keeps a default_ref for the collection
+// drops the note, and so does a listing that fails, so the retry lists again.
 func (a *Adapter) relistOnDefault(ctx context.Context, installation int64, ref, branch string) (bool, error) {
 	if branch == "" {
 		return false, nil
+	}
+	if l, ok, err := linkOf(a.Store, installation); err != nil || !ok || l.State == linkPending {
+		return false, err
 	}
 	want := github.BranchRef(branch)
 	sent, err := sentDefault(a.Store, ref)
