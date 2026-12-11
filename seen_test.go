@@ -493,13 +493,13 @@ func TestSeenPullSendsTheAuthorTimeAndBody(t *testing.T) {
 		{name: "all", author: user("dana"), createdAt: created, body: "Closes #12.\r\n\n<b>é</b>", wantAuthor: "dana", wantTime: created, wantTxt: "Closes #12.\r\n\n<b>é</b>"},
 		{name: "a bot", author: map[string]any{"login": "example-bot", "__typename": "Bot"}, createdAt: created, body: "Text", wantAuthor: "example-bot", wantTime: created, wantTxt: "Text"},
 		{name: "no author and no text", createdAt: created, body: "", wantTime: created},
-		{name: "nothing visible", author: user("​ ‍"), createdAt: created, body: "\x00\x00", wantTime: created},
+		{name: "nothing visible", author: user("\u200b \u200d"), createdAt: created, body: "\x00\x00", wantTime: created},
 		{name: "an email address", author: user("dana@example.com"), createdAt: created, body: nil, wantTime: created},
 		{name: "no time", author: user("dana"), createdAt: nil, body: "Text", wantAuthor: "dana", wantTxt: "Text"},
 		{name: "not a time", author: user("dana"), createdAt: "yesterday", body: "Text", wantAuthor: "dana", wantTxt: "Text"},
 		{name: "a time with an offset and a fraction", author: user("dana"), createdAt: "2026-12-08T10:30:00.75+02:00", body: "Text", wantAuthor: "dana", wantTime: created, wantTxt: "Text"},
 		{name: "over the limits", author: user(strings.Repeat("é", 101)), createdAt: created, body: strings.Repeat("\U0001F600", 65537), wantAuthor: strings.Repeat("é", 100), wantTime: created, wantTxt: strings.Repeat("\U0001F600", 65536)},
-		{name: "refused characters", author: user("da\x00na‮\n"), createdAt: created, body: "\x00a\x00b\x01 ", wantAuthor: "dana", wantTime: created, wantTxt: "ab\x01 "},
+		{name: "refused characters", author: user("da\x00na\u202e\n"), createdAt: created, body: "\x00a\x00b\x01\u2028", wantAuthor: "dana", wantTime: created, wantTxt: "ab\x01\u2028"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := seenPullJSON(5, "Five")
@@ -570,8 +570,8 @@ func TestListSeenSplitsLargeBodies(t *testing.T) {
 
 // TestAPullRequestAtEveryLimitFitsARequest lists a pull request with each member at the
 // contract's limit and each character escaped in JSON: it keeps its text with addresses
-// of issues as long as GitHub's, and is sent without it when they are as long as the
-// contract's, which no request fits.
+// of issues as long as GitHub's, and is sent without it when they make the request
+// larger than 1 MiB.
 func TestAPullRequestAtEveryLimitFitsARequest(t *testing.T) {
 	address := func(i int, n int) string {
 		u := fmt.Sprintf("https://example.com/%02d?", i)
@@ -581,7 +581,12 @@ func TestAPullRequestAtEveryLimitFitsARequest(t *testing.T) {
 		name string
 		link int
 		want bool
-	}{{"GitHub's addresses", 200, true}, {"the longest addresses", 2048, false}} {
+	}{
+		{"GitHub's addresses", 200, true},
+		// The change with its text is under 1 MiB, and the request around it is over.
+		{"addresses that leave no room for the envelope", 730, false},
+		{"the longest addresses", 2048, false},
+	} {
 		t.Run(c.name, func(t *testing.T) {
 			var urls strings.Builder
 			var links, commits []any

@@ -116,8 +116,8 @@ func withoutNUL(s string) string { return strings.ReplaceAll(s, "\x00", "") }
 // cut is s with every U+0000 dropped, see [withoutNUL], then cut to at most n
 // characters, on a character's boundary, so the limit counts the text as sent. The
 // contract never lets an adapter cut a text to make a request fit: a text is cut only
-// when it is past its field's limit, which Qory Apiary would refuse, and every cut is
-// logged, as [fit] and [Cut] do. A cut title, body, filed_by.name, comment body or author.name is named
+// when it is past its field's limit, which Qory Apiary would refuse, and every cut
+// but one for changes seen is logged, as [fit] and [Cut] do. A cut title, body, filed_by.name, comment body or author.name is named
 // in the item's or the comment's truncated, see [truncatedOf], and so is a label cut,
 // or a label left out past the most an item has, as labels. A collection's title, cut,
 // is logged only, since the contract's collection has no truncated. A state_reason is
