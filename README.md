@@ -338,8 +338,8 @@ under the same `ref`. Each issue is an item whose target has the same `ref` and 
 
 `qory-github-server serve` sends Qory Apiary each open pull request of each repository
 that Qory Apiary links, whether a run or a person opened it, and one from a fork too,
-with a signed `POST /v1/changes-seen`. Qory Apiary uses them to link a pull request to a
-work item. The adapter decides no link.
+with a signed `POST /v1/changes-seen`. Qory Apiary shows them, and links them to
+work items. The adapter decides no link.
 
 Each pull request is sent with:
 

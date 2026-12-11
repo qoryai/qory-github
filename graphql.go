@@ -104,6 +104,14 @@ type (
 	}
 )
 
+// restLogin is the login of a GraphQL actor as REST has it: a Bot's ends in [bot].
+func restLogin(login, typename string) string {
+	if typename == "Bot" && !strings.HasSuffix(login, "[bot]") {
+		return login + "[bot]"
+	}
+	return login
+}
+
 // issue is the GraphQL issue as REST says it, so it maps to an item the same way: the
 // state and its reason in lower case, and the author as REST's user. A bot's login is
 // REST's, which ends in [bot] where GraphQL's does not; an author GitHub no longer has
@@ -125,12 +133,9 @@ func (g gqlIssue) issue() ghIssue {
 		is.StateReason = &r
 	}
 	if g.Author != nil {
-		u := ghUser{Login: g.Author.Login, Type: "User"}
+		u := ghUser{Login: restLogin(g.Author.Login, g.Author.Typename), Type: "User"}
 		if g.Author.Typename == "Bot" {
 			u.Type = "Bot"
-			if !strings.HasSuffix(u.Login, "[bot]") {
-				u.Login += "[bot]"
-			}
 		}
 		is.User = &u
 	}

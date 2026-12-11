@@ -465,7 +465,7 @@ func seenPullOf(g gqlSeenPull, repository int64, slug string) (SeenPull, error) 
 	}
 	// A login with @ may be an email address, which the contract's author_name never is.
 	if g.Author != nil && !strings.Contains(g.Author.Login, "@") {
-		ch.AuthorName = AuthorName(g.Author.Login)
+		ch.AuthorName = AuthorName(restLogin(g.Author.Login, g.Author.Typename))
 	}
 	if at, err := time.Parse(time.RFC3339, g.CreatedAt); err == nil {
 		ch.CreatedAt = contracts.FormatTime(at)

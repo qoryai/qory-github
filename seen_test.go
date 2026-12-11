@@ -323,6 +323,10 @@ func TestSeenPullReadsOnePullRequestAndWhoOpenedIt(t *testing.T) {
 	if !got.ByApp || !got.Fork || got.Change.Ref != "#5" || got.Change.WritePath != "" || got.Pull.Number != 5 {
 		t.Errorf("%+v", got)
 	}
+	p["author"] = map[string]any{"login": "qory[bot]", "__typename": "Bot"}
+	if got, err := w.SeenPull(context.Background(), 7, 5, "qory"); err != nil || !got.ByApp {
+		t.Errorf("the App's bot with the suffix: err %v, %+v", err, got)
+	}
 	if got, _ := w.SeenPull(context.Background(), 7, 5, "other"); got.ByApp {
 		t.Error("another App's pull request is taken as this App's")
 	}
@@ -491,7 +495,8 @@ func TestSeenPullSendsTheAuthorTimeAndBody(t *testing.T) {
 		wantAuthor, wantTime, wantTxt string
 	}{
 		{name: "all", author: user("dana"), createdAt: created, body: "Closes #12.\r\n\n<b>é</b>", wantAuthor: "dana", wantTime: created, wantTxt: "Closes #12.\r\n\n<b>é</b>"},
-		{name: "a bot", author: map[string]any{"login": "example-bot", "__typename": "Bot"}, createdAt: created, body: "Text", wantAuthor: "example-bot", wantTime: created, wantTxt: "Text"},
+		{name: "a bot", author: map[string]any{"login": "example-bot", "__typename": "Bot"}, createdAt: created, body: "Text", wantAuthor: "example-bot[bot]", wantTime: created, wantTxt: "Text"},
+		{name: "a bot with the suffix", author: map[string]any{"login": "example-bot[bot]", "__typename": "Bot"}, createdAt: created, body: "Text", wantAuthor: "example-bot[bot]", wantTime: created, wantTxt: "Text"},
 		{name: "no author and no text", createdAt: created, body: "", wantTime: created},
 		{name: "nothing visible", author: user("\u200b \u200d"), createdAt: created, body: "\x00\x00", wantTime: created},
 		{name: "an email address", author: user("dana@example.com"), createdAt: created, body: nil, wantTime: created},
