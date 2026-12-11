@@ -1071,6 +1071,7 @@ func (c *Connect) link(ctx context.Context, installation, account int64, s sessi
 		if err == nil && ok && l.Connection == s.Connection {
 			err = dropInstallation(c.Store, other)
 			c.Adapter.dropFirsts(other, s.Connection)
+			c.Adapter.forgetDefaultNotes(other)
 			c.log().Info("a newer pass for the connection replaces its pending link", slog.String("connection", s.Connection), slog.Int64("installation", other))
 		}
 		if err != nil {

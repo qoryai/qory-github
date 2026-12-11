@@ -850,8 +850,9 @@ const keyAdapterID = "adapter_id"
 // pull requests watched in them and the work item events that wait to be sent about
 // them, what serve keeps of its connections, the connect flows and their passes'
 // nonces, the copy of the record's grants, and in the adapter namespace the change
-// feed's cursor and the sync interval. What belongs to the GitHub App stays: the deliveries, the installations'
-// repositories, the installations GitHub announced or deleted, and the instance id.
+// feed's cursor and the sync interval. What belongs to the GitHub App stays: the
+// deliveries, the installations' repositories, the installations GitHub announced or
+// deleted, and the instance id.
 var recordState = store.Owner{
 	Namespaces: []string{nsInstallations, nsCollections, nsPulls, nsEnvironments, nsDefaults, nsWatched, nsEventsOut, nsForbidden, nsReplaced, nsPasses, nsConnectSessions, nsConnectNonces, nsGrants},
 	Keys:       map[string][]string{nsAdapter: {keyCursor, keySyncInterval}},

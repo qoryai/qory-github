@@ -625,9 +625,10 @@ func dropReach(st *store.Store, ref string, installation int64) error {
 // dropRepositoryRecords drops the records of the repository of the collection ref that
 // a drop of the repository drops besides which installation reaches it, see
 // [dropReach]: its pulls, the environment_ref and default_ref sent for it and the pull
-// requests watched in it, through [dropWatched], so their commits leave the index and an update under
-// way is not kept. Whether its collection is linked is dropped apart, see
-// [unlinkCollection] and [unlinkSince], which drop the pull requests watched with it.
+// requests watched in it, through [dropWatched], so their commits leave the index and
+// an update under way is not kept. Whether its collection is linked is dropped apart,
+// see [unlinkCollection] and [unlinkSince], which drop the pull requests watched with
+// it.
 func dropRepositoryRecords(st *store.Store, ref string) error {
 	for _, ns := range []string{nsPulls, nsEnvironments, nsDefaults} {
 		if err := st.Delete(ns, collectionKey(ref)); err != nil {
