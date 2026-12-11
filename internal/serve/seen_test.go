@@ -42,7 +42,7 @@ func (w *wired) changesSeen(t *testing.T) []contracts.ChangesSeen {
 // TestAPersonsPullRequestOpenedIsSentAndWatched delivers opened for dana's pull request
 // in a linked repository: changes seen has it, with its closing issue, the address in
 // its text, its branch and its commit subjects newest first, its branch as write_path
-// and main as base_ref; the record watches it with
+// and main as base_ref, its author, time and text; the record watches it with
 // no change_request_id, and its conflict is sent under change_ref, not under a
 // change_request_id, and it is handed over, since it is no draft.
 func TestAPersonsPullRequestOpenedIsSentAndWatched(t *testing.T) {
@@ -62,6 +62,8 @@ func TestAPersonsPullRequestOpenedIsSentAndWatched(t *testing.T) {
 		Links: []string{"https://github.com/acme/widgets/issues/12"}, URLs: []string{"https://tracker.example.com/browse/SHOP-12"},
 		Texts:     []string{"shop-12-delivery-date", "Add a test for the delivery date", "Show the delivery date on the order page"},
 		WritePath: "shop-12-delivery-date", BaseRef: "main",
+		AuthorName: "dana", CreatedAt: "2026-12-08T08:30:00Z",
+		Body: "For [SHOP-12](https://tracker.example.com/browse/SHOP-12).", BodyFormat: "markdown",
 	}
 	if got, _ := json.Marshal(seen[0].Changes[0]); string(got) != string(must(json.Marshal(want))) {
 		t.Errorf("change\n got %s\nwant %s", got, must(json.Marshal(want)))
@@ -238,6 +240,9 @@ func TestTheRoundListsTheOpenPullRequestsAndWatchesPeoples(t *testing.T) {
 	if len(seen) != 1 || seen[0].Listing == nil || !seen[0].Listing.Complete || seen[0].Listing.Part != 1 || len(seen[0].Changes) != 2 || seen[0].Changes[1].Ref != "#3" || seen[0].Changes[0].BaseRef != "main" || seen[0].Changes[1].BaseRef != "main" {
 		t.Fatalf("changes seen %+v", seen)
 	}
+	if c := seen[0].Changes[1]; c.AuthorName != "dana" || c.CreatedAt != "2026-12-08T08:30:00Z" || c.Body != personPull().body || c.BodyFormat != "markdown" {
+		t.Errorf("author, time and text %+v", c)
+	}
 	if d := watchedDraftOf(t, w.st, widgetsRef, 3); d.byRun() {
 		t.Fatalf("the record %+v", d)
 	}
@@ -391,12 +396,18 @@ func TestEachActionThatChangesAPullRequestSendsIt(t *testing.T) {
 	w.deliverDone(t, "pull_request", guidOf(3), pullEvent("reopened", 3))
 	w.setPull(3, func(p *ghPullRec) { p.sha, p.title = sha(31), "Delivery date, new commits" })
 	w.deliverDone(t, "pull_request", guidOf(4), pullEvent("synchronize", 3))
+	w.setPull(3, func(p *ghPullRec) { p.body = "A new description." })
+	w.deliverDone(t, "pull_request", guidOf(5), pullEvent("edited", 3))
 	var titles []string
-	for _, c := range w.changesSeen(t) {
+	seen := w.changesSeen(t)
+	for _, c := range seen {
 		titles = append(titles, c.Changes[0].Title)
 	}
-	if want := []string{"Delivery date on the order page", "Delivery date on the order and the invoice", "Delivery date, reopened", "Delivery date, new commits"}; !slices.Equal(titles, want) {
-		t.Errorf("changes seen %q, want %q", titles, want)
+	if want := []string{"Delivery date on the order page", "Delivery date on the order and the invoice", "Delivery date, reopened", "Delivery date, new commits", "Delivery date, new commits"}; !slices.Equal(titles, want) {
+		t.Fatalf("changes seen %q, want %q", titles, want)
+	}
+	if got := seen[4].Changes[0].Body; got != "A new description." {
+		t.Errorf("body %q", got)
 	}
 	if d := watchedDraftOf(t, w.st, widgetsRef, 3); d.HeadSHA != sha(31) {
 		t.Errorf("the record %+v", d)
@@ -467,6 +478,13 @@ func TestTheSameChangeInOneSecondIsSentOnce(t *testing.T) {
 	if a.seenAgain(widgetsRef, other) {
 		t.Error("a new title is not sent")
 	}
+	body := other
+	body.Changes = []contracts.SeenChange{other.Changes[0]}
+	body.Changes[0].Body, body.Changes[0].BodyFormat = "More.", "markdown"
+	if a.seenAgain(widgetsRef, body) {
+		t.Error("a new body is not sent")
+	}
+	other = body
 	a.seenForget(widgetsRef, other)
 	if a.seenAgain(widgetsRef, other) {
 		t.Error("a body Qory Apiary did not take is not sent again")

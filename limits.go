@@ -27,9 +27,9 @@ type limits struct {
 
 // seenLimits are the limits of POST /v1/changes-seen: the most changes of a request,
 // the most characters of a title, the most links, addresses and texts of a change, the
-// most characters of a text, and of a write_path or a base_ref.
+// most characters of a text, of a write_path or a base_ref, and of an author_name.
 type seenLimits struct {
-	changes, title, links, urls, texts, text, writePath int
+	changes, title, links, urls, texts, text, writePath, authorName int
 }
 
 // contractLimits are the limits, read once. The schemas are embedded in the contracts
@@ -53,13 +53,14 @@ var contractLimits = sync.OnceValue(func() limits {
 		collections: number(schema("source-collections.schema.json", "properties"), "collections", "maxItems"),
 		urlShape:    regexp.MustCompile(text(defs, "url", "pattern")),
 		seen: seenLimits{
-			changes:   number(schema("changes-seen.schema.json", "properties"), "changes", "maxItems"),
-			title:     number(defs, "change_title", "maxLength"),
-			links:     number(change, "links", "maxItems"),
-			urls:      number(change, "urls", "maxItems"),
-			texts:     number(change, "texts", "maxItems"),
-			text:      number(change, "texts", "items", "maxLength"),
-			writePath: number(defs, "write_path", "maxLength"),
+			changes:    number(schema("changes-seen.schema.json", "properties"), "changes", "maxItems"),
+			title:      number(defs, "change_title", "maxLength"),
+			links:      number(change, "links", "maxItems"),
+			urls:       number(change, "urls", "maxItems"),
+			texts:      number(change, "texts", "maxItems"),
+			text:       number(change, "texts", "items", "maxLength"),
+			writePath:  number(defs, "write_path", "maxLength"),
+			authorName: number(change, "author_name", "maxLength"),
 		},
 	}
 })
@@ -115,8 +116,8 @@ func withoutNUL(s string) string { return strings.ReplaceAll(s, "\x00", "") }
 // cut is s with every U+0000 dropped, see [withoutNUL], then cut to at most n
 // characters, on a character's boundary, so the limit counts the text as sent. The
 // contract never lets an adapter cut a text to make a request fit: a text is cut only
-// when it is past its field's limit, which Qory Apiary would refuse, and every cut is
-// logged, as [fit] and [Cut] do. A cut title, body, filed_by.name, comment body or author.name is named
+// when it is past its field's limit, which Qory Apiary would refuse, and every cut
+// but one for changes seen is logged, as [fit] and [Cut] do. A cut title, body, filed_by.name, comment body or author.name is named
 // in the item's or the comment's truncated, see [truncatedOf], and so is a label cut,
 // or a label left out past the most an item has, as labels. A collection's title, cut,
 // is logged only, since the contract's collection has no truncated. A state_reason is

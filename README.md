@@ -338,8 +338,8 @@ under the same `ref`. Each issue is an item whose target has the same `ref` and 
 
 `qory-github-server serve` sends Qory Apiary each open pull request of each repository
 that Qory Apiary links, whether a run or a person opened it, and one from a fork too,
-with a signed `POST /v1/changes-seen`. Qory Apiary uses them to link a pull request to a
-work item. The adapter decides no link.
+with a signed `POST /v1/changes-seen`. Qory Apiary shows them, and links them to
+work items. The adapter decides no link.
 
 Each pull request is sent with:
 
@@ -356,7 +356,11 @@ Each pull request is sent with:
   a fork or a head repository GitHub does not return. A branch longer than 255
   characters, or with a character a line may not have, has none;
 - `base_ref`: the branch that it targets, from a fork too. A branch past the limits of
-  `write_path` has none, and then the pull request has no `write_path` either.
+  `write_path` has none, and then the pull request has no `write_path` either;
+- `author_name`: the GitHub login of who opened it; none when GitHub returns no author;
+- `created_at`: when it was opened; none when GitHub returns no time;
+- `body`, with `body_format` `markdown`: its description, cut to 65536 characters; none
+  when it is empty, or when the pull request does not fit 1 MiB with it.
 
 The adapter reads a pull request with one GraphQL request when GitHub sends the webhook
 `pull_request` with `opened`, `edited`, `reopened` or `synchronize`, and sends it while

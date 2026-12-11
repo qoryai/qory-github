@@ -447,7 +447,7 @@ func (p *ghPullRec) seenNode() map[string]any {
 	}
 	return map[string]any{
 		"number": p.number, "url": "https://github.com/" + p.repo + "/pull/" + strconv.Itoa(p.number),
-		"title": title, "body": p.body, "state": state, "isDraft": p.draft, "mergeable": mergeable, "merged": p.merged,
+		"title": title, "body": p.body, "createdAt": "2026-12-08T08:30:00Z", "state": state, "isDraft": p.draft, "mergeable": mergeable, "merged": p.merged,
 		"headRepository": map[string]any{"fullDatabaseId": strconv.FormatInt(repoID(p.headRepoName()), 10)},
 		"headRefName":    p.head, "headRefOid": head, "baseRefName": p.base, "mergeCommit": mergeCommit,
 		"author": author, "closingIssuesReferences": map[string]any{"nodes": closing},
