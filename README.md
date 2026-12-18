@@ -322,8 +322,9 @@ The harness module in [`modules/github`](modules/github/README.md) contains
 `bin/open-draft`, a POSIX `sh` program that uses `gh`. After `qory run` pushed the branch
 of a run that has no run code, qory runs it on your machine with your `gh` login. It
 prints the GitHub address of each commit and opens or edits the draft pull request of the
-branch. It pushes nothing and needs `gh` logged in; without a login it exits with status 3
-and asks you to run `gh auth login`.
+branch, or a ready one where the repository cannot have drafts. It pushes nothing and
+needs `gh` logged in; without a login it exits with status 3 and asks you to run
+`gh auth login`.
 
 ### Repositories in Qory Apiary
 

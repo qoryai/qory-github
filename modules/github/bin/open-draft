@@ -2,7 +2,8 @@
 # open-draft: the submit program of the module github. qory runs it once for each
 # repository of a local run, after it pushed the run's branch, and reads the lines
 # it prints. It prints the address of each commit and, for QORY_SUBMIT_DRAFT=open,
-# opens or edits the draft pull request with the login of `gh`. It pushes nothing.
+# opens or edits the draft pull request with the login of `gh`: a ready one where the
+# repository cannot have drafts. It pushes nothing.
 set -eu
 set -f
 
@@ -543,7 +544,18 @@ publish() {
 		} >"$tmp/body"
 		if ! run_gh pr create --repo "$HOST/$path" --draft --head "$branch" --base "$base_branch" \
 			--title "$title" --body-file "$tmp/body" >"$tmp/created" 2>"$tmp/gh.err" </dev/null; then
-			gh_fail 'the opening of the draft pull request'
+			# GitHub refuses a draft in a repository that cannot have one, as a private
+			# repository on GitHub Free or GitHub Pro. gh prints GraphQL's message for it: a
+			# line with "draft" and "not supported", in any case, as the adapter's
+			# noDraftsError matches. shortcut: GitHub does not document that message; the
+			# words are REST's. Replace them with GitHub's exact text once a log shows it.
+			if ! tr 'A-Z' 'a-z' <"$tmp/gh.err" | grep 'draft' | grep -q 'not supported'; then
+				gh_fail 'the opening of the draft pull request'
+			fi
+			if ! run_gh pr create --repo "$HOST/$path" --head "$branch" --base "$base_branch" \
+				--title "$title" --body-file "$tmp/body" >"$tmp/created" 2>"$tmp/gh.err" </dev/null; then
+				gh_fail 'the opening of the pull request'
+			fi
 		fi
 		number=$(sed -n 's|^.*/pull/\([1-9][0-9]*\)[^0-9]*$|\1|p' "$tmp/created" | tail -n 1)
 		if [ -z "$number" ]; then

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -318,9 +319,10 @@ var (
 
 // needs are the permissions an installation grants the App that the adapter needs,
 // each at least at the level named: it lists the repositories, reads and writes their
-// issues, and, for an organisation, reads whether the person administers it.
+// issues, writes their code and pull requests for a run, and, for an organisation,
+// reads whether the person administers it.
 var (
-	needs             = map[string]string{"metadata": "read", "issues": "write"}
+	needs             = map[string]string{"metadata": "read", "issues": "write", "contents": "write", "pull_requests": "write"}
 	organisationNeeds = map[string]string{"members": "read"}
 )
 
@@ -834,8 +836,10 @@ func (c *Connect) bind(ctx context.Context, w http.ResponseWriter, r *http.Reque
 		c.giveBack(w, r, id, s.Connection, s.Nonce, verdictSuspended, attrs...)
 		return
 	}
-	if !permitted(*in) {
-		c.giveBack(w, r, id, s.Connection, s.Nonce, verdictPermitted, attrs...)
+	if lack := missing(*in); len(lack) > 0 {
+		v := verdictPermitted
+		v.why += ": " + strings.Join(lack, ", ")
+		c.giveBack(w, r, id, s.Connection, s.Nonce, v, attrs...)
 		return
 	}
 	admin, err := c.administers(ctx, token, in.Account)
@@ -881,18 +885,23 @@ func (c *Connect) bind(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	c.toApiary(w, s.Connection, ret)
 }
 
-// permitted is whether the installation grants the App each permission it needs, see
-// [needs], at least at the level named.
-func permitted(in github.UserInstallation) bool {
-	check := func(want map[string]string) bool {
+// missing lists each permission the App needs, see [needs], that the installation does
+// not grant at least at the level named, as "name level", sorted.
+func missing(in github.UserInstallation) []string {
+	var lack []string
+	check := func(want map[string]string) {
 		for name, level := range want {
 			if levels[in.Permissions[name]] < levels[level] {
-				return false
+				lack = append(lack, name+" "+level)
 			}
 		}
-		return true
 	}
-	return check(needs) && (in.Account.Type != "Organization" || check(organisationNeeds))
+	check(needs)
+	if in.Account.Type == "Organization" {
+		check(organisationNeeds)
+	}
+	slices.Sort(lack)
+	return lack
 }
 
 // administers is whether the person whose token token is administers account, as

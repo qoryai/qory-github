@@ -981,18 +981,31 @@ func TestOnlyAnAdministratorOfTheAccountLinksItsInstallation(t *testing.T) {
 }
 
 // TestAnInstallationSuspendedOrWithoutAPermissionIsRefused connects an installation
-// GitHub has suspended, and ones that lack a permission the adapter needs.
+// GitHub has suspended, and ones that lack a permission the adapter needs: the log
+// lists each permission that is missing.
 func TestAnInstallationSuspendedOrWithoutAPermissionIsRefused(t *testing.T) {
+	without := func(drop string, change map[string]string) map[string]string {
+		p := allPermissions()
+		delete(p, drop)
+		for name, level := range change {
+			p[name] = level
+		}
+		return p
+	}
 	for name, tc := range map[string]struct {
-		in     ghInstallation
-		reason string
+		in      ghInstallation
+		reason  string
+		missing string
 	}{
-		"suspended":         {ghInstallation{id: 42, account: acme, suspended: true, permissions: allPermissions()}, reasonGrantSuspended},
-		"issues read":       {ghInstallation{id: 42, account: acme, permissions: map[string]string{"metadata": "read", "issues": "read", "members": "read"}}, reasonPermissionMissing},
-		"no metadata":       {ghInstallation{id: 42, account: acme, permissions: map[string]string{"issues": "write", "members": "read"}}, reasonPermissionMissing},
-		"no members":        {ghInstallation{id: 42, account: acme, permissions: map[string]string{"metadata": "read", "issues": "write"}}, reasonPermissionMissing},
-		"no permissions":    {ghInstallation{id: 42, account: acme}, reasonPermissionMissing},
-		"a user's, members": {ghInstallation{id: 42, account: alice, permissions: map[string]string{"metadata": "read", "issues": "admin"}}, ""},
+		"suspended":          {ghInstallation{id: 42, account: acme, suspended: true, permissions: allPermissions()}, reasonGrantSuspended, ""},
+		"issues read":        {ghInstallation{id: 42, account: acme, permissions: without("", map[string]string{"issues": "read"})}, reasonPermissionMissing, "issues write"},
+		"no metadata":        {ghInstallation{id: 42, account: acme, permissions: without("metadata", nil)}, reasonPermissionMissing, "metadata read"},
+		"no members":         {ghInstallation{id: 42, account: acme, permissions: without("members", nil)}, reasonPermissionMissing, "members read"},
+		"contents read":      {ghInstallation{id: 42, account: acme, permissions: without("", map[string]string{"contents": "read"})}, reasonPermissionMissing, "contents write"},
+		"no pull requests":   {ghInstallation{id: 42, account: acme, permissions: without("pull_requests", nil)}, reasonPermissionMissing, "pull_requests write"},
+		"pull requests read": {ghInstallation{id: 42, account: alice, permissions: without("", map[string]string{"pull_requests": "read"})}, reasonPermissionMissing, "pull_requests write"},
+		"no permissions":     {ghInstallation{id: 42, account: acme}, reasonPermissionMissing, "contents write, issues write, members read, metadata read, pull_requests write"},
+		"a user's, members":  {ghInstallation{id: 42, account: alice, permissions: map[string]string{"metadata": "read", "issues": "admin", "contents": "write", "pull_requests": "admin"}}, "", ""},
 	} {
 		rig := newConnectRig(t)
 		rig.gh.userInstallations = []ghInstallation{tc.in}
@@ -1006,6 +1019,9 @@ func TestAnInstallationSuspendedOrWithoutAPermissionIsRefused(t *testing.T) {
 		}
 		if ok, _ := Linked(rig.st, 42); ok != (tc.reason == "") {
 			t.Errorf("%s: linked %v", name, ok)
+		}
+		if line := `"reason":"the installation does not grant a permission the adapter needs: ` + tc.missing + `"`; tc.missing != "" && !strings.Contains(rig.log.String(), line) {
+			t.Errorf("%s: the log lacks %s: %s", name, line, rig.log.String())
 		}
 	}
 }
