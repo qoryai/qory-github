@@ -1451,7 +1451,7 @@ func (rig *connectRig) held(t *testing.T, installation int64, connection, state 
 // the connection under a pass as new as the one brought, refuseOlder refuses instead,
 // whatever the link. Qory Apiary failing, or answering unsigned, changes none of that,
 // since the link is not listed: the contract says "A newer pass on the same connection
-// (connect-pass.schema.json) drops the old link at once, since the control plane
+// (connect-pass.schema.json) drops the old link at once, since Qory Apiary
 // accepts a return only for the nonce of the connection's latest pass", and the record
 // of the newest pass a linked return was minted under, see [keepPass], keeps an older
 // pass from ever replacing a link.

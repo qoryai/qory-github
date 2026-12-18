@@ -111,7 +111,7 @@ type Apply struct {
 // Uses are where a token for the repositories goes, the same for the same repositories
 // every time, since the gateway refuses an answer whose hosts, schemes, paths or methods
 // change under a run. An item fills one template at a time, each for every repository in the
-// order of repos, then the next template, as the control plane fills the templates of
+// order of repos, then the next template, as Qory Apiary fills the templates of
 // the source role's apply for a call with several resources. The source role's apply
 // has the github.com item alone, as the run credential for work with access read and
 // for a harness does; only the answer of qory-github credential has the api.github.com
