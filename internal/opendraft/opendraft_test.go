@@ -506,14 +506,26 @@ func TestAnOpenedDraftThatIsReadyShowsOpen(t *testing.T) {
 	wantResult(t, f.run(), 0, commitLines()+draftLines(12, "Edited by GitHub", "open", "opened"))
 }
 
-// noDrafts is what gh prints when GitHub refuses a draft in a repository that cannot
-// have one, as a private repository on GitHub Free or GitHub Pro.
+// noDrafts is a refusal of a draft in a repository that cannot have one, as a private
+// repository on GitHub Free or GitHub Pro, in the form of gh's GraphQL errors, with
+// REST's words. GitHub does not document the GraphQL message.
 const noDrafts = "pull request create failed: GraphQL: Draft pull requests are not supported in this repository. (createPullRequest)\n"
 
+// TestARepositoryWithoutDraftsGetsAReadyPullRequest has gh refuse the draft with REST's
+// words, and with other words that have "draft" and "not supported" on one line.
 func TestARepositoryWithoutDraftsGetsAReadyPullRequest(t *testing.T) {
+	for name, refusal := range map[string]string{
+		"rest words":  noDrafts,
+		"other words": "pull request create failed: GraphQL: Creating a DRAFT is Not Supported for this repository (createPullRequest)\n",
+	} {
+		t.Run(name, func(t *testing.T) { readyAfter(t, refusal) })
+	}
+}
+
+func readyAfter(t *testing.T, refusal string) {
 	eachMode(t, func(t *testing.T, mode string) {
 		f := newFake(t, mode)
-		f.set("create.1.err", noDrafts)
+		f.set("create.1.err", refusal)
 		f.set("create.1.status", "1")
 		f.set("create.2.out", "https://github.com/"+repo+"/pull/12\n")
 		f.setRead(pull{Number: 12, Title: title, Body: block("Show the delivery date.")})
