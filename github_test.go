@@ -526,7 +526,7 @@ func TestTheAnswerIsTheGatewaysCredentialDocument(t *testing.T) {
 // [PushUses] for three repositories: each template of an item for every repository in the
 // order of the call, then the next template. This is the order of the answer of
 // `qory-github credential`. The github.com item is in the order in which
-// the control plane fills the templates of the source role's apply for a call with several
+// Qory Apiary fills the templates of the source role's apply for a call with several
 // resources ($defs.apply of description.schema.json in the integrations contract).
 func TestUsesFillOneTemplateAtATimeForEveryRepository(t *testing.T) {
 	repos, err := ParseRepositories("acme/a,acme/b,acme/c")
@@ -683,7 +683,7 @@ func fmtApply(a Apply) string {
 }
 
 // coveredBySource reports whether path on the host of item a is covered by an item of
-// the source apply as the control plane checks it: the same hosts, scheme and username,
+// the source apply as Qory Apiary checks it: the same hosts, scheme and username,
 // and the path equal to a path of the item, or, for a path ending in *, with the path
 // before the * as its start, compared as strings.
 func coveredBySource(source []Apply, a Apply, path string) bool {

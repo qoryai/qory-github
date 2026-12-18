@@ -2019,7 +2019,7 @@ func TestAPullRequestAtTheAddressThatAPersonFinishedIsKept(t *testing.T) {
 
 // TestAnEntryWithTheMostCommitsThatTheContractAllowsIsApplied: the contract bounds the
 // data of an entry (README, "data": at most 786432 bytes and arrays of at most 1024
-// items, which the control plane enforces), and the adapter sets no cap on the number of
+// items, which Qory Apiary enforces), and the adapter sets no cap on the number of
 // commits. An entry with 1024 commits is applied, and its reply, 1024 commit addresses
 // with the pull request, is smaller than contracts.MaxRequest, the most that the adapter
 // sends.
