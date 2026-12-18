@@ -207,6 +207,9 @@ change what the program does, and notes it under Upgrading.
   branch.
 - The App that the setup page of `qory-github-server serve` makes no longer has the
   permission Administration: read. Before, it had it, and no code used it.
+- Connect refuses an installation that does not grant the App Contents: write and Pull
+  requests: write, with the reason `permission_missing`, and logs each permission that is
+  missing. Before, Connect linked it, and the first pull request of a run failed.
 
 - For several repositories, `qory-github credential` and the run credential list each path
   template for every repository in turn, then the next template: `/owner/a.git/*`,

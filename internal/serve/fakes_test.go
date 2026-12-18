@@ -1003,7 +1003,7 @@ var (
 
 // allPermissions are the permissions an installation of the fake grants the App.
 func allPermissions() map[string]string {
-	return map[string]string{"metadata": "read", "issues": "write", "members": "read", "contents": "write"}
+	return map[string]string{"metadata": "read", "issues": "write", "members": "read", "contents": "write", "pull_requests": "write"}
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
