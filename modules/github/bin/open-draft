@@ -2,7 +2,8 @@
 # open-draft: the submit program of the module github. qory runs it once for each
 # repository of a local run, after it pushed the run's branch, and reads the lines
 # it prints. It prints the address of each commit and, for QORY_SUBMIT_DRAFT=open,
-# opens or edits the draft pull request with the login of `gh`. It pushes nothing.
+# opens or edits the draft pull request with the login of `gh`: a ready one where the
+# repository cannot have drafts. It pushes nothing.
 set -eu
 set -f
 
@@ -24,6 +25,11 @@ HOST=github.com
 MAX_TITLE=256
 MAX_DESCRIPTION=20000
 LOGIN_LINE='Run `gh auth login`, then `qory run` again.'
+# NO_DRAFTS is the part of GitHub's message for a draft in a repository that cannot have
+# one, as a private repository on GitHub Free or GitHub Pro, in lower case: the adapter's
+# noDraftsText. shortcut: gh prints GraphQL's message, which GitHub does not document;
+# the match is REST's words, as the adapter's noDraftsError. Replace it once a log shows it.
+NO_DRAFTS='draft pull requests are not supported'
 
 # FORBIDDEN_RANGES are the code points, as hexadecimal ranges, that the title of a pull
 # request does not have: the rule of $defs.line of the contract and of the adapter's
@@ -543,7 +549,13 @@ publish() {
 		} >"$tmp/body"
 		if ! run_gh pr create --repo "$HOST/$path" --draft --head "$branch" --base "$base_branch" \
 			--title "$title" --body-file "$tmp/body" >"$tmp/created" 2>"$tmp/gh.err" </dev/null; then
-			gh_fail 'the opening of the draft pull request'
+			if ! tr 'A-Z' 'a-z' <"$tmp/gh.err" | grep -q "$NO_DRAFTS"; then
+				gh_fail 'the opening of the draft pull request'
+			fi
+			if ! run_gh pr create --repo "$HOST/$path" --head "$branch" --base "$base_branch" \
+				--title "$title" --body-file "$tmp/body" >"$tmp/created" 2>"$tmp/gh.err" </dev/null; then
+				gh_fail 'the opening of the pull request'
+			fi
 		fi
 		number=$(sed -n 's|^.*/pull/\([1-9][0-9]*\)[^0-9]*$|\1|p' "$tmp/created" | tail -n 1)
 		if [ -z "$number" ]; then

@@ -121,13 +121,15 @@ change what the program does, and notes it under Upgrading.
   finds the open pull request by its head branch and repository alone, and of several it
   takes the highest number, as the adapter does when it looks up by branch. When the
   branch has only closed or merged pull requests, it opens a new draft and never reuses
-  them, since the program has no address to keep. It replaces only the text between the
-  lines `<!-- qory:start -->` and `<!-- qory:end -->` of the description and keeps the
-  title. It prints the result as lines (`draft_number`, `draft_url`,
-  `draft_title`, `draft_state`, `draft_action`, `commit_url`). Exit 1 means a call to `gh`
-  failed or did not finish within 110 seconds, exit 2 an input it cannot use, and exit 3 a
-  missing login of `gh`, with ``Run `gh auth login`, then `qory run` again.`` as the first
-  line on standard error. The program pushes nothing.
+  them, since the program has no address to keep. Where the repository cannot have
+  drafts, as a private repository on GitHub Free or GitHub Pro, it opens a ready pull
+  request. It replaces only the text between the lines `<!-- qory:start -->` and
+  `<!-- qory:end -->` of the description and keeps the title. It prints the result as
+  lines (`draft_number`, `draft_url`, `draft_title`, `draft_state`, `draft_action`,
+  `commit_url`). Exit 1 means a call to `gh` failed or did not finish within 110
+  seconds, exit 2 an input it cannot use, and exit 3 a missing login of `gh`, with
+  ``Run `gh auth login`, then `qory run` again.`` as the first line on standard error.
+  The program pushes nothing.
 - The set-up pages of `qory-github-server serve`, where an instance admin creates the
   GitHub App, have Qory Apiary's set-up look: its header, the heading Set up the GitHub
   App, and the steps Start, On GitHub and Done. Start has the form. The page that opens

@@ -5,6 +5,7 @@ A Qory harness module with one program, `bin/open-draft`, declared as the module
 has no run code, qory runs the program once for each repository on your machine, outside
 the sandbox that a run uses. The program prints the GitHub address of each commit and, when the run has
 hand-off text, opens the draft pull request of the branch or edits the one that exists.
+Where the repository cannot have drafts, it opens a ready pull request.
 It uses the login of `gh` that you made, pushes nothing, and gives no token to anything
 but `gh`. A run that starts from a run code runs no program: `qory-github-server serve`
 opens its draft pull request.
@@ -68,7 +69,9 @@ empty.
 6. With none, including when the branch has only closed or merged pull requests, it
    runs `gh pr create --draft` with the branch, the base branch, the title and the
    description, and prints the new draft with the action `opened`. The description is
-   the block alone.
+   the block alone. When GitHub refuses the draft because the repository cannot have
+   drafts, as a private repository on GitHub Free or GitHub Pro, it runs `gh pr create`
+   again without `--draft` and prints the ready pull request, with `draft_state` `open`.
 7. With one that is open or a draft, it keeps the title and replaces the text between
    the lines `<!-- qory:start -->` and `<!-- qory:end -->` of the description with the
    text of the file, through `gh api` with the method `PATCH`. It sends nothing when the

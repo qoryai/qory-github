@@ -506,6 +506,50 @@ func TestAnOpenedDraftThatIsReadyShowsOpen(t *testing.T) {
 	wantResult(t, f.run(), 0, commitLines()+draftLines(12, "Edited by GitHub", "open", "opened"))
 }
 
+// noDrafts is what gh prints when GitHub refuses a draft in a repository that cannot
+// have one, as a private repository on GitHub Free or GitHub Pro.
+const noDrafts = "pull request create failed: GraphQL: Draft pull requests are not supported in this repository. (createPullRequest)\n"
+
+func TestARepositoryWithoutDraftsGetsAReadyPullRequest(t *testing.T) {
+	eachMode(t, func(t *testing.T, mode string) {
+		f := newFake(t, mode)
+		f.set("create.1.err", noDrafts)
+		f.set("create.1.status", "1")
+		f.set("create.2.out", "https://github.com/"+repo+"/pull/12\n")
+		f.setRead(pull{Number: 12, Title: title, Body: block("Show the delivery date.")})
+		r := f.run()
+		wantResult(t, r, 0, commitLines()+draftLines(12, title, "open", "opened"))
+		if r.stderr != "" {
+			t.Errorf("stderr %q", r.stderr)
+		}
+		if got, want := strings.Join(f.kinds(), " "), "auth list create create read"; got != want {
+			t.Fatalf("calls %s, want %s", got, want)
+		}
+		calls := f.calls()
+		wantReady := []string{"pr", "create", "--repo", "github.com/" + repo, "--head", branch, "--base", baseBranch,
+			"--title", title, "--body-file"}
+		if ready := calls[3]; strings.Join(ready[:len(ready)-1], "\x00") != strings.Join(wantReady, "\x00") {
+			t.Errorf("second create call %q, want %q and a file", ready, wantReady)
+		}
+		if got, want := f.file(4), block("Show the delivery date."); got != want {
+			t.Errorf("the description is %q, want %q", got, want)
+		}
+	})
+}
+
+func TestAFailedReadyPullRequestIsExit1(t *testing.T) {
+	f := newFake(t, "text")
+	f.set("create.1.err", noDrafts)
+	f.set("create.1.status", "1")
+	f.set("create.2.err", "gh: Bad gateway (HTTP 502)\n")
+	f.set("create.2.status", "1")
+	r := f.run()
+	want := "Check your gh login and its access to " + repo + ", then run `qory run` again: the opening of the pull request failed: gh: Bad gateway (HTTP 502)\n"
+	if r.code != 1 || r.stderr != want || r.stdout != commitLines() {
+		t.Errorf("exit %d, stdout %q, stderr %q, want %q", r.code, r.stdout, r.stderr, want)
+	}
+}
+
 func TestARunWithoutAPrintedAddressFindsTheDraftFromTheBranch(t *testing.T) {
 	f := newFake(t, "text")
 	f.set("create.out", "created\n")
@@ -853,6 +897,9 @@ func TestAFailedCallIsExit1WithTheFixAndTheCauseOnTheFirstLine(t *testing.T) {
 			f.set(c.key+".err", first+" token "+secret+"\n"+rest+"\n")
 			f.set(c.key+".status", "1")
 			r := f.run()
+			if c.key == "create" && strings.Count(strings.Join(f.kinds(), " "), "create") != 1 {
+				t.Errorf("calls %v: another refusal opens no ready pull request", f.kinds())
+			}
 			gotFirst := strings.SplitN(r.stderr, "\n", 2)[0]
 			wantFirst := "Check your gh login and its access to " + repo + ", then run `qory run` again: " + c.what + " failed: " +
 				strings.SplitN(c.cause, "\n", 2)[0] + " token ***"
