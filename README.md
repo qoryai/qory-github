@@ -390,10 +390,10 @@ feed, one entry and so one repository at a time. The description of the adapter 
 kind in `roles.source.change_kinds`, and its words, `pull request` and `pull requests`, in
 `roles.source.change_nouns`. It calls GitHub's REST API, and GitHub's GraphQL API to mark
 a draft ready for review or turn a pull request into a draft, with an installation token
-of the App for that one repository, which has `pull_requests: write` and no other
-permission. The App needs the permission Pull requests:
-read and write on its installation; an App that `qory-github setup` creates has it. The run
-and its machine hold no token for this.
+of the App for that one repository, which has `pull_requests: write` and
+`contents: read` and no other permission. The App needs the permissions Pull requests:
+read and write, and Contents: read, on its installation; an App that `qory-github setup`
+creates has them. The run and its machine hold no token for this.
 
 For each entry, the adapter:
 

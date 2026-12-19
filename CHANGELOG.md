@@ -57,15 +57,15 @@ change what the program does, and notes it under Upgrading.
 - `qory-github-server serve` opens or updates the pull request for each `change_request`
   entry of the kind `pull-request` in Qory Apiary's change feed, in Go, over GitHub's REST
   API, with an installation token of the App for that one repository with
-  `pull_requests: write` and no other permission. An entry has one target, so a change
-  request for two repositories is two entries. The adapter finds the repository by the
-  target's `collection`, the repository's id, so a renamed repository still gets its pull
-  request; the address of the target is checked for the host and for the shape
-  `owner/name` and is not what finds the repository. For each entry it sends Qory Apiary
-  one reply with the address of the base commit and of each commit in `data`, the pull
-  request's `address` (its `url`, and its number as `ref`, such as `#31`), the action
-  `created`, `updated` or `kept`, and in `data` the pull request's number, title and
-  state. It updates the pull request at the entry's `previous.address` when the `ref`
+  `pull_requests: write` and `contents: read` and no other permission. An entry has one
+  target, so a change request for two repositories is two entries. The adapter finds the
+  repository by the target's `collection`, the repository's id, so a renamed repository
+  still gets its pull request; the address of the target is checked for the host and for
+  the shape `owner/name` and is not what finds the repository. For each entry it sends
+  Qory Apiary one reply with the address of the base commit and of each commit in `data`,
+  the pull request's `address` (its `url`, and its number as `ref`, such as `#31`), the
+  action `created`, `updated` or `kept`, and in `data` the pull request's number, title
+  and state. It updates the pull request at the entry's `previous.address` when the `ref`
   there has the form `#31`, "#" then the number of a pull request from the entry's
   branch, and only in that form; otherwise it finds the pull request by its head branch
   and repository, and never by its base branch. Found by the branch, only an
@@ -395,6 +395,11 @@ change what the program does, and notes it under Upgrading.
   Before, the adapter opened a draft when `data.draft` was `true` or missing, refused a
   `data.draft` that was not `true` or `false`, and never changed whether an existing
   pull request was a draft.
+
+### Fixed
+
+- The token that opens and updates a pull request now also reads the repository's
+  contents, which GitHub needs to open the pull request.
 
 ### Upgrading
 

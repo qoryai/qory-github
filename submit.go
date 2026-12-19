@@ -229,8 +229,8 @@ type SubmitRefused struct {
 // [Client.SubmitDraft]: the caller makes them. Each is a line for a person, at most 100
 // characters.
 const (
-	FixNotInstalled = "Install the App on the repository with the permission Pull requests: write."
-	FixPermission   = "Give the App's installation the permission Pull requests: write on the repository."
+	FixNotInstalled = "Install the App on the repository with the permissions Pull requests: write and Contents: read."
+	FixPermission   = "Give the App's installation Pull requests: write and Contents: read on the repository."
 	FixTokenRefused = "Check that the App's key and installation are valid on GitHub, then submit again."
 	// FixReplyRefused is the fix line for a repository that is on GitHub, whose reply
 	// Qory Apiary did not take for the time the retries last.
@@ -352,17 +352,17 @@ func (p ghPull) body() string {
 }
 
 // SubmitDraft puts the pull request of a change request on GitHub, as the App, with
-// tok, an installation token of the App for the repository with the permission
-// pull_requests: write, each request paced by p, the installation's [Pacer], or a new
-// Pacer when p is nil. It looks for the pull request that the App's bot opened from
-// d.Branch of the repository into any base branch, see [ghPull.isDraftOf]: by the
-// number d.Number when it is above 0, which is a hint, and by the head branch otherwise
-// or when GitHub has no such pull request with that number. It never takes a person's
-// pull request as the draft, and never writes to one. Of several open pull requests
-// from the branch it takes the one with the highest number. A closed or merged pull
-// request from the branch counts only when it has the number d.Number: a pull request
-// that a person finished is no pull request of the branch, and the contract's "without
-// previous.address, it makes the change at the target" opens a new one. It never
+// tok, an installation token of the App for the repository with the permissions
+// pull_requests: write and contents: read, each request paced by p, the installation's
+// [Pacer], or a new Pacer when p is nil. It looks for the pull request that the App's bot
+// opened from d.Branch of the repository into any base branch, see [ghPull.isDraftOf]: by
+// the number d.Number when it is above 0, which is a hint, and by the head branch
+// otherwise or when GitHub has no such pull request with that number. It never takes a
+// person's pull request as the draft, and never writes to one. Of several open pull
+// requests from the branch it takes the one with the highest number. A closed or merged
+// pull request from the branch counts only when it has the number d.Number: a pull
+// request that a person finished is no pull request of the branch, and the contract's
+// "without previous.address, it makes the change at the target" opens a new one. It never
 // changes the base branch of a pull request.
 //
 //   - None found: it opens a pull request, a draft when d.AsDraft, from d.Branch into

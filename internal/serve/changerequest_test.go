@@ -267,8 +267,8 @@ func editPull(w *wired, repo string, n int, edit func(p *ghPullRec)) {
 // TestAChangeRequestOfTheKindPullRequestOpensOneDraftAndRepliesWithItsAddress reads a
 // change_request entry of the kind pull-request that asks for a draft: one draft pull
 // request is opened with the marked body, from the branch into the base branch, with a
-// token that has pull_requests: write alone; the reply, which passes the contract's
-// schema, echoes the entry's target, has the pull request's address, its number as the
+// token that has pull_requests: write and contents: read alone; the reply, which passes
+// the contract's schema, echoes the entry's target, has the pull request's address, its number as the
 // ref and the action created, and in its data the draft's number, title and state draft
 // and the address of the base and of each of four commits; the cursor moves.
 func TestAChangeRequestOfTheKindPullRequestOpensOneDraftAndRepliesWithItsAddress(t *testing.T) {
@@ -286,7 +286,7 @@ func TestAChangeRequestOfTheKindPullRequestOpensOneDraftAndRepliesWithItsAddress
 	if !p.draft || p.head != testBranch || p.base != "main" || p.title != testTitle || p.body != blockOf("What changed.") {
 		t.Errorf("the pull request is %+v", p)
 	}
-	if mints := w.pullMints(); len(mints) != 1 || mints[0] != `{"permissions":{"pull_requests":"write"},"repositories":["widgets"]}` {
+	if mints := w.pullMints(); len(mints) != 1 || mints[0] != `{"permissions":{"contents":"read","pull_requests":"write"},"repositories":["widgets"]}` {
 		t.Errorf("mints %v", mints)
 	}
 	replies := w.apiary.replies()
@@ -963,8 +963,8 @@ func TestAChangeRequestThatCannotBePutOnGitHubIsReportedWithItsReason(t *testing
 		}
 	}
 	const (
-		fixNotInstalled = "Install the App on the repository with the permission Pull requests: write."
-		fixPermission   = "Give the App's installation the permission Pull requests: write on the repository."
+		fixNotInstalled = "Install the App on the repository with the permissions Pull requests: write and Contents: read."
+		fixPermission   = "Give the App's installation Pull requests: write and Contents: read on the repository."
 		fixRefused      = "Change the pull request or the run as GitHub's answer says, then submit again."
 	)
 	for _, tc := range []struct {
@@ -1422,16 +1422,16 @@ func TestTheDeclarationListsTheKindsAndTheNouns(t *testing.T) {
 
 // TestEachRepositoryIsMintedAToken pins that two entries of a version for two
 // repositories mint one token for each repository, with that repository's name and
-// pull_requests: write, so the token of one is never used for the other; a later entry
-// for the same repository mints no new one.
+// pull_requests: write and contents: read, so the token of one is never used for the
+// other; a later entry for the same repository mints no new one.
 func TestEachRepositoryIsMintedAToken(t *testing.T) {
 	w := newChangeWired(t)
 	w.apiary.add(changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft)), changeOf(testChangeID, testTitle, "Text.", targetOf("acme/gadgets", 1, openDraft)))
 	w.stepOK(t)
 	mints := w.pullMints()
 	want := []string{
-		`{"permissions":{"pull_requests":"write"},"repositories":["widgets"]}`,
-		`{"permissions":{"pull_requests":"write"},"repositories":["gadgets"]}`,
+		`{"permissions":{"contents":"read","pull_requests":"write"},"repositories":["widgets"]}`,
+		`{"permissions":{"contents":"read","pull_requests":"write"},"repositories":["gadgets"]}`,
 	}
 	if !slices.Equal(mints, want) {
 		t.Errorf("mints %v, want %v", mints, want)

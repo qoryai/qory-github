@@ -15,15 +15,16 @@ import (
 )
 
 // pullPermissions are the permissions of the token that opens and updates a draft pull
-// request: the pull requests of one repository, and nothing else.
-var pullPermissions = map[string]string{"pull_requests": "write"}
+// request in one repository: its pull requests, and reading its contents, without which
+// GitHub cannot read the head and base branches and refuses the pull request.
+var pullPermissions = map[string]string{"pull_requests": "write", "contents": "read"}
 
 // pullToken is an installation token for installation, limited to the repository repo,
 // by name, with the permissions in [pullPermissions]. It is kept until shortly before it
 // expires, as [Adapter.token] keeps its tokens, and dropped with the installation's
 // others, see [Adapter.forgetTokens].
 func (a *Adapter) pullToken(ctx context.Context, installation int64, repo github.Repository) (string, error) {
-	key := strconv.FormatInt(installation, 10) + " " + strings.ToLower(repo.String()) + " pull_requests:write"
+	key := strconv.FormatInt(installation, 10) + " " + strings.ToLower(repo.String()) + " pull_requests:write contents:read"
 	a.mu.Lock()
 	t, ok := a.tokens[key]
 	gen := a.generation(&a.gens, installation)
@@ -168,7 +169,7 @@ func (a *Adapter) repositoryOf(ctx context.Context, id int64, ch contracts.Chang
 // it, see [github.Client.SubmitDraft]. The reply has the address of the base commit and
 // of each commit in its data, made with no request, and the address and the action of the
 // pull request, which the adapter opens or updates, with an installation token for that
-// repository with pull_requests: write alone, from the installation that
+// repository with pull_requests: write and contents: read, from the installation that
 // RepositoryInstallation finds by the repository's current path. The entry's handed_over
 // decides whether the pull request is a draft: false asks for a draft, and true for a
 // pull request ready for review. An update moves the pull request to that state too.
