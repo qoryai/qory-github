@@ -391,8 +391,8 @@ kind in `roles.source.change_kinds`, and its words, `pull request` and `pull req
 `roles.source.change_nouns`. It calls GitHub's REST API, and GitHub's GraphQL API to mark
 a draft ready for review or turn a pull request into a draft, with an installation token
 of the App for that one repository, which has `pull_requests: write` and
-`contents: write` and no other permission. GitHub refuses the change between draft and
-ready without `contents: write`. The App needs the permissions Pull requests: read and
+`contents: write` and no other permission. Without `contents: write`, GitHub refuses to
+mark a draft ready for review. The App needs the permissions Pull requests: read and
 write, and Contents: read and write, on its installation; an App that `qory-github setup`
 creates has them. The run and its machine hold no token for this.
 

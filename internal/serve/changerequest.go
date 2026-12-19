@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,17 +18,31 @@ import (
 
 // pullPermissions are the permissions of the token that opens and updates a draft pull
 // request in one repository: its pull requests, and its contents. GitHub refuses to open
-// the pull request without contents read ("not all refs are readable"), and refuses
-// GraphQL's markPullRequestReadyForReview and convertPullRequestToDraft with FORBIDDEN
-// without contents write. GitHub's docs name no permission for these two mutations.
+// the pull request without contents read ("not all refs are readable"), and answers
+// GraphQL's markPullRequestReadyForReview with FORBIDDEN without contents write. GitHub's
+// docs list no permission for it or for convertPullRequestToDraft; outside reports say
+// both need contents write.
 var pullPermissions = map[string]string{"pull_requests": "write", "contents": "write"}
+
+// pullKey is the key of a pull request token in [Adapter.tokens]: the installation, the
+// repository's name in lower case and [pullPermissions], each name:level, by name. A
+// change of the permissions changes the key, so a token minted with others is not
+// taken. A repository's name has a slash, so the key never equals one of
+// [Adapter.token], which has the repository's id.
+func pullKey(installation int64, repo github.Repository) string {
+	key := strconv.FormatInt(installation, 10) + " " + strings.ToLower(repo.String())
+	for _, name := range slices.Sorted(maps.Keys(pullPermissions)) {
+		key += " " + name + ":" + pullPermissions[name]
+	}
+	return key
+}
 
 // pullToken is an installation token for installation, limited to the repository repo,
 // by name, with the permissions in [pullPermissions]. It is kept until shortly before it
 // expires, as [Adapter.token] keeps its tokens, and dropped with the installation's
 // others, see [Adapter.forgetTokens].
 func (a *Adapter) pullToken(ctx context.Context, installation int64, repo github.Repository) (string, error) {
-	key := strconv.FormatInt(installation, 10) + " " + strings.ToLower(repo.String()) + " pull_requests:write contents:write"
+	key := pullKey(installation, repo)
 	a.mu.Lock()
 	t, ok := a.tokens[key]
 	gen := a.generation(&a.gens, installation)

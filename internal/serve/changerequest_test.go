@@ -1420,6 +1420,16 @@ func TestTheDeclarationListsTheKindsAndTheNouns(t *testing.T) {
 	}
 }
 
+// TestThePullKeyNamesThePermissionsMinted pins that the key of a pull request token is
+// built from [pullPermissions], by name, so a change of the permissions changes the key,
+// and has the repository's name, with its slash, so it never equals a key of
+// [Adapter.token].
+func TestThePullKeyNamesThePermissionsMinted(t *testing.T) {
+	if got, want := pullKey(42, github.Repository{Owner: "Acme", Name: "Widgets"}), "42 acme/widgets contents:write pull_requests:write"; got != want {
+		t.Errorf("the key is %q, want %q", got, want)
+	}
+}
+
 // TestEachRepositoryIsMintedAToken pins that two entries of a version for two
 // repositories mint one token for each repository, with that repository's name and
 // pull_requests: write and contents: write, so the token of one is never used for the
