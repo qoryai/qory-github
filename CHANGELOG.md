@@ -396,11 +396,6 @@ change what the program does, and notes it under Upgrading.
   `data.draft` that was not `true` or `false`, and never changed whether an existing
   pull request was a draft.
 
-### Fixed
-
-- The token that opens and updates a pull request now also reads the repository's
-  contents, which GitHub needs to open the pull request.
-
 ### Upgrading
 
 - You can deploy this `qory-github-server` before a Qory Apiary that takes
