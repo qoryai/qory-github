@@ -64,8 +64,8 @@ func widgetsPull(state, action string) gotDraft {
 
 // TestAnEntryHandedOverIsMarkedReadyForReview: an entry with handed_over false opens a
 // draft, and the same entry written again with true marks it ready for review by GraphQL,
-// with no update of the title or the text; the reply has the action updated and the state
-// open.
+// with no update of the title or the text, with a token that has contents: write, without
+// which GitHub refuses the mutation; the reply has the action updated and the state open.
 func TestAnEntryHandedOverIsMarkedReadyForReview(t *testing.T) {
 	w := newChangeWired(t)
 	first := changeOf(testChangeID, testTitle, "Text.", targetOf("acme/widgets", 1, openDraft))
@@ -79,6 +79,11 @@ func TestAnEntryHandedOverIsMarkedReadyForReview(t *testing.T) {
 	}
 	if moves := w.gh.pullMoves(); !slices.Equal(moves, []string{"ready 1"}) {
 		t.Errorf("the moves are %v", moves)
+	}
+	if mints := w.pullMints(); len(mints) == 0 || slices.ContainsFunc(mints, func(m string) bool {
+		return m != `{"permissions":{"contents":"write","pull_requests":"write"},"repositories":["widgets"]}`
+	}) {
+		t.Errorf("mints %v", mints)
 	}
 	if c := pullCallsOf(w, calls); slices.ContainsFunc(c, func(s string) bool { return strings.HasPrefix(s, "PATCH") || strings.HasPrefix(s, "POST") }) {
 		t.Errorf("the calls are %v", c)
