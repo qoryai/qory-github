@@ -57,7 +57,7 @@ change what the program does, and notes it under Upgrading.
 - `qory-github-server serve` opens or updates the pull request for each `change_request`
   entry of the kind `pull-request` in Qory Apiary's change feed, in Go, over GitHub's REST
   API, with an installation token of the App for that one repository with
-  `pull_requests: write` and `contents: read` and no other permission. An entry has one
+  `pull_requests: write` and `contents: write` and no other permission. An entry has one
   target, so a change request for two repositories is two entries. The adapter finds the
   repository by the target's `collection`, the repository's id, so a renamed repository
   still gets its pull request; the address of the target is checked for the host and for
@@ -102,7 +102,7 @@ change what the program does, and notes it under Upgrading.
   installation reaches it. A 301 or 308 on the lookup of the installation or on a pull
   request call is `target_gone` too, with the fix to link the repository by its
   new name; a 302, 307, 404 or 403 on the lookup stays `not_permitted`. The App needs the
-  permissions Pull requests: read and write, and Contents: read. The title in the reply
+  permissions Pull requests: read and write, and Contents: read and write. The title in the reply
   has none of the characters that the title rule stops.
 - The description of the adapter lists the change kind `pull-request` in
   `roles.source.change_kinds`.
