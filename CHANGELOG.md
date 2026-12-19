@@ -102,8 +102,8 @@ change what the program does, and notes it under Upgrading.
   installation reaches it. A 301 or 308 on the lookup of the installation or on a pull
   request call is `target_gone` too, with the fix to link the repository by its
   new name; a 302, 307, 404 or 403 on the lookup stays `not_permitted`. The App needs the
-  permissions Pull requests: read and write, and Contents: read and write. The title in the reply
-  has none of the characters that the title rule stops.
+  permissions Pull requests: read and write, and Contents: read and write. The title in
+  the reply has none of the characters that the title rule stops.
 - The description of the adapter lists the change kind `pull-request` in
   `roles.source.change_kinds`.
 - The description of the adapter has `change_nouns` in `roles.source`: `pull request`
