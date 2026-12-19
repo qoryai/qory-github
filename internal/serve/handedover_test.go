@@ -338,7 +338,7 @@ func TestAPersonsPullRequestIsNeverMovedByHandedOver(t *testing.T) {
 			if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) || len(w.apiary.replies()) != 0 {
 				t.Errorf("handed_over %v, number %d: reports %v, replies %d", handedOver, draft.Number, r, len(w.apiary.replies()))
 			}
-			if d := detailOf(w, 0); d != "Another pull request is open on branch "+testBranch+". Close it, then submit again." {
+			if d := detailOf(w, 0); d != "Another pull request is open on branch "+testBranch+". Close it, then run the stage again." {
 				t.Errorf("handed_over %v, number %d: the detail is %q", handedOver, draft.Number, d)
 			}
 			if moves := w.gh.pullMoves(); len(moves) != 0 {

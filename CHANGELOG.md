@@ -57,15 +57,15 @@ change what the program does, and notes it under Upgrading.
 - `qory-github-server serve` opens or updates the pull request for each `change_request`
   entry of the kind `pull-request` in Qory Apiary's change feed, in Go, over GitHub's REST
   API, with an installation token of the App for that one repository with
-  `pull_requests: write` and no other permission. An entry has one target, so a change
-  request for two repositories is two entries. The adapter finds the repository by the
-  target's `collection`, the repository's id, so a renamed repository still gets its pull
-  request; the address of the target is checked for the host and for the shape
-  `owner/name` and is not what finds the repository. For each entry it sends Qory Apiary
-  one reply with the address of the base commit and of each commit in `data`, the pull
-  request's `address` (its `url`, and its number as `ref`, such as `#31`), the action
-  `created`, `updated` or `kept`, and in `data` the pull request's number, title and
-  state. It updates the pull request at the entry's `previous.address` when the `ref`
+  `pull_requests: write` and `contents: read` and no other permission. An entry has one
+  target, so a change request for two repositories is two entries. The adapter finds the
+  repository by the target's `collection`, the repository's id, so a renamed repository
+  still gets its pull request; the address of the target is checked for the host and for
+  the shape `owner/name` and is not what finds the repository. For each entry it sends
+  Qory Apiary one reply with the address of the base commit and of each commit in `data`,
+  the pull request's `address` (its `url`, and its number as `ref`, such as `#31`), the
+  action `created`, `updated` or `kept`, and in `data` the pull request's number, title
+  and state. It updates the pull request at the entry's `previous.address` when the `ref`
   there has the form `#31`, "#" then the number of a pull request from the entry's
   branch, and only in that form; otherwise it finds the pull request by its head branch
   and repository, and never by its base branch. Found by the branch, only an
@@ -102,8 +102,8 @@ change what the program does, and notes it under Upgrading.
   installation reaches it. A 301 or 308 on the lookup of the installation or on a pull
   request call is `target_gone` too, with the fix to link the repository by its
   new name; a 302, 307, 404 or 403 on the lookup stays `not_permitted`. The App needs the
-  permission Pull requests: read and write. The title in the reply has none of the
-  characters that the title rule stops.
+  permissions Pull requests: read and write, and Contents: read. The title in the reply
+  has none of the characters that the title rule stops.
 - The description of the adapter lists the change kind `pull-request` in
   `roles.source.change_kinds`.
 - The description of the adapter has `change_nouns` in `roles.source`: `pull request`
@@ -202,7 +202,7 @@ change what the program does, and notes it under Upgrading.
   person's pull request from the entry's branch is never read as the entry's and never
   written to. When one is open into the entry's base branch, GitHub refuses the new pull
   request, and the entry is `refused` with the detail "Another pull request is open on
-  branch qory/x. Close it, then submit again." Before, the adapter updated it.
+  branch qory/x. Close it, then run the stage again." Before, the adapter updated it.
 - The reply's `address.ref` is the pull request's number as GitHub shows it, such as
   `#31`. Before, it was the bare number, such as `31`. The adapter reads
   `previous.address.ref` only in that form; any other `ref` finds the pull request by its
