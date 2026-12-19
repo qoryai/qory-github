@@ -268,9 +268,9 @@ func editPull(w *wired, repo string, n int, edit func(p *ghPullRec)) {
 // change_request entry of the kind pull-request that asks for a draft: one draft pull
 // request is opened with the marked body, from the branch into the base branch, with a
 // token that has pull_requests: write and contents: read alone; the reply, which passes
-// the contract's schema, echoes the entry's target, has the pull request's address, its number as the
-// ref and the action created, and in its data the draft's number, title and state draft
-// and the address of the base and of each of four commits; the cursor moves.
+// the contract's schema, echoes the entry's target, has the pull request's address, its
+// number as the ref and the action created, and in its data the draft's number, title and
+// state draft and the address of the base and of each of four commits; the cursor moves.
 func TestAChangeRequestOfTheKindPullRequestOpensOneDraftAndRepliesWithItsAddress(t *testing.T) {
 	w := newChangeWired(t)
 	entry := changeOf(testChangeID, testTitle, "What changed.", targetOf("acme/widgets", 4, openDraft))

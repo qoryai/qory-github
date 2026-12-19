@@ -237,7 +237,7 @@ const (
 	FixReplyRefused = "The pull request exists: check that Qory Apiary is reachable and takes the reply."
 	FixSuspended    = "Unsuspend the App's installation on GitHub."
 	FixAppForbidden = "Check on GitHub that the App is not suspended or blocked, then run the stage again."
-	FixUnreachable  = "Check that GitHub is reachable, then run the stage again, or open the pull request by hand."
+	FixUnreachable  = "Check that GitHub is reachable, then run the stage again."
 	// FixMoved is the fix line for a repository for which GitHub returns 301 or 308.
 	FixMoved = "Link the repository by its new name: GitHub moved it."
 	// FixGone is the fix line for a repository that GitHub returns as deleted, or out of
