@@ -703,7 +703,7 @@ func TestAPullRequestThatExistsAlreadyIsTriedAgainUnlessItIsAnothers(t *testing.
 	dana := pullOn("dana", "User")
 	c = Client{API: existsServer(t, []string{`[` + dana + `]`, `[` + dana + `]`}, []int{422}, dana, &patched).URL}
 	_, err := c.SubmitDraft(ctx, nil, "tok", d)
-	const want = "Another pull request is open on branch qory/wi_1. Close it, then submit again."
+	const want = "Another pull request is open on branch qory/wi_1. Close it, then run the stage again."
 	if !errors.As(err, &refused) || refused.Reason != ReasonRefused || refused.Detail() != want || patched != 0 {
 		t.Errorf("a person's: %#v, %d updates", err, patched)
 	}

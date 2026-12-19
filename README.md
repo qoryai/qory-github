@@ -447,11 +447,11 @@ For each entry, the adapter:
   only closed or merged pull requests gets a new pull request, with the action `created`.
   If GitHub refuses the new pull request because the branch has no commits that the base
   lacks (422), the entry gets a failure report with the reason `refused` and the fix "Push
-  a commit that the base branch lacks, then submit again." If GitHub refuses it because
-  another pull request from the branch into the base branch is open (422), such as a
-  person's, the entry gets the reason `refused` and the detail "Another pull request is
-  open on branch qory/x. Close it, then submit again." The pull request of an App
-  renamed since serve started is updated, not refused.
+  a commit that the base branch lacks, then run the stage again." If GitHub refuses it
+  because another pull request from the branch into the base branch is open (422), such
+  as a person's, the entry gets the reason `refused` and the detail "Another pull request
+  is open on branch qory/x. Close it, then run the stage again." The pull request of an
+  App renamed since serve started is updated, not refused.
 - Opens a pull request from the branch into the entry's `base_branch` when it finds
   none, as a draft when `handed_over` is `false`, and ready for review when it is
   `true`. If GitHub refuses the draft because the repository cannot have draft pull

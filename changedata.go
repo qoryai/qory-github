@@ -16,7 +16,7 @@ import (
 // FixChangeData is the fix line for a change request whose data breaks a rule of the
 // pull-request kind. The contract lists no member of data, so [ParsePullRequestData]
 // checks each member it reads.
-const FixChangeData = "Fix the data of the pull-request artifact type in the process, then submit again."
+const FixChangeData = "Fix the data of the pull-request artifact type in the process, then run the stage again."
 
 // FixUndefinedData is the fix line for a change request whose must_understand lists a
 // pointer below data that [UndefinedDataPointer] returns.

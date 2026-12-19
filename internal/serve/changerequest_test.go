@@ -800,7 +800,7 @@ func TestWithNoAddressANewPullRequestThatGitHubRefusesForNoCommitsIsReported(t *
 	if r := w.apiary.changeReports(); len(r) != 1 || r[0] != "acme/widgets refused" || len(w.apiary.replies()) != 0 {
 		t.Fatalf("reports %v, replies %+v", r, w.apiary.replies())
 	}
-	if d := detailOf(w, 0); !strings.HasPrefix(d, "Push a commit that the base branch lacks, then submit again.") || !strings.Contains(d, "No commits between main and "+testBranch) {
+	if d := detailOf(w, 0); !strings.HasPrefix(d, "Push a commit that the base branch lacks, then run the stage again.") || !strings.Contains(d, "No commits between main and "+testBranch) {
 		t.Errorf("the detail is %q", d)
 	}
 }
@@ -893,7 +893,7 @@ func TestAPersonsPullRequestOnTheBranchIsNeverTheDraft(t *testing.T) {
 		if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) || len(w.apiary.replies()) != 0 {
 			t.Errorf("number %d: reports %v, replies %d", draft.Number, r, len(w.apiary.replies()))
 		}
-		if d := detailOf(w, 0); d != "Another pull request is open on branch "+testBranch+". Close it, then submit again." {
+		if d := detailOf(w, 0); d != "Another pull request is open on branch "+testBranch+". Close it, then run the stage again." {
 			t.Errorf("number %d: the detail is %q", draft.Number, d)
 		}
 		pulls := w.gh.pullRequests("acme/widgets")
@@ -965,7 +965,7 @@ func TestAChangeRequestThatCannotBePutOnGitHubIsReportedWithItsReason(t *testing
 	const (
 		fixNotInstalled = "Install the App on the repository with the permissions Pull requests: write and Contents: read."
 		fixPermission   = "Give the App's installation Pull requests: write and Contents: read on the repository."
-		fixRefused      = "Change the pull request or the run as GitHub's answer says, then submit again."
+		fixRefused      = "Change the pull request as GitHub's answer says, then run the stage again."
 	)
 	for _, tc := range []struct {
 		name        string
@@ -979,7 +979,7 @@ func TestAChangeRequestThatCannotBePutOnGitHubIsReportedWithItsReason(t *testing
 		{"the list is 403", "Text.", forbidden("GET", "/repos/acme/widgets/pulls", 403, `{"message":"Resource not accessible by integration"}`), "not_permitted", fixPermission, "GitHub returned 403: Resource not accessible by integration", false},
 		{"the list is 404", "Text.", forbidden("GET", "/repos/acme/widgets/pulls", 404, `{"message":"Not Found"}`), "not_permitted", fixNotInstalled, "GitHub returned 404: Not Found", false},
 		{"no installation", "Text.", func(f *fakeGitHub) { f.noInstallation = map[string]bool{"acme/widgets": true} }, "not_permitted", fixNotInstalled, "", false},
-		{"the installation lookup is 403", "Text.", forbidden("GET", "/repos/acme/widgets/installation", 403, `{"message":"Forbidden"}`), "not_permitted", "Check on GitHub that the App is not suspended or blocked, then submit again.", "GitHub returned 403: Forbidden", false},
+		{"the installation lookup is 403", "Text.", forbidden("GET", "/repos/acme/widgets/installation", 403, `{"message":"Forbidden"}`), "not_permitted", "Check on GitHub that the App is not suspended or blocked, then run the stage again.", "GitHub returned 403: Forbidden", false},
 		{"the installation lookup is 301", "Text.", forbidden("GET", "/repos/acme/widgets/installation", 301, `{"message":"Moved Permanently"}`), "target_gone", github.FixMoved, "GitHub returned 301: Moved Permanently", false},
 		{"the installation lookup is 308", "Text.", forbidden("GET", "/repos/acme/widgets/installation", 308, `{"message":"Permanent Redirect"}`), "target_gone", github.FixMoved, "GitHub returned 308: Permanent Redirect", false},
 		{"the installation lookup is 404", "Text.", forbidden("GET", "/repos/acme/widgets/installation", 404, `{"message":"Not Found"}`), "not_permitted", fixNotInstalled, "", false},
@@ -988,15 +988,15 @@ func TestAChangeRequestThatCannotBePutOnGitHubIsReportedWithItsReason(t *testing
 		{"a suspended installation", "Text.", func(f *fakeGitHub) { f.installSuspended = true }, "not_permitted", "Unsuspend the App's installation on GitHub.", "", false},
 		{"the create is 403", "Text.", forbidden("POST", "/repos/acme/widgets/pulls", 403, `{"message":"Resource not accessible by integration"}`), "not_permitted", fixPermission, "GitHub returned 403: Resource not accessible by integration", false},
 		{"the repository moved", "Text.", forbidden("GET", "/repos/acme/widgets/pulls", 301, `{"message":"Moved Permanently"}`), "target_gone", "Link the repository by its new name: GitHub moved it.", "GitHub returned 301: Moved Permanently", false},
-		{"the head branch is gone", "Text.", func(f *fakeGitHub) { f.goneBranches = map[string]bool{testBranch: true} }, "refused", "Push the run's branch to the repository again, then submit again.", "GitHub returned 422: Validation Failed; PullRequest head invalid", false},
-		{"GitHub's message for an invalid head", "Text.", forbidden("POST", "/repos/acme/widgets/pulls", 422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"invalid","message":"head\ninvalid"}]}`), "refused", "Push the run's branch to the repository again, then submit again.", "GitHub returned 422: Validation Failed; PullRequest invalid head invalid", false},
-		{"the base branch is gone", "Text.", func(f *fakeGitHub) { f.goneBranches = map[string]bool{"main": true} }, "refused", "Create the base branch on GitHub, or choose another base branch, then submit again.", "GitHub returned 422: Validation Failed; PullRequest base invalid", false},
+		{"the head branch is gone", "Text.", func(f *fakeGitHub) { f.goneBranches = map[string]bool{testBranch: true} }, "refused", "Push the run's branch to the repository again, then run the stage again.", "GitHub returned 422: Validation Failed; PullRequest head invalid", false},
+		{"GitHub's message for an invalid head", "Text.", forbidden("POST", "/repos/acme/widgets/pulls", 422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"invalid","message":"head\ninvalid"}]}`), "refused", "Push the run's branch to the repository again, then run the stage again.", "GitHub returned 422: Validation Failed; PullRequest invalid head invalid", false},
+		{"the base branch is gone", "Text.", func(f *fakeGitHub) { f.goneBranches = map[string]bool{"main": true} }, "refused", "Create the base branch on GitHub, or choose another base branch, then run the stage again.", "GitHub returned 422: Validation Failed; PullRequest base invalid", false},
 		{"a description over 20000 characters", long, nil, "too_long", "Shorten the description of the run to 20000 characters or fewer.", "", true},
 		{"GitHub's 422 for a body too long", "Text.", forbidden("POST", "/repos/acme/widgets/pulls", 422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","field":"body","code":"custom","message":"body is too long (maximum is 65536 characters)"}]}`), "too_long", "Shorten the description of the pull request on GitHub outside the Qory block.", "GitHub returned 422: Validation Failed; PullRequest body custom body is too long (maximum is 65536 characters)", false},
 		{"GitHub's 422 for a title too long", "Text.", forbidden("POST", "/repos/acme/widgets/pulls", 422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","field":"title","code":"custom","message":"title is too long (maximum is 256 characters)"}]}`), "too_long", "Shorten the title of the pull request on GitHub to 256 characters or fewer.", "GitHub returned 422: Validation Failed; PullRequest title custom title is too long (maximum is 256 characters)", false},
 		{"400", "Text.", forbidden("POST", "/repos/acme/widgets/pulls", 400, `{"message":"Problems parsing JSON"}`), "refused", fixRefused, "GitHub returned 400: Problems parsing JSON", false},
 		{"another 422", "Text.", forbidden("POST", "/repos/acme/widgets/pulls", 422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"Something else is wrong"}]}`), "refused", fixRefused, "GitHub returned 422: Validation Failed; PullRequest custom Something else is wrong", false},
-		{"GitHub's 422 for no commits between", "Text.", forbidden("POST", "/repos/acme/widgets/pulls", 422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"No commits between main and `+testBranch+`"}]}`), "refused", "Push a commit that the base branch lacks, then submit again.", "GitHub returned 422: Validation Failed; PullRequest custom No commits between main and " + testBranch, false},
+		{"GitHub's 422 for no commits between", "Text.", forbidden("POST", "/repos/acme/widgets/pulls", 422, `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"No commits between main and `+testBranch+`"}]}`), "refused", "Push a commit that the base branch lacks, then run the stage again.", "GitHub returned 422: Validation Failed; PullRequest custom No commits between main and " + testBranch, false},
 		{"a 422 on the list", "Text.", forbidden("GET", "/repos/acme/widgets/pulls", 422, `{"message":"Validation Failed"}`), "refused", fixRefused, "GitHub returned 422: Validation Failed", false},
 		{"409", "Text.", forbidden("POST", "/repos/acme/widgets/pulls", 409, `{"message":"Conflict"}`), "refused", fixRefused, "GitHub returned 409: Conflict", false},
 		{"451", "Text.", forbidden("GET", "/repos/acme/widgets/pulls", 451, `{"message":"Unavailable For Legal Reasons"}`), "refused", fixRefused, "GitHub returned 451: Unavailable For Legal Reasons", false},
@@ -1093,7 +1093,7 @@ func TestTheDetailOfAForgeRefusalIsOneCleanLine(t *testing.T) {
 		t.Fatalf("%d reports", len(sent))
 	}
 	detail, _ := sent[0].body["detail"].(string)
-	if n := utf8.RuneCountInString(detail); n < 900 || n > 1000 || !strings.HasPrefix(detail, "Change the pull request or the run as GitHub's answer says, then submit again. GitHub returned 400: Line one line two bell separator flipped [removed] and Authorization: [removed] and [removed] ") || github.OneLine(detail, 1000) != detail {
+	if n := utf8.RuneCountInString(detail); n < 900 || n > 1000 || !strings.HasPrefix(detail, "Change the pull request as GitHub's answer says, then run the stage again. GitHub returned 400: Line one line two bell separator flipped [removed] and Authorization: [removed] and [removed] ") || github.OneLine(detail, 1000) != detail {
 		t.Errorf("the detail has %d characters: %q", n, detail)
 	}
 	for _, secret := range []string{installationToken, "abc.def-123", "secret@", "header-value-9f3a", "cookie-value-77", "ABCD:1234", ghToken} {
@@ -1856,7 +1856,7 @@ func TestATextWithAMarkerLineIsReportedRefusedBeforeAnyRequest(t *testing.T) {
 	if r := w.apiary.changeReports(); !slices.Equal(r, []string{"acme/widgets refused"}) || !cursorIs(w, "c_1") {
 		t.Fatalf("reports %v", r)
 	}
-	if d := detailOf(w, 0); !strings.HasPrefix(d, "Remove the lines that mark a qory block (qory:start and qory:end) from the text") {
+	if d := detailOf(w, 0); !strings.HasPrefix(d, "Remove the lines that mark a qory block (qory:start and qory:end), then run the stage again.") {
 		t.Errorf("the detail is %q", d)
 	}
 	if calls := w.gh.pullCalls(); len(calls) != 0 || len(w.gh.pullRequests("acme/widgets")) != 0 {

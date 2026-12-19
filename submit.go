@@ -231,38 +231,38 @@ type SubmitRefused struct {
 const (
 	FixNotInstalled = "Install the App on the repository with the permissions Pull requests: write and Contents: read."
 	FixPermission   = "Give the App's installation Pull requests: write and Contents: read on the repository."
-	FixTokenRefused = "Check that the App's key and installation are valid on GitHub, then submit again."
+	FixTokenRefused = "Check that the App's key and installation are valid on GitHub, then run the stage again."
 	// FixReplyRefused is the fix line for a repository that is on GitHub, whose reply
 	// Qory Apiary did not take for the time the retries last.
 	FixReplyRefused = "The pull request exists: check that Qory Apiary is reachable and takes the reply."
 	FixSuspended    = "Unsuspend the App's installation on GitHub."
-	FixAppForbidden = "Check on GitHub that the App is not suspended or blocked, then submit again."
-	FixUnreachable  = "Check that GitHub is reachable, then submit again, or open the pull request by hand."
+	FixAppForbidden = "Check on GitHub that the App is not suspended or blocked, then run the stage again."
+	FixUnreachable  = "Check that GitHub is reachable, then run the stage again, or open the pull request by hand."
 	// FixMoved is the fix line for a repository for which GitHub returns 301 or 308.
 	FixMoved = "Link the repository by its new name: GitHub moved it."
 	// FixGone is the fix line for a repository that GitHub returns as deleted, or out of
 	// the App's reach.
-	FixGone = "Check that the repository exists and the App's installation reaches it, then submit again."
+	FixGone = "Check that the repository exists and the App's installation reaches it, then run the stage again."
 	// FixChangeKind is the fix line for a change request of a kind the adapter does not
 	// apply.
 	FixChangeKind     = "Use the kind pull-request, or connect an adapter that lists the kind of the change."
-	fixHeadGone       = "Push the run's branch to the repository again, then submit again."
-	fixBaseGone       = "Create the base branch on GitHub, or choose another base branch, then submit again."
+	fixHeadGone       = "Push the run's branch to the repository again, then run the stage again."
+	fixBaseGone       = "Create the base branch on GitHub, or choose another base branch, then run the stage again."
 	fixBranchGone     = "Push the run's branch again and check that the base branch exists on GitHub."
-	fixNoCommits      = "Push a commit that the base branch lacks, then submit again."
+	fixNoCommits      = "Push a commit that the base branch lacks, then run the stage again."
 	fixRunDescription = "Shorten the description of the run to 20000 characters or fewer."
 	fixRunTitle       = "Shorten the title of the run to 256 characters or fewer."
-	fixMarkerLine     = "Remove the lines that mark a qory block (qory:start and qory:end) from the text, then submit again."
-	fixTitleStopped   = "Remove control, line-break or invisible format characters from the title, then submit again."
-	fixTitleBlank     = "Give the title a character that is not a space, then submit again."
+	fixMarkerLine     = "Remove the lines that mark a qory block (qory:start and qory:end), then run the stage again."
+	fixTitleStopped   = "Remove control, line-break or invisible format characters from the title, then run the stage again."
+	fixTitleBlank     = "Give the title a character that is not a space, then run the stage again."
 	fixPullBody       = "Shorten the description of the pull request on GitHub outside the Qory block."
 	fixPullTitle      = "Shorten the title of the pull request on GitHub to 256 characters or fewer."
 	fixPullText       = "Shorten the title or the description of the pull request on GitHub."
 	fixUnreadable     = "Report to the maintainers of qory-github that GitHub's answer could not be read."
-	FixForgeRefused   = "Change the pull request or the run as GitHub's answer says, then submit again."
+	FixForgeRefused   = "Change the pull request as GitHub's answer says, then run the stage again."
 	// fixOtherPull is the fix line, with the branch, for a branch on which a pull request
 	// that the App did not open is open into the same base branch.
-	fixOtherPull = "Another pull request is open on branch %s. Close it, then submit again."
+	fixOtherPull = "Another pull request is open on branch %s. Close it, then run the stage again."
 )
 
 func (e *SubmitRefused) Error() string {
