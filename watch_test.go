@@ -20,12 +20,14 @@ var (
 	baseSHA = strings.Repeat("b", 40)
 )
 
-// watchReply is one answer of [fakeWatchAPI]: a status, zero for 200, a body, and the
-// path and query of the next page, which the Link header links to.
+// watchReply is one answer of [fakeWatchAPI]: a status, zero for 200, a body, the path
+// and query of the next page, which the Link header links to, and the address of a
+// redirect.
 type watchReply struct {
-	status int
-	body   string
-	next   string
+	status   int
+	body     string
+	next     string
+	location string
 }
 
 // fakeWatchAPI is GitHub's API for the reads of [Watch]: it answers each request by its
@@ -56,6 +58,9 @@ func (f *fakeWatchAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.next != "" {
 		w.Header().Set("Link", fmt.Sprintf(`<%s%s>; rel="next"`, f.url, a.next))
+	}
+	if a.location != "" {
+		w.Header().Set("Location", a.location)
 	}
 	if a.status != 0 {
 		w.WriteHeader(a.status)
