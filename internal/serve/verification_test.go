@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -8,11 +9,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/qoryai/integrations/contracts"
 	"github.com/qoryai/qory-github"
+	"github.com/qoryai/qory-github/internal/store"
 )
 
 // verificationMark is the first line of the comment with the verification.
@@ -299,6 +302,70 @@ func TestAHeadThatMovesWhileTheCommentIsPostedIsInIt(t *testing.T) {
 	ch.Verification = verified(sha(2), contracts.CriterionMet)
 	applyVerified(t, w, ch)
 	if got := w.commentsOn(); !slices.Equal(got, []string{verifiedComment(sha(2), contracts.CriterionMet, true)}) {
+		t.Errorf("the comments are %q", got)
+	}
+}
+
+// roundTrip is an [http.RoundTripper] as a function.
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestAWebhookDoesNotWriteAnOldOutcomeOverANewOne has a webhook load the verification of
+// sha(5) for the head sha(7), and holds the mint of its token, which comes before its
+// requests for the comment, while the feed applies the verification of sha(7). The webhook
+// goes on once the feed is done, or, as the feed waits for the pull request's turn, after
+// 300 ms. The comment has the verification of sha(7).
+func TestAWebhookDoesNotWriteAnOldOutcomeOverANewOne(t *testing.T) {
+	w := newWatchWired(t)
+	linkCollection(w.st, widgetsRef)
+	w.adapter.stopRechecks()
+	held, release := make(chan struct{}), make(chan struct{})
+	var armed atomic.Bool
+	w.adapter.GitHub.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/access_tokens") {
+			b, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			if strings.Contains(string(b), `"pull_requests":"write"`) && armed.CompareAndSwap(true, false) {
+				close(held)
+				<-release
+			}
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	w.fake(func(f *watchFake) { f.tips["main"] = sha(6) })
+	w.setPull(1, func(p *ghPullRec) { p.head, p.title, p.body = testBranch, testTitle, blockOf("Text.") })
+	applyVerified(t, w, verifiedEntry(verified(sha(5), contracts.CriterionNotMet)))
+
+	w.setPull(1, func(p *ghPullRec) { p.sha = sha(7) })
+	w.adapter.forgetTokens(42)
+	armed.Store(true)
+	b, _ := json.Marshal(pullEvent("synchronize", 1))
+	if rec := post(w.mux, "pull_request", guidOf(1), string(b), sign(string(b))); rec.Code != http.StatusAccepted {
+		t.Fatalf("status %d", rec.Code)
+	}
+	select {
+	case <-held:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the webhook minted no token for the comment")
+	}
+	w.apiary.add(verifiedEntry(verified(sha(7), contracts.CriterionMet)))
+	fed := make(chan error, 1)
+	go func() { fed <- w.feed.step(context.Background()) }()
+	var err error
+	select {
+	case err = <-fed:
+		close(release)
+	case <-time.After(300 * time.Millisecond):
+		close(release)
+		err = <-fed
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the webhook handled", func() bool { return state(w.st, guidOf(1)) == store.Done })
+	if got := w.commentsOn(); !slices.Equal(got, []string{verifiedComment(sha(7), contracts.CriterionMet, false)}) {
 		t.Errorf("the comments are %q", got)
 	}
 }
