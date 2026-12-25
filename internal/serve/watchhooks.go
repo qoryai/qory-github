@@ -181,7 +181,7 @@ func (a *Adapter) watchPullRead(ctx context.Context, t watchRepo, number int, re
 	if err != nil {
 		return a.watchFailed(t, err)
 	}
-	return a.applyRead(t, reads)
+	return a.applyRead(ctx, t, reads)
 }
 
 // firstToRetry is the error of a delivery whose two parts failed with seen and watch:
@@ -309,10 +309,11 @@ func readOthers(ctx context.Context, w github.Watch, rec *watched, reads watchRe
 }
 
 // applyRead applies what serve read about the repository t, see [outbox.applyWatch],
-// and reads again soon each open pull request whose mergeable GitHub had not computed,
-// see [Adapter.recheckSoon].
-func (a *Adapter) applyRead(t watchRepo, reads watchReads) error {
-	return a.applyReadOf(t, reads, 0)
+// reads again soon each open pull request whose mergeable GitHub had not computed, see
+// [Adapter.recheckSoon], and brings the comment with the verification of each pull request
+// read up to date, see [Adapter.keepVerification].
+func (a *Adapter) applyRead(ctx context.Context, t watchRepo, reads watchReads) error {
+	return a.applyReadOf(ctx, t, reads, 0)
 }
 
 // applyReadOf is [Adapter.applyRead] for the run of reads of the pull request own, 0 for
@@ -320,26 +321,30 @@ func (a *Adapter) applyRead(t watchRepo, reads watchReads) error {
 // not computed is read again soon, but for a person's pull request read by the
 // periodic check, which the next check reads again, so a first check of many pull
 // requests starts no run of reads for each.
-func (a *Adapter) applyReadOf(t watchRepo, reads watchReads, own int) error {
+func (a *Adapter) applyReadOf(ctx context.Context, t watchRepo, reads watchReads, own int) error {
 	if err := a.events.applyWatch(t.ref, reads); err != nil {
 		return err
 	}
-	var rec *watched
-	if reads.Sweep {
-		var err error
-		if rec, err = loadWatched(a.Store, collectionKey(t.ref)); err != nil {
-			return err
-		}
+	rec, err := loadWatched(a.Store, collectionKey(t.ref))
+	if err != nil {
+		return err
 	}
+	var failed error
 	for _, n := range sortedKeys(reads.Pulls) {
-		if rec != nil && (rec.Drafts[n] == nil || !rec.Drafts[n].byRun()) {
+		d := rec.Drafts[n]
+		if d != nil && d.verificationBehind() {
+			if _, err := a.keepVerification(ctx, t, n, nil); err != nil {
+				failed = firstToRetry(failed, a.verificationFailed(t, n, err))
+			}
+		}
+		if reads.Sweep && (d == nil || !d.byRun()) {
 			continue
 		}
 		if n != own && mergeableUnknown(reads.Pulls[n]) {
 			a.recheckSoon(t, n)
 		}
 	}
-	return nil
+	return failed
 }
 
 // mergeableUnknown is whether r read an open pull request whose mergeable GitHub had not
@@ -427,7 +432,7 @@ func (a *Adapter) startRecheck(t watchRepo, number int, now bool) {
 			}
 			reads, err := a.recheckPull(ctx, t, number)
 			if err == nil {
-				err = a.applyReadOf(t, reads, number)
+				err = a.applyReadOf(ctx, t, reads, number)
 			}
 			if ctx.Err() != nil {
 				return
@@ -533,7 +538,7 @@ func (a *Adapter) pushWatched(ctx context.Context, d Delivery) error {
 	if err := readOthers(ctx, w, rec, reads, branch, base.Tip, moved); err != nil {
 		return a.watchFailed(t, err)
 	}
-	return a.applyRead(t, reads)
+	return a.applyRead(ctx, t, reads)
 }
 
 // ghCommitEvent is what serve reads of a check_suite, a check_run or a status event:
@@ -715,7 +720,7 @@ func (a *Adapter) commitChecks(ctx context.Context, d Delivery) error {
 			return a.watchFailed(t, err)
 		}
 	}
-	return a.applyRead(t, reads)
+	return a.applyRead(ctx, t, reads)
 }
 
 // ghWatchComment is a comment or a review as a webhook's payload has it.
@@ -723,6 +728,7 @@ type ghWatchComment struct {
 	NodeID string `json:"node_id"`
 	User   *struct {
 		Login string `json:"login"`
+		Type  string `json:"type"`
 	} `json:"user"`
 	Body        *string `json:"body"`
 	HTMLURL     string  `json:"html_url"`
@@ -735,7 +741,7 @@ type ghWatchComment struct {
 func (c ghWatchComment) read(kind, at string) github.CommentRead {
 	r := github.CommentRead{Kind: kind, NodeID: c.NodeID, Author: "ghost", URL: c.HTMLURL}
 	if c.User != nil && c.User.Login != "" {
-		r.Author = c.User.Login
+		r.Author, r.Bot = c.User.Login, c.User.Type == "Bot"
 	}
 	if c.Body != nil {
 		r.Body = *c.Body

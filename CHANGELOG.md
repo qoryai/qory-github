@@ -9,6 +9,11 @@ change what the program does, and notes it under Upgrading.
 
 ### Added
 
+- `qory-github-server serve` keeps one comment with the outcome of the verification on the
+  pull request of a `change_request` entry that has `verification`. It edits the comment
+  when the outcome changes, says when newer commits have not been verified, and never
+  sends the comment to Qory Apiary. See
+  [Pull requests of a change request](README.md#pull-requests-of-a-change-request).
 - `qory-github-server serve` sends each repository's default branch as `default_ref` in
   the listing of repositories, and lists them again when the default branch changes.
   See [Repositories in Qory Apiary](README.md#repositories-in-qory-apiary).

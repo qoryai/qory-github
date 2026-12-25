@@ -462,15 +462,16 @@ For each entry, the adapter:
   never changes the base branch of an existing pull request, so a later entry with
   another `base_branch` edits the same pull request and leaves its base as the person
   set it.
-- Changes nothing in a pull request at `previous.address` that is closed or merged, and
-  reports its state (`closed` or `merged`) with the action `kept`.
+- Changes neither the title, the description nor the state of a pull request at
+  `previous.address` that is closed or merged, and reports its state (`closed` or
+  `merged`) with the action `kept`.
 - Changes an open or draft pull request only where something differs, and reports
   `updated`, or `kept` when nothing differs. It changes the title and the description
   first. Then it marks a draft ready for review when `handed_over` is `true`
   (`markPullRequestReadyForReview`), and turns a ready pull request into a draft when
   `handed_over` is `false` (`convertPullRequestToDraft`). Qory Apiary writes an entry again
-  when only `handed_over` changed, and the adapter updates the pull request at its
-  `previous.address` the same way. Where the repository cannot have draft pull requests,
+  when only `handed_over` or `verification` changed, and the adapter updates the pull
+  request at its `previous.address` the same way. Where the repository cannot have draft pull requests,
   the pull request stays ready, with no failure report. A GraphQL error of the type
   `FORBIDDEN` or `NOT_FOUND` gets a failure report with the reason `not_permitted`, and
   one of the type `UNPROCESSABLE` gets one with the reason `refused`. The adapter sends a
@@ -560,6 +561,34 @@ otherwise LF. When no start line is followed by an end line, as when a person re
 marker, the adapter adds a blank line and a new block at the end of the description and
 changes nothing else.
 
+When the entry has `verification`, the adapter keeps one comment with the outcome on the
+pull request, also on a closed or merged one:
+
+```markdown
+**Verified: 1 of 2 criteria met**
+Newer changes have not been verified.
+
+✓ The list has ten widgets · proof
+✗ The footer opens the right page · film
+
+**Look at this before you merge**
+Reminders are turned off.
+
+Checked on commit 6eaefe6 · Open in Qory
+```
+
+- `proof`, `film`, `picture` and `Open in Qory` are links to Qory Apiary.
+- The adapter finds the comment by its first line, `<!-- qory:verification -->`, which
+  GitHub does not show, and by its author, the App's bot. It edits the comment when the
+  outcome changes, and never posts a second one. An entry without `verification` leaves
+  the outcome as it is.
+- "Newer changes have not been verified." is there while the newest commit of the pull
+  request is not the one that was checked. The adapter adds or removes the line after
+  each push, or at the next periodic check when the webhook did not arrive.
+- The texts of the criteria and the sentences are shown as plain text: they mention no
+  one and make no link.
+- When only the comment changed, the action is `updated`.
+
 The adapter changes the title to the run's title only while the pull request's title
 equals `previous.title` of the entry. A title that a person edited
 stays. The description of the run is at most 20000 characters and the title at most 256;
@@ -580,8 +609,8 @@ header and no address with a password.
 |---|---|
 | `not_permitted` | GitHub returned 404 for a request about the pull request, or 302 or 307 to the lookup of the installation, or 403 for something other than a rate limit, or GraphQL returned an error of the type `FORBIDDEN` or `NOT_FOUND` to the change between draft and ready, or the App has no installation on the repository, or the installation is suspended, or GitHub returned 401 until the retries ended, also for the token of the installation. The fix is to give the App the permissions Pull requests and Contents: read and write, and access to the repository. |
 | `target_gone` | GitHub returned 404, 410, 301 or 308 for the read of the repository by its id, or 301 or 308 for the lookup of its installation or for a pull request call. The fix for the read by id is to check that the repository exists and the App's installation reaches it. The fix for the lookup or a pull request call is to link the repository by its new name. |
-| `too_long` | The run's title or description is over 256 or 20000 characters, or the description of the pull request would pass 65536 characters, or GitHub's 422 says a text is too long. The fix names the text to shorten. |
-| `refused` | The entry's `change_kind` is not `pull-request`, or its `must_understand` lists a pointer that the adapter does not define or is not a list of JSON Pointers, or its `handed_over` is missing or is not `true` or `false`, or GraphQL returned an error of the type `UNPROCESSABLE` to the change between draft and ready, or GitHub's answer has no `node_id` for the pull request or no `isDraft` after the change, or its `data` breaks a rule of the kind, or its `title` has a character that the title rule stops or no character that is not a space, U+200C or U+200D, or its `text` has a marker line, or GitHub's 422 says the head branch or the base branch does not exist (the fix is to push the branch again, or to create the base branch), or GitHub returned 400, or 422 for any other cause than a length limit (a 422 for a draft in a repository that cannot have draft pull requests is not refused: the adapter opens a ready pull request), or another 4xx status that a retry does not change, also from the lookup of the installation, or an answer that arrived but cannot be used (it is no JSON of the documented shape, or it is larger than the limit), or an error that is neither an answer nor a failure to reach GitHub, or a 422 that says a pull request exists when none is found, after the retries ended, or a 422 that says a pull request exists when another pull request from the branch into the base branch is open and none of the App's: the same request fails again. The `detail` has GitHub's status and message, or for a GraphQL error its type and message, except in two cases. For a `must_understand` that the adapter cannot meet and a `handed_over` that is missing or not `true` or `false`, the `detail` starts with the fix, has the pointer when there is one, and has no GitHub status or message. For another pull request that is open, the `detail` is the fix alone. |
+| `too_long` | The run's title or description is over 256 or 20000 characters, or the description of the pull request or the comment with the verification would pass 65536 characters, or GitHub's 422 says a text is too long. The fix names the text to shorten. |
+| `refused` | The entry's `change_kind` is not `pull-request`, or its `must_understand` lists a pointer that the adapter does not define or is not a list of JSON Pointers, or its `handed_over` is missing or is not `true` or `false`, or GraphQL returned an error of the type `UNPROCESSABLE` to the change between draft and ready, or GitHub's answer has no `node_id` for the pull request or no `isDraft` after the change, or its `data` breaks a rule of the kind, or its `title` has a character that the title rule stops or no character that is not a space, U+200C or U+200D, or its `text` has a marker line, or its `verification` breaks a rule of the contract, or GitHub's 422 says the head branch or the base branch does not exist (the fix is to push the branch again, or to create the base branch), or GitHub returned 400, or 422 for any other cause than a length limit (a 422 for a draft in a repository that cannot have draft pull requests is not refused: the adapter opens a ready pull request), or another 4xx status that a retry does not change, also from the lookup of the installation, or an answer that arrived but cannot be used (it is no JSON of the documented shape, or it is larger than the limit), or an error that is neither an answer nor a failure to reach GitHub, or a 422 that says a pull request exists when none is found, after the retries ended, or a 422 that says a pull request exists when another pull request from the branch into the base branch is open and none of the App's: the same request fails again. The `detail` has GitHub's status and message, or for a GraphQL error its type and message, except in two cases. For a `must_understand` that the adapter cannot meet and a `handed_over` that is missing or not `true` or `false`, the `detail` starts with the fix, has the pointer when there is one, and has no GitHub status or message. For another pull request that is open, the `detail` is the fix alone. |
 | `unreachable` | GitHub timed out, did not connect, closed the connection while its answer was read, was busy, rate limited or returned 5xx for a day, or GraphQL returned a rate limit, an error with no type or a type other than `FORBIDDEN`, `NOT_FOUND` and `UNPROCESSABLE` for a day. Each entry is reported by the last error of its tries. |
 
 ### Events about the pull requests of a change request
@@ -637,7 +666,8 @@ pull request, and starts no run.
   `change.accepted` or `change.closed`, for 30 days after the merge or the close at
   most. `change.handed_over` stays as it was when the pull request is merged or closed.
 - The adapter sends each comment in the pull request's conversation, each comment on a
-  line of its changes, and each review submitted on it, from people and bots alike. A
+  line of its changes, and each review submitted on it, from people and bots alike. It
+  does not send the comment that it keeps with the outcome of the verification. A
   review with no text is sent only when it approves or requests changes. The event has
   the comment's text, its author's GitHub login and a link to the comment. An edited or
   deleted comment sends nothing.

@@ -326,7 +326,7 @@ func TestDropsDropTheWatchRecord(t *testing.T) {
 		if err := ownState(st, testAdapterID, slog.New(slog.DiscardHandler)); err != nil || !watchedSha(st, widgetsRef, sha(5)) {
 			t.Fatalf("the same record drops the index: %v", err)
 		}
-		out := newOutbox(st, nil)
+		out := newOutbox(st, nil, func() string { return testSlug })
 		if err := out.queue(eventEntry{Repository: widgetsRef, Number: 1, Kind: "change.conflicted", Key: sha(5) + "/" + sha(6), State: "open", Summary: "A summary."}); err != nil {
 			t.Fatal(err)
 		}

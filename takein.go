@@ -262,8 +262,8 @@ func (c Client) takeIn(ctx context.Context, p *Pacer, tok, slug string, issue is
 	}
 	mark := marker(e.WorkItemID)
 	takeInFailed := func(a *apiReply, what string) error { return failed(a, what, issueGone) }
-	found, err := c.commented(ctx, p, tok, slug, issue, func(body string) bool { return strings.HasPrefix(body, mark) }, takeInFailed)
-	if err != nil || found {
+	found, err := c.botComment(ctx, p, tok, slug, issue, func(body string) bool { return strings.HasPrefix(body, mark) }, takeInFailed)
+	if err != nil || found != nil {
 		return err
 	}
 	const commenting = "commenting on the issue"
@@ -536,11 +536,11 @@ func (c Client) PostComment(ctx context.Context, p *Pacer, token TokenFunc, slug
 	if p == nil {
 		p = &Pacer{}
 	}
-	found, err := c.commented(ctx, p, tok, slug, issue, func(body string) bool { return markedID(body) == e.CommentID }, commentFailed)
+	found, err := c.botComment(ctx, p, tok, slug, issue, func(body string) bool { return markedID(body) == e.CommentID }, commentFailed)
 	if errors.Is(err, errTooManyComments) {
 		return &CommentRefused{Reason: ReasonUnreachable, Err: errTooManyComments}
 	}
-	if err != nil || found {
+	if err != nil || found != nil {
 		return err
 	}
 	const commenting = "posting the comment on the issue"
@@ -575,53 +575,52 @@ func commentFailed(a *apiReply, what string) error {
 	return err
 }
 
-// errTooManyComments is the error of [Client.commented] for an issue with more than
+// errTooManyComments is the error of [Client.botComment] for an issue with more than
 // maxMarkerPages pages of comments. A retry reads the same pages again.
 var errTooManyComments = errors.New("the issue has more than " + strconv.Itoa(maxMarkerPages) + " pages of comments to check for an earlier post")
 
-// commented is whether the App's bot, slug[bot] of type Bot, has a comment on the issue
-// whose body match returns true for. It reads the comments a page at a time,
+// postedComment is a comment on an issue or a pull request, as GitHub lists it.
+type postedComment struct {
+	ID   int64   `json:"id"`
+	Body string  `json:"body"`
+	User *ghUser `json:"user"`
+}
+
+// botComment is the first comment on the issue by the App's bot, slug[bot] of type Bot,
+// whose body match returns true for, or nil. It reads the comments a page at a time,
 // following the next page [nextPage] reads, on the API alone; a comment anyone else
 // wrote counts for nothing, so pasting the marker does not stop the comment. fail
 // returns the error for a page that GitHub returns with a status other than 200.
-func (c Client) commented(ctx context.Context, p *Pacer, tok, slug string, issue issueRef, match func(body string) bool, fail func(a *apiReply, what string) error) (bool, error) {
+func (c Client) botComment(ctx context.Context, p *Pacer, tok, slug string, issue issueRef, match func(body string) bool, fail func(a *apiReply, what string) error) (*postedComment, error) {
 	const reading = "reading the issue's comments"
-	bot := slug + "[bot]"
 	path := issue.path() + "/comments?per_page=100"
 	for range maxMarkerPages {
 		a, err := c.send(ctx, p, false, reading, http.MethodGet, path, tok, nil)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		if a.status != http.StatusOK {
-			return false, fail(a, reading)
+			return nil, fail(a, reading)
 		}
-		var comments []struct {
-			Body string `json:"body"`
-			User struct {
-				Login string `json:"login"`
-				Type  string `json:"type"`
-			} `json:"user"`
-		}
+		var comments []postedComment
 		if err := json.Unmarshal(a.body, &comments); err != nil {
-			return false, fmt.Errorf("%s: GitHub's answer: %w", reading, err)
+			return nil, fmt.Errorf("%s: GitHub's answer: %w", reading, err)
 		}
 		for _, cm := range comments {
-			// Logins are ASCII, so EqualFold folds ASCII's cases alone.
-			if cm.User.Type == "Bot" && strings.EqualFold(cm.User.Login, bot) && match(cm.Body) {
-				return true, nil
+			if appBot(cm.User, slug) && match(cm.Body) {
+				return &cm, nil
 			}
 		}
 		next, err := nextPage(a.header.Values("Link"), c.base())
 		if err != nil {
-			return false, fmt.Errorf("%s: %w", reading, err)
+			return nil, fmt.Errorf("%s: %w", reading, err)
 		}
 		if next == "" {
-			return false, nil
+			return nil, nil
 		}
 		path = next
 	}
-	return false, fmt.Errorf("%s: %w", reading, errTooManyComments)
+	return nil, fmt.Errorf("%s: %w", reading, errTooManyComments)
 }
 
 // undo removes the label from the issue. A 404, the label not on the issue, and a 410,

@@ -213,8 +213,8 @@ func (p *puller) sweepCollection(ctx context.Context, installation int64, ref st
 	if ok, err := collectionLinked(p.store, ref); err != nil || !ok {
 		return err
 	}
-	if err := a.applyRead(t, reads); err != nil {
-		return err
+	if err := a.applyRead(ctx, t, reads); err != nil {
+		failed("applying what the periodic check read", err)
 	}
 	return p.mergeableAgain(ctx, t, w, rec, reads, failed)
 }
@@ -261,5 +261,5 @@ func (p *puller) mergeableAgain(ctx context.Context, t watchRepo, w github.Watch
 	if ok, err := collectionLinked(p.store, t.ref); err != nil || !ok {
 		return err
 	}
-	return p.adapter.applyRead(t, again)
+	return p.adapter.applyRead(ctx, t, again)
 }
