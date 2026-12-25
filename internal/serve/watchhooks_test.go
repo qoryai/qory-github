@@ -109,7 +109,7 @@ func newWatchWired(t *testing.T) *wired {
 	if err := grantedLink(w.st, 42, testConnection, linkLive); err != nil {
 		t.Fatal(err)
 	}
-	w.adapter.events = newOutbox(w.st, nil)
+	w.adapter.events = newOutbox(w.st, nil, func() string { return testSlug })
 	w.adapter.rechecks.at = []time.Duration{20 * time.Millisecond, 40 * time.Millisecond, 60 * time.Millisecond}
 	w.adapter.rechecks.every = time.Hour
 	t.Cleanup(w.adapter.stopRechecks)
@@ -775,7 +775,7 @@ func TestARecheckThatBeganBeforeADeliverysReadIsNotApplied(t *testing.T) {
 			Bases: map[string]baseReads{"main": {Tip: sha(6), Checks: checksIn(github.ChecksNone)}},
 			At:    w.adapter.clock(),
 		}
-		if err := w.adapter.applyRead(repo, newer); err != nil {
+		if err := w.adapter.applyRead(context.Background(), repo, newer); err != nil {
 			t.Error(err)
 		}
 	}

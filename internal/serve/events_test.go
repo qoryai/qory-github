@@ -72,7 +72,7 @@ func newEventsEnv(t *testing.T, dir string) *eventsEnv {
 	e.client.Unlinked = func(ref string, _ uint64) { e.mu.Lock(); e.unlinked = append(e.unlinked, ref); e.mu.Unlock() }
 	e.client.Ended = func(c string) { e.mu.Lock(); e.ended = append(e.ended, c); e.mu.Unlock() }
 	e.client.ConnectionOf = func(string) string { return testConnection }
-	e.out = newOutbox(e.st, e.clock)
+	e.out = newOutbox(e.st, e.clock, func() string { return testSlug })
 	e.sender = e.newSender(e.out)
 	t.Cleanup(func() {
 		for _, text := range []string{eventSummary, commentText} {
@@ -508,10 +508,10 @@ func TestTheOutboxWaitsAcrossARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := newOutbox(first, nil).queue(conflicted("aaa/bbb", contracts.EventOpen)); err != nil {
+	if err := newOutbox(first, nil, func() string { return testSlug }).queue(conflicted("aaa/bbb", contracts.EventOpen)); err != nil {
 		t.Fatal(err)
 	}
-	if err := newOutbox(first, nil).queue(baseFailed("ccc")); err != nil {
+	if err := newOutbox(first, nil, func() string { return testSlug }).queue(baseFailed("ccc")); err != nil {
 		t.Fatal(err)
 	}
 	first.Close()
@@ -561,7 +561,7 @@ func TestServeSendsTheEventsThatWaitInTheOutbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := newOutbox(st, nil)
+	out := newOutbox(st, nil, func() string { return testSlug })
 	err = errors.Join(out.queue(baseFailed("ccc")), out.queue(commented()))
 	st.Close()
 	if err != nil {
@@ -576,7 +576,7 @@ func TestServeSendsTheEventsThatWaitInTheOutbox(t *testing.T) {
 		t.Errorf("%d events sent, want 1", n)
 	}
 	st = openStore(t, s.StateDir)
-	if got, _, err := newOutbox(st, nil).waiting(); err != nil || len(got) != 0 {
+	if got, _, err := newOutbox(st, nil, func() string { return testSlug }).waiting(); err != nil || len(got) != 0 {
 		t.Errorf("waiting %v, %v", got, err)
 	}
 }

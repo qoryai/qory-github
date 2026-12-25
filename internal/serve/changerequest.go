@@ -17,11 +17,11 @@ import (
 )
 
 // pullPermissions are the permissions of the token that opens and updates a draft pull
-// request in one repository: its pull requests, and its contents. GitHub refuses to open
-// the pull request without contents read ("not all refs are readable"), and answers
-// GraphQL's markPullRequestReadyForReview with FORBIDDEN without contents write. GitHub's
-// docs list no permission for it or for convertPullRequestToDraft; outside reports say
-// both need contents write.
+// request in one repository, and keeps the comment with the verification on it: its pull
+// requests, and its contents. GitHub refuses to open the pull request without contents
+// read ("not all refs are readable"), and answers GraphQL's markPullRequestReadyForReview
+// with FORBIDDEN without contents write. GitHub's docs list no permission for it or for
+// convertPullRequestToDraft; outside reports say both need contents write.
 var pullPermissions = map[string]string{"pull_requests": "write", "contents": "write"}
 
 // pullKey is the key of a pull request token in [Adapter.tokens]: the installation, the
@@ -190,18 +190,21 @@ func (a *Adapter) repositoryOf(ctx context.Context, id int64, ch contracts.Chang
 // repository with pull_requests: write and contents: write, from the installation that
 // RepositoryInstallation finds by the repository's current path. The entry's handed_over
 // decides whether the pull request is a draft: false asks for a draft, and true for a
-// pull request ready for review. An update moves the pull request to that state too.
+// pull request ready for review. An update moves the pull request to that state too. The
+// entry's verification then goes into one comment, see [Adapter.keepVerification]: an
+// entry for which only the comment changed has the action updated.
 //
 // The checks come in this order, each before any request: the kind, the must_understand
 // list, see [mustUnderstandRefusal], handed_over (handedOver is not nil when the entry's
 // handed_over is missing or is not true or false, see [changesPage]), the target, see
 // [Adapter.checkTarget], the data, see
-// [github.ParsePullRequestData], the title and the text. A change kind that the adapter
+// [github.ParsePullRequestData], the title, the text and the verification, see
+// [github.CheckVerification]. A change kind that the adapter
 // does not apply, a must_understand list that is no list or has a pointer that the
 // adapter does not define, a handed_over that is missing or is not true or false, data
 // that breaks a rule of the kind, a title that
-// [github.CheckTitle] stops, and a text that [github.CheckMarkers] stops, are a
-// [*github.SubmitRefused] with the reason refused. So is a draft that a retry cannot open
+// [github.CheckTitle] stops, a text that [github.CheckMarkers] stops, and a verification
+// that is refused, are a [*github.SubmitRefused] with the reason refused. So is a draft that a retry cannot open
 // or update, whose reason is the reason of the failure report, see [feed.changeRequest]:
 // also not_permitted when no installation reaches the repository, or the mint fails
 // permanently, [github.ErrMintRefused], or GitHub returns that the installation is
@@ -240,6 +243,11 @@ func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, u
 	}
 	if err := github.CheckMarkers(ch.Text); err != nil {
 		return contracts.ChangesSubmitted{}, within(err, where)
+	}
+	if ch.Verification != nil {
+		if err := github.CheckVerification(*ch.Verification); err != nil {
+			return contracts.ChangesSubmitted{}, within(err, where)
+		}
 	}
 	repo, err := a.repositoryOf(ctx, id, ch, where)
 	if err != nil {
@@ -298,13 +306,24 @@ func (a *Adapter) applyChangeRequest(ctx context.Context, ch contracts.Change, u
 	if err := watchDraft(a.Store, a.clock(), ch, installation, data, got); err != nil {
 		return contracts.ChangesSubmitted{}, fmt.Errorf("%w%s", err, where)
 	}
+	t := watchRepo{installation: installation, id: id, ref: ch.Target.Collection, repo: repo}
+	commented, err := a.keepVerification(ctx, t, got.Number, ch.Verification)
 	if a.events != nil {
 		// Read beside the feed, so a conflict or an out-of-date head that the pull
 		// request has as it opens is seen before the periodic check.
-		a.readSoon(watchRepo{installation: installation, id: id, ref: ch.Target.Collection, repo: repo}, got.Number)
+		a.readSoon(t, got.Number)
+	}
+	switch {
+	case errors.As(err, &refused):
+		return contracts.ChangesSubmitted{}, within(refused, where)
+	case err != nil:
+		return contracts.ChangesSubmitted{}, fmt.Errorf("%w%s", err, where)
 	}
 	result.Draft = &replyDraft{Number: int64(got.Number), Title: replyTitle(got.Title, ch.Title), State: got.State}
 	reply.Action = actions[got.Action]
+	if commented && reply.Action == contracts.ChangeKept {
+		reply.Action = contracts.ChangeUpdated
+	}
 	reply.Address = &contracts.ChangeAddress{URL: got.URL, Ref: "#" + strconv.Itoa(got.Number)}
 	return withData(reply, result)
 }

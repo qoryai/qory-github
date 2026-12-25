@@ -69,6 +69,10 @@ type watched struct {
 // first took it in changes seen, see [watchSeen]: a comment or a review made before it
 // is not sent. It is zero for a pull request a change_request entry opened, whose
 // comments are all sent.
+//
+// Verification is the outcome in the comment that the adapter keeps on the pull request,
+// nil when it wrote none, and VerificationNewer whether that comment says that newer
+// commits have not been verified, see [Adapter.keepVerification].
 type watchedDraft struct {
 	ChangeRequestID string              `json:"change_request_id"`
 	Target          contracts.Target    `json:"target"`
@@ -86,6 +90,9 @@ type watchedDraft struct {
 	Person          bool                `json:"person,omitempty"`
 	BehindAt        string              `json:"behind_at,omitempty"`
 	CommentsFrom    time.Time           `json:"comments_from,omitzero"`
+
+	Verification      *contracts.ChangeVerification `json:"verification,omitempty"`
+	VerificationNewer bool                          `json:"verification_newer,omitempty"`
 }
 
 // watchedBase is a base branch that a watched pull request goes into. Tip is its head

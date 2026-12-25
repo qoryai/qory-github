@@ -3007,7 +3007,7 @@ func sweeping(t *testing.T) (*wired, *puller, *pullClock) {
 	t.Helper()
 	w, _, p, clock := pulling(t)
 	keepPulled(w.st, refOf("acme/widgets"), pullMark{Since: pullStart.Add(-time.Hour), Listed: pullStart})
-	w.adapter.events = newOutbox(w.st, clock.now)
+	w.adapter.events = newOutbox(w.st, clock.now, func() string { return testSlug })
 	t.Cleanup(w.adapter.stopRechecks)
 	setGitHub(w.gh, func(f *fakeGitHub) { f.watchFake = newWatchFake() })
 	s := &eventSender{outbox: w.adapter.events, apiary: w.client, log: w.client.Log, subject: watchSubjectOf(w.st), delivered: watchDelivered(w.adapter.events, w.client.Log), dropped: watchRefused(w.adapter.events, w.client.Log)}
@@ -3404,7 +3404,7 @@ func TestASweepReadOlderThanAWebhooksIsNotApplied(t *testing.T) {
 				Bases: map[string]baseReads{"main": {Tip: sha(6), Checks: checksIn(github.ChecksNone)}},
 				At:    w.adapter.clock(),
 			}
-			if err := w.adapter.applyRead(repo, newer); err != nil {
+			if err := w.adapter.applyRead(context.Background(), repo, newer); err != nil {
 				t.Error(err)
 			}
 		}

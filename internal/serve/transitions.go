@@ -420,17 +420,19 @@ func newHead(at func(state, key, summary string) eventEntry, open []string, head
 // commentEvents is a change.review_commented event for each comment and review of the
 // pull request number of the repository ref, d, that serve read, oldest first, every
 // author's, bots' too, except those whose events Qory Apiary took already, see
-// [watchedDraft.Seen], and those made or submitted before [watchedDraft.CommentsFrom].
+// [watchedDraft.Seen], those made or submitted before [watchedDraft.CommentsFrom], and
+// the comment with the verification, which the bot of the App with slug wrote, see
+// [github.CommentRead.IsVerification].
 // A review with a body sends the body; an approved or changes_requested review with no
 // body sends an empty text and its state in the summary; any other review with no body,
 // commented or dismissed, sends nothing. The key is the comment's node_id. It changes nothing in d and sends no request.
-func commentEvents(ref string, number int, d *watchedDraft, comments []github.CommentRead) []eventEntry {
+func commentEvents(slug, ref string, number int, d *watchedDraft, comments []github.CommentRead) []eventEntry {
 	comments = slices.Clone(comments)
 	slices.SortStableFunc(comments, func(a, b github.CommentRead) int { return a.At.Compare(b.At) })
 	var out []eventEntry
 	queued := map[string]bool{}
 	for _, c := range comments {
-		if c.NodeID == "" || queued[c.NodeID] {
+		if c.NodeID == "" || queued[c.NodeID] || c.IsVerification(slug) {
 			continue
 		}
 		if _, ok := d.Seen[c.NodeID]; ok || c.At.Before(d.CommentsFrom) {
@@ -550,7 +552,7 @@ func (o *outbox) applyWatch(ref string, reads watchReads) error {
 					d.BehindAt = d.HeadSHA + "/" + w.base(base).Tip
 				}
 			}
-			comments := commentEvents(ref, n, d, r.Comments)
+			comments := commentEvents(o.slug(), ref, n, d, r.Comments)
 			events = append(events, comments...)
 			if r.AllComments && !reads.At.IsZero() {
 				// The next read starts at the oldest comment read whose event Qory Apiary

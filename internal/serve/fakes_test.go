@@ -1057,6 +1057,9 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.pullsAPI(w, r, b, repo, rest)
 		return
 	}
+	if f.pullCommentAPI(w, r, b) {
+		return
+	}
 	const widgets = "/repositories/" + widgetsRef
 	moved := "/repositories/" + strconv.Itoa(movedID)
 	switch {

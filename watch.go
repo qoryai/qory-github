@@ -82,8 +82,9 @@ type CommentRead struct {
 	// NodeID is GitHub's node_id of the comment or the review.
 	NodeID string
 	// Author is the author's login, or ghost when GitHub has no user for it, as for a
-	// deleted account.
+	// deleted account, and Bot whether the author is a bot.
 	Author string
+	Bot    bool
 	// Body is the text as written, empty when GitHub has none.
 	Body string
 	// URL is GitHub's html_url of the comment or the review.
@@ -535,7 +536,7 @@ func (w Watch) Comments(ctx context.Context, number int, since time.Time) ([]Com
 				}
 				r := CommentRead{Kind: kind, NodeID: c.NodeID, Author: "ghost", URL: c.HTMLURL, At: t.UTC()}
 				if c.User != nil && c.User.Login != "" {
-					r.Author = c.User.Login
+					r.Author, r.Bot = c.User.Login, c.User.Type == "Bot"
 				}
 				if c.Body != nil {
 					r.Body = *c.Body

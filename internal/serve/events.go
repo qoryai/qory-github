@@ -103,6 +103,9 @@ type outbox struct {
 	store *store.Store
 	// now is the clock, nil time.Now.
 	now func() time.Time
+	// slug is the App's slug, whose bot writes the comment with the verification, see
+	// [commentEvents].
+	slug func() string
 
 	mu   sync.Mutex
 	last int64
@@ -110,8 +113,8 @@ type outbox struct {
 	wake chan struct{}
 }
 
-func newOutbox(st *store.Store, now func() time.Time) *outbox {
-	return &outbox{store: st, now: now, wake: make(chan struct{}, 1)}
+func newOutbox(st *store.Store, now func() time.Time, slug func() string) *outbox {
+	return &outbox{store: st, now: now, slug: slug, wake: make(chan struct{}, 1)}
 }
 
 // clock is the outbox's time now.

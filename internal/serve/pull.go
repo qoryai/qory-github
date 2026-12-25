@@ -89,7 +89,8 @@ func syncInterval(st *store.Store) (time.Duration, error) {
 }
 
 // collectionTurn is the collection's turn: a fill or a pull of it holds the turn while
-// it runs, so the two never run at once for one collection.
+// it runs, so the two never run at once for one collection. [Adapter.keepVerification]
+// takes the turn of one pull request, under the collection's ref, # and its number.
 func (a *Adapter) collectionTurn(ref string) chan struct{} {
 	a.mu.Lock()
 	defer a.mu.Unlock()

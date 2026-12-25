@@ -350,7 +350,7 @@ func TestCommentEvents(t *testing.T) {
 		{Kind: github.CommentOnIssue, NodeID: "IC_1", Author: "dana", Body: "Looks good.", URL: "https://github.com/octo/app/pull/7#issuecomment-1", At: at},
 	}
 	d := &watchedDraft{Seen: map[string]int64{"IC_seen": at.Unix()}}
-	got := commentEvents(octoApp, 7, d, comments)
+	got := commentEvents(testSlug, octoApp, 7, d, comments)
 	type sent struct{ key, summary, author, text string }
 	var have []sent
 	for _, e := range got {
