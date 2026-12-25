@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/qoryai/integrations/contracts"
 )
@@ -19,11 +18,8 @@ import (
 // show.
 const verificationMark = "<!-- qory:verification -->"
 
-// The fix lines of a verification that is not put on GitHub.
-const (
-	fixVerification     = "Update Qory Apiary, so that it sends a verification that the contract allows."
-	fixVerificationLong = "Shorten the acceptance criteria of the work item, then run the stage again."
-)
+// fixVerification is the fix line of a verification that [CheckVerification] refuses.
+const fixVerification = "Update Qory Apiary, so that it sends a verification that the contract allows."
 
 // proofWords is the text of the link to a proof, by the proof's kind.
 var proofWords = map[string]string{
@@ -132,13 +128,9 @@ func (c CommentRead) IsVerification(slug string) bool {
 // nothing otherwise. tok needs pull_requests: write, and p is the installation's [Pacer].
 //
 // Its errors are those of [Client.SubmitDraft]: a [*SubmitRefused] when a retry fails the
-// same way, also with too_long for a comment over GitHub's limit; any other may pass, and
-// a retry never posts a second comment.
+// same way; any other may pass, and a retry never posts a second comment.
 func (c Client) KeepVerification(ctx context.Context, p *Pacer, tok, slug string, repository int64, number int, v contracts.ChangeVerification, newer, post bool) (bool, error) {
 	body := verificationBody(v, newer)
-	if n := utf8.RuneCountInString(body); n > maxCommentBody {
-		return false, &SubmitRefused{Reason: ReasonTooLong, Fix: fixVerificationLong, Err: fmt.Errorf("the comment with the verification is %d characters; GitHub's limit is %d", n, maxCommentBody)}
-	}
 	issue := issueRef{repository: repository, number: int64(number)}
 	failed := func(a *apiReply, what string) error { return submitFailed(a, what, false) }
 	found, err := c.botComment(ctx, p, tok, slug, issue, func(body string) bool { return strings.HasPrefix(body, verificationMark) }, failed)

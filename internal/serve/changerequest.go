@@ -18,11 +18,10 @@ import (
 
 // pullPermissions are the permissions of the token that opens and updates a draft pull
 // request in one repository, and keeps the comment with the verification on it: its pull
-// requests, and its contents. GitHub refuses to open
-// the pull request without contents read ("not all refs are readable"), and answers
-// GraphQL's markPullRequestReadyForReview with FORBIDDEN without contents write. GitHub's
-// docs list no permission for it or for convertPullRequestToDraft; outside reports say
-// both need contents write.
+// requests, and its contents. GitHub refuses to open the pull request without contents
+// read ("not all refs are readable"), and answers GraphQL's markPullRequestReadyForReview
+// with FORBIDDEN without contents write. GitHub's docs list no permission for it or for
+// convertPullRequestToDraft; outside reports say both need contents write.
 var pullPermissions = map[string]string{"pull_requests": "write", "contents": "write"}
 
 // pullKey is the key of a pull request token in [Adapter.tokens]: the installation, the

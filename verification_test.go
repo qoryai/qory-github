@@ -1,8 +1,6 @@
 package github
 
 import (
-	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -37,16 +35,6 @@ Payments
 Checked on commit 6eaefe6 · [Open in Qory](<https://qory.example/work/42>)`
 	if got := verificationBody(v, true); got != want {
 		t.Errorf("the comment is\n%s\nwant\n%s", got, want)
-	}
-}
-
-// TestACommentOverGitHubsLimitIsTooLong: the comment is refused with no request sent.
-func TestACommentOverGitHubsLimitIsTooLong(t *testing.T) {
-	v := contracts.ChangeVerification{Version: strings.Repeat("0", 40), LookAt: []string{strings.Repeat("a ", maxCommentBody/2)}}
-	_, err := Client{API: "http://127.0.0.1:1"}.KeepVerification(context.Background(), nil, "token", "qory-app", 1, 1, v, false, true)
-	var refused *SubmitRefused
-	if !errors.As(err, &refused) || refused.Reason != ReasonTooLong || refused.Fix != fixVerificationLong {
-		t.Errorf("the error is %v", err)
 	}
 }
 
