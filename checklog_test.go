@@ -133,6 +133,44 @@ func TestTheLogOfAFailedCheckIsTheOutputOfTheStepThatFailed(t *testing.T) {
 	}
 }
 
+// TestAStepIsCutOutOfTheLogByItsTimes: the step runs from 12:00:02 to 12:00:09, in whole
+// seconds. Each case has the lines of the log, their times after 12:00:, and the output.
+func TestAStepIsCutOutOfTheLogByItsTimes(t *testing.T) {
+	step := jobStep{StartedAt: time.Date(2026, 12, 8, 12, 0, 2, 0, time.UTC), CompletedAt: time.Date(2026, 12, 8, 12, 0, 9, 0, time.UTC)}
+	for _, tc := range []struct {
+		name        string
+		lines, want []string
+	}{
+		{"an error before a group in the middle",
+			[]string{"02.2 ##[group]Run make test", "04.0 ##[error]a warning", "04.1 ##[group]Run the slow tests", "09.1 ##[error]exit code 1"},
+			[]string{"##[group]Run make test", "##[error]a warning", "##[group]Run the slow tests", "##[error]exit code 1"}},
+		{"an error of a post step in the last second",
+			[]string{"02.2 ##[group]Run make test", "09.1 ##[error]exit code 1", "09.2 Post job cleanup.", "09.3 ##[error]no cache"},
+			[]string{"##[group]Run make test", "##[error]exit code 1"}},
+		{"a group after the first second",
+			[]string{"02.2 ##[group]Run make test", "03.0 one", "05.0 ##[group]Run the slow tests", "09.1 ##[error]exit code 1"},
+			[]string{"##[group]Run make test", "one", "##[group]Run the slow tests", "##[error]exit code 1"}},
+		{"an invalid byte",
+			[]string{"02.2 ##[group]Run make test", "03.0 caf\xe9", "09.1 ##[error]exit code 1"},
+			[]string{"##[group]Run make test", "caf", "##[error]exit code 1"}},
+		{"an error of a later step after the last second",
+			[]string{"02.2 ##[group]Run make test", "09.1 ##[error]exit code 1", "09.2 done", "10.0 ##[group]Run make report", "10.1 ##[error]no report"},
+			[]string{"##[group]Run make test", "##[error]exit code 1"}},
+		{"a first line in the second after the start",
+			[]string{"02.9 the end of the step before", "03.0 ##[group]Run make test", "09.1 ##[error]exit code 1"},
+			[]string{"##[group]Run make test", "##[error]exit code 1"}},
+	} {
+		var log strings.Builder
+		for _, l := range tc.lines {
+			second, text, _ := strings.Cut(l, " ")
+			log.WriteString("2026-12-08T12:00:" + second + "000000Z " + text + "\n")
+		}
+		if got, err := stepOutput(strings.NewReader(log.String()), step, 1<<20, 65536); err != nil || got != strings.Join(tc.want, "\n") {
+			t.Errorf("%s: %v\n%q, want\n%q", tc.name, err, got, tc.want)
+		}
+	}
+}
+
 // TestALongLogKeepsItsLastCharacters: the output is cut to the last characters, counted
 // as characters, and none is broken.
 func TestALongLogKeepsItsLastCharacters(t *testing.T) {
@@ -145,6 +183,32 @@ func TestALongLogKeepsItsLastCharacters(t *testing.T) {
 	}
 	if !strings.HasSuffix(got, "🙂\nFAIL TestTotal\n  want 3, got 2\n##[error]Process completed with exit code 1.") {
 		t.Errorf("the output ends with %q", got[len(got)-100:])
+	}
+}
+
+// TestADownloadThatHangsEndsAtItsLimit: the time limit of the client covers the read of the
+// body, and the error has no address.
+func TestADownloadThatHangsEndsAtItsLimit(t *testing.T) {
+	w, _ := logsOn(t, &fakeLogHost{}, jobJSON, toLog)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		rw.WriteHeader(http.StatusOK)
+		rw.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	transport := w.Client.HTTP.Transport.(*http.Transport)
+	inner := transport.DialContext
+	transport.TLSClientConfig = &tls.Config{RootCAs: srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs, ServerName: "example.com"}
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if strings.HasSuffix(addr, ".windows.net:443") {
+			addr = srv.Listener.Addr().String()
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		}
+		return inner(ctx, network, addr)
+	}
+	w.Client.HTTP.Timeout = 200 * time.Millisecond
+	if _, err := w.FailedLog(context.Background(), logToken, actionJob); err == nil || !strings.Contains(err.Error(), "the download failed") || strings.Contains(err.Error(), "mustnotleak") {
+		t.Errorf("%v", err)
 	}
 }
 

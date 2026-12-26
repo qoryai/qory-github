@@ -119,46 +119,31 @@ func (w Watch) FailedLog(ctx context.Context, token InstallationToken, check Fai
 }
 
 // openLog requests the log at the signed address, with no credential, and returns its
-// body, which the caller closes. The whole download has [logTimeout].
+// body, which the caller closes. The client's timeout covers the read of the body too.
 func (c Client) openLog(ctx context.Context, what, address string) (io.ReadCloser, error) {
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "https" || u.User != nil || !logHost.MatchString(u.Host) {
 		return nil, errors.New(what + ": GitHub's redirect is not to a known https address of logs, so it is not followed")
 	}
-	ctx, cancel := context.WithTimeout(ctx, logTimeout)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		cancel()
 		return nil, errors.New(what + ": the request could not be made")
 	}
 	req.Header.Set("User-Agent", c.userAgent())
-	var hc http.Client
+	hc := http.Client{Timeout: logTimeout}
 	if c.HTTP != nil {
 		hc = *c.HTTP
 	}
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := hc.Do(req)
 	if err != nil {
-		cancel()
 		return nil, fmt.Errorf("%s: the download failed: %w", what, unsent(err, u.EscapedPath()))
 	}
-	body := &logBody{ReadCloser: resp.Body, cancel: cancel}
 	if resp.StatusCode != http.StatusOK {
-		body.Close()
+		resp.Body.Close()
 		return nil, fmt.Errorf("%s: the download was answered with %d", what, resp.StatusCode)
 	}
-	return body, nil
-}
-
-// logBody is the body of a log, whose Close ends the time limit of the download too.
-type logBody struct {
-	io.ReadCloser
-	cancel context.CancelFunc
-}
-
-func (b *logBody) Close() error {
-	defer b.cancel()
-	return b.ReadCloser.Close()
+	return resp.Body, nil
 }
 
 // jobStep is a step of a job as GitHub returns it. Its times are cut to whole seconds.
@@ -187,7 +172,8 @@ var colourCode = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
 //
 // The log does not name its steps, so the step is found by its times. They are whole
 // seconds, so the first and the last second can have lines of other steps too:
-//   - in the first second, the step starts at the last line that is a [stepHeader];
+//   - the step starts at the last [stepHeader] in the first second, or at the first one
+//     after it;
 //   - in the last second, the step ends at the last [errorLine], and at the latest where
 //     another step starts directly after one.
 //
@@ -201,7 +187,7 @@ func stepOutput(log io.Reader, step jobStep, most int64, chars int) (string, err
 	// whether the line before is an error.
 	var kept, rest []byte
 	var at time.Time
-	var isError bool
+	var isError, started bool
 	for {
 		line, err := lines.ReadString('\n')
 		if err != nil && err != io.EOF {
@@ -227,8 +213,8 @@ func stepOutput(log io.Reader, step jobStep, most int64, chars int) (string, err
 				if isError && !at.Before(step.CompletedAt) && (header || strings.TrimSpace(text) == postHeader) {
 					break
 				}
-				if header && at.Before(step.StartedAt.Add(time.Second)) {
-					kept, rest = nil, nil
+				if header && (!started || at.Before(step.StartedAt.Add(time.Second))) {
+					kept, rest, started = nil, nil, true
 				}
 				isError = strings.HasPrefix(text, errorLine)
 			}
