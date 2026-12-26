@@ -158,7 +158,8 @@ func (s *Store) Close() error { return s.db.Close() }
 func (s *Store) Copy() ([]byte, error) {
 	var b bytes.Buffer
 	err := s.db.View(func(tx *bolt.Tx) error {
-		b.Grow(int(tx.Size()))
+		// The read into b asks for bytes.MinRead more than what is left to read.
+		b.Grow(int(tx.Size()) + bytes.MinRead)
 		_, err := tx.WriteTo(&b)
 		return err
 	})

@@ -195,6 +195,12 @@ func TestAStateCopyFolderThatHangsStopsNothing(t *testing.T) {
 	}
 }
 
+// unreadableText is the error of a start whose state_copy_dir, the setting name, cannot
+// be read because of cause.
+func unreadableText(s Settings, name, cause string) string {
+	return "Cannot read " + s.StateCopyDir + ", the folder of " + name + ": " + cause + ". It may have a copy of the state, so make it readable. Without " + name + ", serve starts with an empty state."
+}
+
 // TestAStartWithoutAStoreWaitsForNoFolderThatHangs checks a start whose state directory
 // has no store and whose state_copy_dir hangs: a stop ends it without an error, and the
 // bound ends it with one; neither makes a store.
@@ -210,7 +216,7 @@ func TestAStartWithoutAStoreWaitsForNoFolderThatHangs(t *testing.T) {
 		t.Errorf("stopped: %v", err)
 	}
 	opts.copyDirBound, opts.reachCopyDir = time.Millisecond, func() { <-hang }
-	want := "Make " + s.StateCopyDir + " readable, or remove the setting state_copy_dir."
+	want := unreadableText(s, "state_copy_dir", "it did not answer within 10 seconds")
 	bounded, cancelBounded := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelBounded()
 	if err := Run(bounded, s, opts); err == nil || err.Error() != want {
@@ -264,9 +270,8 @@ func TestAStateCopyThatFailsKeepsTheLastOne(t *testing.T) {
 		if fails() != failed || works() != worked {
 			t.Errorf("a line for each copy that fails: %s", log.String())
 		}
-		if err := os.RemoveAll(temp); err != nil {
-			t.Fatal(err)
-		}
+		// serve may remove or write the new file at the same moment.
+		eventually(t, "the folder removed", func() bool { return os.RemoveAll(temp) == nil })
 		eventually(t, "the copies work again", func() bool { return works() > worked })
 	}
 }
@@ -295,19 +300,35 @@ func TestCopiesThatFailAreSaidOnceAnHour(t *testing.T) {
 
 // TestServeStartsWithoutAStoreOnlyWithNoCopy pins which state_copy_dir a start refuses,
 // and that a start refused makes no store: without a store, one that has a copy or
-// cannot be read; the state directory itself, by any path. A folder with a store beside
-// it, or with nothing but what a write cut short left, is taken.
+// cannot be read; the state directory itself, by any path. A store file of 0 bytes is
+// no store, and the copy stays as it was. A folder with a store beside it, or with
+// nothing but what a write cut short left, is taken.
 func TestServeStartsWithoutAStoreOnlyWithNoCopy(t *testing.T) {
 	const same = "Set state_copy_dir to another folder than state_dir. In the same folder, a copy would replace the state in use."
+	copyText := func(s Settings) string {
+		return "Stop serve, then copy qory-github.db from " + s.StateCopyDir + " to " + s.StateDir + ". To start without it, move it out of " + s.StateCopyDir + "."
+	}
+	// emptyStore leaves what a restore cut short leaves: a store file of 0 bytes.
+	emptyStore := func(t *testing.T, s *Settings) {
+		if err := os.Mkdir(s.StateDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, stateFile(s.StateDir), "", 0o600)
+	}
 	for name, tc := range map[string]struct {
 		prepare func(t *testing.T, s *Settings)
 		want    func(s Settings) string
 	}{
-		"a copy": {func(t *testing.T, s *Settings) { writeFile(t, stateFile(s.StateCopyDir), "a copy", 0o600) }, func(s Settings) string {
-			return "Copy qory-github.db from " + s.StateCopyDir + " to " + s.StateDir + ". To start without it, move it out of " + s.StateCopyDir + "."
-		}},
+		"a copy": {func(t *testing.T, s *Settings) { writeFile(t, stateFile(s.StateCopyDir), "a copy", 0o600) }, copyText},
+		"a copy and an empty store file": {func(t *testing.T, s *Settings) {
+			emptyStore(t, s)
+			writeFile(t, stateFile(s.StateCopyDir), "a copy", 0o600)
+		}, copyText},
 		"no folder": {func(_ *testing.T, s *Settings) { s.StateCopyDir = filepath.Join(s.StateCopyDir, "none") }, func(s Settings) string {
-			return "Make " + s.StateCopyDir + " readable, or remove the setting state_copy_dir."
+			return unreadableText(s, "state_copy_dir", "no such file or directory")
+		}},
+		"no folder, in the environment": {func(_ *testing.T, s *Settings) { s.StateCopyDir, s.env = filepath.Join(s.StateCopyDir, "none"), true }, func(s Settings) string {
+			return unreadableText(s, "QORY_GITHUB_STATE_COPY_DIR", "no such file or directory")
 		}},
 		"the state directory": {func(t *testing.T, s *Settings) { newState(t, *s); s.StateCopyDir = s.StateDir }, func(Settings) string { return same }},
 		"a link to the state directory": {func(t *testing.T, s *Settings) {
@@ -332,12 +353,14 @@ func TestServeStartsWithoutAStoreOnlyWithNoCopy(t *testing.T) {
 			newState(t, *s)
 			s.StateCopyDir = filepath.Join(s.StateCopyDir, "none")
 		}, nil},
+		"an empty store file and no copy": {emptyStore, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, _ := checkSettings(t, newAppGitHub(t), nil)
 			s.StateCopyDir = copyDir(t)
 			tc.prepare(t, &s)
-			had := hasFile(stateFile(s.StateDir))
+			had, _ := os.ReadFile(stateFile(s.StateDir))
+			hadCopy, _ := os.ReadFile(stateFile(s.StateCopyDir))
 			if tc.want == nil {
 				_, _, stop := runWith(t, s, Options{feedSleep: shortSleep})
 				stop()
@@ -346,8 +369,11 @@ func TestServeStartsWithoutAStoreOnlyWithNoCopy(t *testing.T) {
 			if _, err := refusedStart(t, s); err == nil || err.Error() != tc.want(s) {
 				t.Errorf("err %v, want %s", err, tc.want(s))
 			}
-			if hasFile(stateFile(s.StateDir)) != had {
+			if b, _ := os.ReadFile(stateFile(s.StateDir)); string(b) != string(had) {
 				t.Error("a store was made")
+			}
+			if b, _ := os.ReadFile(stateFile(s.StateCopyDir)); string(b) != string(hadCopy) {
+				t.Error("the copy was replaced")
 			}
 		})
 	}

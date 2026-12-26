@@ -129,15 +129,20 @@ func writeStateCopy(dir string, b []byte) error {
 // checkStateCopyDir refuses a state_copy_dir that is the state directory, where a copy
 // would replace the store in use. When the state directory has no store, it also
 // refuses a folder that has a copy, which the copy of a new store would replace, and
-// one that cannot be read within [stateCopyDirBound], which may have a copy. It makes
-// nothing. An error that ctx is done is ctx's.
+// one that cannot be read within [stateCopyDirBound], which may have a copy. A store
+// file of 0 bytes, as a restore cut short leaves, is no store. It makes nothing. An
+// error that ctx is done is ctx's.
 func (s Settings) checkStateCopyDir(ctx context.Context, opts Options) error {
 	if s.StateCopyDir == "" {
 		return nil
 	}
-	_, err := os.Lstat(filepath.Join(s.StateDir, store.FileName))
-	noStore := errors.Is(err, fs.ErrNotExist)
-	unreadable := fmt.Errorf("Make %s readable, or remove the setting state_copy_dir.", s.StateCopyDir)
+	info, err := os.Lstat(filepath.Join(s.StateDir, store.FileName))
+	noStore := errors.Is(err, fs.ErrNotExist) || err == nil && info.Size() == 0
+	src := source{s.env}
+	unreadable := func(cause error) error {
+		name := src.name("state_copy_dir")
+		return fmt.Errorf("Cannot read %s, the folder of %s: %w. It may have a copy of the state, so make it readable. Without %s, serve starts with an empty state.", s.StateCopyDir, name, cause, name)
+	}
 	checked := make(chan error, 1)
 	go func() {
 		if opts.reachCopyDir != nil {
@@ -147,7 +152,6 @@ func (s Settings) checkStateCopyDir(ctx context.Context, opts Options) error {
 			state, stateErr := os.Stat(s.StateDir)
 			copies, copiesErr := os.Stat(s.StateCopyDir)
 			if stateErr == nil && copiesErr == nil && os.SameFile(state, copies) {
-				src := source{s.env}
 				return fmt.Errorf("Set %s to another folder than %s. In the same folder, a copy would replace the state in use.", src.name("state_copy_dir"), src.name("state_dir"))
 			}
 			if !noStore {
@@ -155,11 +159,11 @@ func (s Settings) checkStateCopyDir(ctx context.Context, opts Options) error {
 			}
 			entries, err := os.ReadDir(s.StateCopyDir)
 			if err != nil {
-				return unreadable
+				return unreadable(pathless(err))
 			}
 			for _, e := range entries {
 				if e.Name() == store.FileName {
-					return fmt.Errorf("Copy %s from %s to %s. To start without it, move it out of %s.", store.FileName, s.StateCopyDir, s.StateDir, s.StateCopyDir)
+					return fmt.Errorf("Stop serve, then copy %s from %s to %s. To start without it, move it out of %s.", store.FileName, s.StateCopyDir, s.StateDir, s.StateCopyDir)
 				}
 			}
 			return nil
@@ -174,7 +178,7 @@ func (s Settings) checkStateCopyDir(ctx context.Context, opts Options) error {
 		return ctx.Err()
 	case <-bound.C:
 		if noStore {
-			return unreadable
+			return unreadable(fmt.Errorf("it did not answer within %d seconds", int(stateCopyDirBound.Seconds())))
 		}
 		return nil
 	}

@@ -204,25 +204,26 @@ webhooks it has not handled. To back the state up, set `state_copy_dir`:
 - Back up the file from this folder. Do not copy the file in `state_dir`: a copy made
   during a write can be broken.
 - The copy contains texts of private issues and comments, so restrict who can read it.
-- The copy contains no key and no token. Back up the access key and the enrolment
-  separately: the files `access-key` and `enrolment.json` in `state_dir`, or the
-  enrolment in your settings.
+- The copy contains no access key, App key or GitHub token. Back up the access
+  key and the enrolment separately: the files `access-key` and `enrolment.json` in
+  `state_dir`, or the enrolment in your settings.
 - If a copy fails, `serve` goes on, logs an error and keeps the last copy. A copy older
   than 15 minutes is late: read the log.
 
 ### Restore the state
 
 1. Stop `serve`.
-2. Put the copy into `state_dir` as `qory-github.db`. The user that `serve` runs as must
-   own the folder, with mode `0700`, and the file, with mode `0600`.
+2. Copy the file into `state_dir` under another name, such as `restore.db`, then rename it
+   to `qory-github.db`. The user that `serve` runs as must own the folder, with mode
+   `0700`, and the file, with mode `0600`.
 3. If your settings do not contain the enrolment, put `access-key` and `enrolment.json`
    back into `state_dir`, with the same owner and mode as the copy. If the key is lost,
    revoke it in Qory Apiary and put a new enrolment code for the same adapter into the
    file that `enrolment_code_file` names.
 4. Start `serve`.
 
-When `state_dir` has no `qory-github.db` and `state_copy_dir` has a copy, `serve` does
-not start, so that a new state never replaces the copy.
+When `state_dir` has no `qory-github.db`, or an empty one, and `state_copy_dir` has a
+copy, `serve` does not start, so that a new state never replaces the copy.
 
 After the start, check what happened between the copy and the restore:
 
