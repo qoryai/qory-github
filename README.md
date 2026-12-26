@@ -179,15 +179,17 @@ GitHub sends the App's webhooks to `qory-github-server serve` at `public_url` fo
 
 | Setting | Environment variable | Required | Meaning |
 |---|---|---|---|
-| `webhook_url` | `QORY_GITHUB_WEBHOOK_URL` | no | The full https address GitHub sends the webhooks to, such as `https://hooks.example.com/webhooks/github`. Left out or empty: `public_url` followed by `/v1/events`. |
+| `webhook_url` | `QORY_GITHUB_WEBHOOK_URL` | no | The full https address GitHub sends the webhooks to, such as `https://hooks.example.com/webhooks/github`. Left out, or an empty variable: `public_url` followed by `/v1/events`. |
 
 - The path has letters, digits, `-`, `.`, `_`, `~` and single slashes, with no slash at its
   end. `serve` does not start with a path that it uses for something else: `/health`,
   `/setup`, `/v1/connect`, `/v1/calls` or a path under one of the last three.
 - The proxy forwards the path unchanged to the address in `listen`.
-- An App that you create on the setup page gets the address. For an App that exists, open
-  the App's settings on GitHub and change **Webhook URL**. Until then, `serve` also
-  receives the webhooks at `/v1/events`.
+- An App that you create on the setup page gets the address, unless `public_address` is
+  false.
+- For an App that exists, open the App's settings on GitHub, change **Webhook URL**, and
+  turn on **Active** if it is off. Until then, `serve` also receives the webhooks at
+  `/v1/events`.
 
 ## An App made on an earlier setup page
 

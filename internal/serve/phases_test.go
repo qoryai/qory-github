@@ -183,7 +183,8 @@ func TestRunListensWhileItEnrols(t *testing.T) {
 // TestRunWithoutAnAppServesTheSetup runs serve for which Qory Apiary stores no App,
 // with public_address true and false: it declares setup_url, answers 503 but for
 // /health and the setup, reads no feed; an instance admin sets the App up through it,
-// against the fake GitHub, which stores the App in Qory Apiary; then, without a
+// against the fake GitHub, which stores the App in Qory Apiary, its webhook at
+// webhook_url only with public_address true; then, without a
 // restart, it serves: the webhook takes a delivery signed with the stored secret, the
 // connect page answers, the setup refuses a pass, and it declares again without
 // setup_url, after the declaration with it. A restart serves at once with the App it
@@ -199,6 +200,7 @@ func TestRunWithoutAnAppServesTheSetup(t *testing.T) {
 		s := settingsFiles(t, dir, access, apiary.srv.URL, pinOf(apiary.server))
 		s.APIURL = gh.srv.URL
 		s.PublicAddress = &public
+		s.WebhookURL = "https://hooks.example.com/webhooks/github"
 		handled := make(chan string, 1)
 		hs := &Handlers{}
 		hs.HandleFunc("issues", func(_ context.Context, d Delivery) error { handled <- d.GUID; return nil })
@@ -222,7 +224,10 @@ func TestRunWithoutAnAppServesTheSetup(t *testing.T) {
 		}
 
 		// The setup, through serve's listener.
-		pass, resp, body := setUpThrough(t, apiary, addr)
+		pass, manifestPage, resp, body := setUpThrough(t, apiary, addr)
+		if strings.Contains(manifestPage, s.WebhookURL) != public {
+			t.Errorf("public %v: the manifest page %s", public, manifestPage)
+		}
 		if resp.StatusCode != http.StatusOK || strings.Contains(body, "GitHub sends this App no webhooks") == public {
 			t.Fatalf("public %v: the end answered %d %s", public, resp.StatusCode, body)
 		}
@@ -356,10 +361,10 @@ func onlyAllowedFiles(t *testing.T, dir string) {
 
 // setUpThrough sets the App up through serve's listener at addr, with a pass the fake
 // Qory Apiary signs, the organisation acme, and the fake GitHub's code, and returns the
-// pass and the answer of the last step.
-func setUpThrough(t *testing.T, apiary *fakeApiary, addr string) (string, *http.Response, string) {
+// pass, the page that posts the manifest, and the answer of the last step.
+func setUpThrough(t *testing.T, apiary *fakeApiary, addr string) (pass, manifestPage string, last *http.Response, lastBody string) {
 	t.Helper()
-	pass := signSetupPass(apiary.server, setupPayload(testAdapterID, newNonce(), time.Now().Add(10*time.Minute)))
+	pass = signSetupPass(apiary.server, setupPayload(testAdapterID, newNonce(), time.Now().Add(10*time.Minute)))
 	j := jar{}
 	resp, _ := fetch(t, j, http.MethodGet, addr, "/setup?state="+pass, nil, nil)
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/setup/continue" || j[setupCookie] == "" {
@@ -370,13 +375,13 @@ func setUpThrough(t *testing.T, apiary *fakeApiary, addr string) (string, *http.
 	if token == nil {
 		t.Fatalf("the form %s", body)
 	}
-	_, body = fetch(t, j, http.MethodPost, addr, "/setup/continue", strings.NewReader(url.Values{"token": {token[1]}, "organisation": {"acme"}, "install": {installPrivate}}.Encode()), http.Header{"Content-Type": {"application/x-www-form-urlencoded"}})
-	action := formAction.FindStringSubmatch(body)
+	_, manifestPage = fetch(t, j, http.MethodPost, addr, "/setup/continue", strings.NewReader(url.Values{"token": {token[1]}, "organisation": {"acme"}, "install": {installPrivate}}.Encode()), http.Header{"Content-Type": {"application/x-www-form-urlencoded"}})
+	action := formAction.FindStringSubmatch(manifestPage)
 	if action == nil {
-		t.Fatalf("the manifest page %s", body)
+		t.Fatalf("the manifest page %s", manifestPage)
 	}
 	resp, body = fetch(t, j, http.MethodGet, addr, "/setup/created?code="+setupCode+"&state="+stateOf(t, strings.ReplaceAll(action[1], "&amp;", "&")), nil, nil)
-	return pass, resp, body
+	return pass, manifestPage, resp, body
 }
 
 // firstWithout is the index among the fake's requests of the first start-up body
@@ -445,7 +450,7 @@ func TestTheSetupDeclaresWithoutSetupURLOnlyAfterTheUpload(t *testing.T) {
 			defer stop()
 			eventually(t, "declared with setup_url", func() bool { return len(apiary.sent(routeAdapter)) > 0 })
 			// The first upload fails, so the browser goes to the status page.
-			if _, resp, body := setUpThrough(t, apiary, addr); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/setup/status" {
+			if _, _, resp, body := setUpThrough(t, apiary, addr); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/setup/status" {
 				t.Fatalf("the end answered %d %v %s", resp.StatusCode, resp.Header, body)
 			}
 			if tc.stored {
@@ -539,7 +544,7 @@ func TestTheDeclarationWithSetupURLIsAnsweredFirst(t *testing.T) {
 	}
 	addr, _, _ := runWith(t, s, opts)
 	<-held
-	if _, resp, body := setUpThrough(t, apiary, addr); resp.StatusCode != http.StatusOK {
+	if _, _, resp, body := setUpThrough(t, apiary, addr); resp.StatusCode != http.StatusOK {
 		t.Fatalf("the end answered %d %s", resp.StatusCode, body)
 	}
 	eventually(t, "declared without setup_url", func() bool {
