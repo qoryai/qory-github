@@ -651,6 +651,13 @@ pull request, and starts no run.
   seconds and 5 minutes, then every 15 minutes until GitHub has the result.
 - A check fails when a check run ends as `failure` or `timed_out`, or a commit status is
   `failure` or `error`. A cancelled, skipped or neutral check run is not a failure.
+- `change.checks_failed` lists up to five of the failed checks by name in
+  `failed_checks`. A check of GitHub Actions also has its `log`: the output of the step
+  that failed, without time stamps and colour codes, at most its last 65536 characters.
+  The adapter shortens the logs further when the event would reach 1 MiB. It reads them
+  when it sends the event, for 30 seconds at most, and does not keep them. When a log
+  cannot be read, the event has the check's name alone. When another check of the same
+  commit fails, the adapter sends the event again with the new list.
 - A check runs while a check run has not completed, such as one that is queued, in
   progress or waiting for an approval, or while a commit status is `pending`. When one
   check fails while others still run, both `change.checks_failed` and
@@ -691,6 +698,9 @@ made earlier, follow
 [An App made on an earlier setup page](#an-app-made-on-an-earlier-setup-page).
 On an installation that has not approved Commit statuses, the adapter reads check runs
 alone, so a failed commit status sends no event there, and it logs that once a day.
+
+The adapter reads the log of a failed check with the permission Actions: read, in a token
+for that alone. On an installation that has not approved Actions, events have no logs.
 
 The adapter records an event as sent only once Qory Apiary takes it. Until then:
 

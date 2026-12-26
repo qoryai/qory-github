@@ -114,6 +114,56 @@ func (a *Adapter) watchOf(ctx context.Context, t watchRepo) (github.Watch, error
 	return github.Watch{Client: a.GitHub, Pacer: a.pacer(t.installation), Token: tok, Repository: t.repo}, nil
 }
 
+// checkLogsFor is the longest that the logs of one event's failed checks are read for, all
+// together.
+const checkLogsFor = 30 * time.Second
+
+// checkLogs is the sender's logs hook: the log of each of checks, failed checks of the
+// repository of the collection ref, "" for one that has none or cannot be read. The
+// token that reads them, see [github.Client.MintLogToken], reads nothing else and is not
+// kept. A refusal of it, or of a read with it, is logged and changes nothing else: the
+// event is sent without the log.
+func (a *Adapter) checkLogs(ctx context.Context, ref string, checks []github.FailedCheck) []string {
+	out := make([]string, len(checks))
+	if !slices.ContainsFunc(checks, github.FailedCheck.HasLog) {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, checkLogsFor)
+	defer cancel()
+	failed := func(err error, attrs ...any) {
+		a.log().Info("the log of a failed check could not be read, so its work item event is sent without it",
+			append(attrs, slog.String("collection", ref), slog.String("error", github.Scrubbed(err).Error()))...)
+	}
+	id, err := repositoryID(ref)
+	if err != nil {
+		failed(err)
+		return out
+	}
+	installation, ok, err := reachOf(a.Store, ref)
+	if err == nil && !ok {
+		err = errors.New("no installation reaches the repository")
+	}
+	if err != nil {
+		failed(err)
+		return out
+	}
+	token, err := a.GitHub.MintLogToken(ctx, a.AppID, a.Key, installation, id)
+	if err != nil {
+		failed(err)
+		return out
+	}
+	w := github.Watch{Client: a.GitHub, Pacer: a.pacer(installation), Repository: token.Repositories[id]}
+	for i, c := range checks {
+		if !c.HasLog() {
+			continue
+		}
+		if out[i], err = w.FailedLog(ctx, token, c); err != nil {
+			failed(err, slog.Int64("job", c.ID))
+		}
+	}
+	return out
+}
+
 // watchFailed is err of a read for the repository t: GitHub's 401 drops the
 // installation's tokens, and a refusal a retry does not change, a mint refused, an
 // installation suspended or something gone, is [Permanent].

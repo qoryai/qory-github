@@ -9,11 +9,13 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/qoryai/integrations/contracts"
+	"github.com/qoryai/qory-github"
 	"github.com/qoryai/qory-github/internal/store"
 )
 
@@ -60,6 +62,8 @@ func (a *Apiary) WorkItemEvent(ctx context.Context, req contracts.WorkItemEvent)
 // event of a base branch has Base, the branch's name, and is sent with Repository as
 // its collection_ref. Comment is set for the kind change.review_commented alone.
 // CommentAt is when the comment was made, for change.review_commented; it is not sent.
+// Checks are the failed checks an open change.checks_failed lists, without their logs,
+// which are read as the event is sent and never kept.
 // Queued is when the event was queued, in Unix nanoseconds, later than that of every
 // event queued before it in this process: it orders the outbox, oldest first, and
 // tells an entry from the newer event that replaces it.
@@ -73,6 +77,7 @@ type eventEntry struct {
 	Summary    string                  `json:"summary"`
 	Comment    *contracts.EventComment `json:"comment,omitempty"`
 	CommentAt  time.Time               `json:"comment_at,omitzero"`
+	Checks     []github.FailedCheck    `json:"checks,omitempty"`
 	Queued     int64                   `json:"queued"`
 }
 
@@ -226,7 +231,7 @@ func (o *outbox) remove(e eventEntry) error {
 //     backoff, see [eventFirstBackoff], and dropped when a try fails 24 hours after it
 //     was queued.
 //
-// No line names an event's summary or its comment.
+// No line names an event's summary, its comment or a check's log.
 type eventSender struct {
 	outbox *outbox
 	apiary *Apiary
@@ -234,6 +239,10 @@ type eventSender struct {
 	// repository, read as each one is sent, and false when serve does not watch the pull
 	// request: its events are then dropped. nil watches none.
 	subject func(repository string, number int) (eventSubject, bool, error)
+	// logs, when set, is the log of each of the failed checks of the repository, read as
+	// their event is sent, "" for one that has none or cannot be read. It returns within
+	// [checkLogsFor], since the other events wait meanwhile.
+	logs func(ctx context.Context, repository string, checks []github.FailedCheck) []string
 	// delivered, when set, is called with each event Qory Apiary answered with a signed
 	// 2xx, before the event leaves the outbox, and on no other answer.
 	delivered func(eventEntry)
@@ -371,6 +380,16 @@ func (s *eventSender) send(ctx context.Context, e eventEntry) {
 	} else {
 		req.CollectionRef = e.Repository
 	}
+	if len(e.Checks) > 0 {
+		logs := make([]string, len(e.Checks))
+		if s.logs != nil {
+			logs = s.logs(ctx, e.Repository, e.Checks)
+		}
+		for i, c := range e.Checks {
+			req.FailedChecks = append(req.FailedChecks, contracts.EventFailedCheck{Name: c.Name, Log: logs[i]})
+		}
+		fitLogs(&req)
+	}
 	// shortcut: the client waits out up to rateLimitedTries 429s itself, an hour each
 	// at most, without reading the outbox again, so an event that a newer one replaced
 	// meanwhile may still be sent, with the subject read before the wait; give the
@@ -416,6 +435,35 @@ func (s *eventSender) send(ctx context.Context, e eventEntry) {
 		s.log.Warn("Qory Apiary refused a work item event, so serve dropped it", slog.String("kind", e.Kind), slog.String("key", e.Key), slog.String("error", err.Error()))
 	default:
 		s.again(e, now, err, true)
+	}
+}
+
+// fitLogs shortens the logs of req, from their start, so that the request stays under
+// [contracts.MaxRequest] as it is sent. The room is shared: a log shorter than its share
+// stays whole and leaves the rest to the longer ones.
+func fitLogs(req *contracts.WorkItemEvent) {
+	size := func(v any) int {
+		b, _ := json.Marshal(v)
+		return len(b)
+	}
+	bare := *req
+	bare.Time = contracts.FormatTime(time.Time{})
+	bare.FailedChecks = slices.Clone(req.FailedChecks)
+	byLog := make([]*contracts.EventFailedCheck, len(req.FailedChecks))
+	for i := range req.FailedChecks {
+		bare.FailedChecks[i].Log = ""
+		byLog[i] = &req.FailedChecks[i]
+	}
+	slices.SortStableFunc(byLog, func(a, b *contracts.EventFailedCheck) int { return cmp.Compare(size(a.Log), size(b.Log)) })
+	const member = len(`,"log":`)
+	room := contracts.MaxRequest - 1 - size(bare)
+	for i, c := range byLog {
+		share := room/(len(byLog)-i) - member
+		if size(c.Log) > share {
+			r := []rune(c.Log)
+			c.Log = string(r[sort.Search(len(r), func(n int) bool { return size(string(r[n:])) <= share }):])
+		}
+		room -= member + size(c.Log)
 	}
 }
 
