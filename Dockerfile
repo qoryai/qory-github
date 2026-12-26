@@ -2,8 +2,8 @@
 # Qory Apiary, built from cmd/qory-github-server. The program qory-github, which qory's
 # gateway runs, is released as archives and is not in the image.
 #
-# The image is private: it exists only for the feature factory, which is off by default
-# and switched on by QORY_FEATURES, so the image sets QORY_FEATURES=factory below.
+# The image exists only for the feature factory, which is off by default and switched on by
+# QORY_FEATURES, so the image sets QORY_FEATURES=factory below.
 #
 # Build from the repository's root. The server's image is the default target, the last
 # stage below:
