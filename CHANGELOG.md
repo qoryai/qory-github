@@ -16,7 +16,6 @@ change what the program does, and notes it under Upgrading.
 - `qory-github-server serve` has the optional setting `webhook_url`, the https address
   GitHub sends the webhooks to, for example through a proxy. See
   [The address for webhooks](README.md#the-address-for-webhooks).
-||||||| 291cf16
 - `qory-github-server serve` keeps one comment with the outcome of the verification on the
   pull request of a `change_request` entry that has `verification`. It edits the comment
   when the outcome changes, says when newer commits have not been verified, and never
