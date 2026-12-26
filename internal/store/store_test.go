@@ -1,11 +1,14 @@
 package store
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -398,5 +401,60 @@ func TestSetOwnerDropsAnotherOwnersStateAlone(t *testing.T) {
 	}
 	if _, _, err := s.SetOwner("meta", "owner", "", drop); err == nil {
 		t.Error("an empty owner is taken")
+	}
+}
+
+// TestACopyTakenWhileWritesRunIsWhole copies the store again and again while deliveries
+// are added, and opens each copy: it holds every delivery added before that copy
+// began, each with its body.
+func TestACopyTakenWhileWritesRunIsWhole(t *testing.T) {
+	c := &clock{now: time.Now()}
+	s := open(t, filepath.Join(t.TempDir(), "state"), c)
+	var added atomic.Int64
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			d := delivery(fmt.Sprintf("%s-%d", guid1, i), 42)
+			d.Body = bytes.Repeat([]byte("b"), 20_000)
+			if _, _, err := s.AddDelivery(d); err != nil {
+				t.Error(err)
+				return
+			}
+			added.Add(1)
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-stopped
+	}()
+	for n := range 10 {
+		for target := added.Load() + 3; added.Load() < target; {
+			time.Sleep(time.Millisecond)
+		}
+		before := added.Load()
+		b, err := s.Copy()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(t.TempDir(), "state")
+		if err := errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(filepath.Join(dir, FileName), b, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		restored := open(t, dir, c)
+		for i := range before {
+			d, err := restored.Lookup(fmt.Sprintf("%s-%d", guid1, i))
+			if err != nil {
+				t.Fatalf("copy %d: delivery %d of %d: %v", n, i, before, err)
+			}
+			if d, err = restored.Load(d.Seq); err != nil || len(d.Body) != 20_000 {
+				t.Fatalf("copy %d: delivery %d: %d bytes, %v", n, i, len(d.Body), err)
+			}
+		}
 	}
 }

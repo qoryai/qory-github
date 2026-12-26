@@ -94,6 +94,12 @@ type Options struct {
 	// uploadWait replaces the waits between the App setup's uploads of the App, see
 	// [appSetup.retry].
 	uploadWait func(context.Context, time.Duration) error
+	// copyEvery and copyDirBound replace [stateCopyEvery] and [stateCopyDirBound] in a
+	// test, and reachCopyDir, when set, is called before each use of state_copy_dir: a
+	// test blocks there, as a folder that hangs does.
+	copyEvery    time.Duration
+	copyDirBound time.Duration
+	reachCopyDir func()
 }
 
 // endedIn is what serve does when Qory Apiary answers that a connection ended: it drops
@@ -132,8 +138,9 @@ func answeredIn(st *store.Store, log *slog.Logger, ended func(connection string)
 // see [Settings.check], and settings that give no enrolment when the state directory
 // holds none and enrolment_code_file is not set. When the settings give the enrolment,
 // it reads the access key's secret from its value or its file, so a wrong secret or
-// file stops it at once. Then it opens the store and listens; /health answers 200 from
-// then on.
+// file stops it at once. It refuses a state_copy_dir it must not copy the store to, see
+// [Settings.checkStateCopyDir]. Then it opens the store and listens; /health answers 200
+// from then on, and the store is copied to state_copy_dir, when set, see [stateCopier].
 //
 // serve goes through these phases, forward only, on the one listener. A start goes
 // through the App check or the no-App phase, never both.
@@ -205,6 +212,13 @@ func Run(ctx context.Context, s Settings, opts Options) error {
 			return err
 		}
 	}
+	if err := s.checkStateCopyDir(ctx, opts); err != nil {
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			log.Info("stopped")
+			return nil
+		}
+		return err
+	}
 	st, err := store.Open(s.StateDir, store.Options{})
 	if err != nil {
 		return err
@@ -224,6 +238,19 @@ func Run(ctx context.Context, s Settings, opts Options) error {
 		return err
 	}
 	log.Info("listening", slog.String("address", ln.Addr().String()))
+	if s.StateCopyDir != "" {
+		c := &stateCopier{store: st, dir: s.StateCopyDir, every: cmp.Or(opts.copyEvery, stateCopyEvery), log: log, reach: opts.reachCopyDir}
+		copyCtx, stopCopies := context.WithCancel(ctx)
+		copied := make(chan struct{})
+		go func() {
+			defer close(copied)
+			c.run(copyCtx)
+		}()
+		defer func() {
+			stopCopies()
+			<-copied
+		}()
+	}
 	r := &runner{
 		s: s, opts: opts, log: log, st: st, instance: instance,
 		creds:  &credentials{e: enrolment{keyID: s.AccessKeyID, key: accessKey, pin: s.ApiaryPublicKey, adapterID: s.AdapterID}},

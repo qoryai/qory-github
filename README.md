@@ -191,6 +191,51 @@ GitHub sends the App's webhooks to `qory-github-server serve` at `public_url` fo
   turn on **Active** if it is off. Until then, `serve` also receives the webhooks at
   `/v1/events`.
 
+## A copy of the adapter's state
+
+`qory-github-server serve` keeps its state in one file, `qory-github.db` in `state_dir`:
+the links to your organizations, its position in Qory Apiary's change feed, and the
+webhooks it has not handled. To back the state up, set `state_copy_dir`:
+
+| Setting | Environment variable | Required | Meaning |
+|---|---|---|---|
+| `state_copy_dir` | `QORY_GITHUB_STATE_COPY_DIR` | no | A folder that `serve` copies `qory-github.db` to at start and then every 5 minutes. Create the folder first, for one adapter only, and make it writable for the user that `serve` runs as. Left out, or an empty variable: no copy. |
+
+- Back up the file from this folder. Do not copy the file in `state_dir`: a copy made
+  during a write can be broken.
+- The copy contains texts of private issues and comments, so restrict who can read it.
+- The copy contains no access key, App key or GitHub token. Back up the access
+  key and the enrolment separately: the files `access-key` and `enrolment.json` in
+  `state_dir`, or the enrolment in your settings.
+- If a copy fails, `serve` goes on, logs an error and keeps the last copy. A copy older
+  than 15 minutes is late: read the log.
+
+### Restore the state
+
+1. Stop `serve`. If you also restore Qory Apiary's database, restore it to a moment no
+   earlier than this copy. Otherwise the adapter can skip changes, and a run's pull request
+   never opens.
+2. Copy the file into `state_dir` under another name, such as `restore.db`, then rename it
+   to `qory-github.db`. The user that `serve` runs as must own the folder, with mode
+   `0700`, and the file, with mode `0600`.
+3. If your settings do not contain the enrolment, put `access-key` and `enrolment.json`
+   back into `state_dir`, with the same owner and mode as the copy. If the key is lost,
+   revoke it in Qory Apiary and put a new enrolment code for the same adapter into the
+   file that `enrolment_code_file` names.
+4. Start `serve`.
+
+When `state_dir` has no `qory-github.db`, or an empty one, and `state_copy_dir` has a
+copy, `serve` does not start, so that a new state never replaces the copy.
+
+After the start, check what happened between the copy and the restore:
+
+- An organization that you connected after the copy is not linked: press **Install**
+  again.
+- If a run's pull request was closed or merged after the copy, a second pull request can
+  open for the same change: close the second one.
+- If a condition such as a failed check ended after the copy, a run can start for it:
+  cancel the run.
+
 ## An App made on an earlier setup page
 
 If you made the App on the setup page of `qory-github-server serve`, and the App has no

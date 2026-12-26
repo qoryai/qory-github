@@ -173,7 +173,7 @@ var serveVariables = []string{
 	"QORY_GITHUB_LISTEN", "QORY_GITHUB_STATE_DIR", "QORY_GITHUB_API_URL", "QORY_GITHUB_APIARY_URL", "QORY_GITHUB_APIARY_PUBLIC_URL",
 	"QORY_GITHUB_PUBLIC_URL", "QORY_GITHUB_ACCESS_KEY_ID", "QORY_GITHUB_ACCESS_KEY_SECRET", "QORY_GITHUB_ACCESS_KEY_SECRET_FILE", "QORY_GITHUB_APIARY_PUBLIC_KEY",
 	"QORY_GITHUB_ADAPTER_ID", "QORY_GITHUB_ENROLMENT_CODE_FILE", "QORY_GITHUB_PUBLIC_ADDRESS", "QORY_GITHUB_UPLOAD_RETRY_SECONDS",
-	"QORY_GITHUB_CALL_URL", "QORY_GITHUB_WEBHOOK_URL",
+	"QORY_GITHUB_CALL_URL", "QORY_GITHUB_WEBHOOK_URL", "QORY_GITHUB_STATE_COPY_DIR",
 }
 
 // TestServeReadsTheEnvironmentWithoutSettings runs serve whole without --settings, the
@@ -266,7 +266,8 @@ func TestAnotherUsersFileNamesQoryGithubServer(t *testing.T) {
 }
 
 // TestServeHelpSaysTheAppSetup pins the lines serve's help says of the App setup, of
-// /health, of webhook_url and of public_address, each a sentence whatever the help's line breaks.
+// /health, of webhook_url, of state_copy_dir and of public_address, each a sentence
+// whatever the help's line breaks.
 func TestServeHelpSaysTheAppSetup(t *testing.T) {
 	t.Setenv("QORY_FEATURES", "factory")
 	var out, errs bytes.Buffer
@@ -280,6 +281,7 @@ func TestServeHelpSaysTheAppSetup(t *testing.T) {
 		"upload_retry_seconds is how long the App setup tries again to store the App in Qory Apiary, 60 to 86400; left out, it is 600.",
 		"/health answers 200 from the first moment.",
 		"webhook_url, the https address GitHub sends the deliveries to, which may be left out for public_url followed by /v1/events;",
+		"state_copy_dir, an existing folder that serve copies its store to at start and then every 5 minutes, which may be left out;",
 		"public_address, false when GitHub cannot reach the webhook address: the App setup creates has its webhook inactive, and serve learns of changes on GitHub by pulling. Left out, it is true.",
 		"QORY_GITHUB_PUBLIC_ADDRESS for public_address",
 		"Without call_url, serve takes no call.",

@@ -9,6 +9,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -149,6 +150,24 @@ func Open(dir string, opts Options) (*Store, error) {
 // Close closes the store. A call that is under way finishes first; one made after
 // fails.
 func (s *Store) Close() error { return s.db.Close() }
+
+// Copy is a copy of the store as it is at one moment, the bytes of a store file, read
+// into memory while other calls go on. The caller writes it to a file after Copy
+// returns: a write that grows the store waits until the read ends, so no slow disk may
+// hold it up.
+func (s *Store) Copy() ([]byte, error) {
+	var b bytes.Buffer
+	err := s.db.View(func(tx *bolt.Tx) error {
+		// The read into b asks for bytes.MinRead more than what is left to read.
+		b.Grow(int(tx.Size()) + bytes.MinRead)
+		_, err := tx.WriteTo(&b)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading the store: %w", err)
+	}
+	return b.Bytes(), nil
+}
 
 // State is where a delivery is in its handling.
 type State string
