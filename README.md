@@ -212,7 +212,9 @@ webhooks it has not handled. To back the state up, set `state_copy_dir`:
 
 ### Restore the state
 
-1. Stop `serve`.
+1. Stop `serve`. If you also restore Qory Apiary's database, restore it to a moment no
+   earlier than this copy. Otherwise the adapter can skip changes, and a run's pull request
+   never opens.
 2. Copy the file into `state_dir` under another name, such as `restore.db`, then rename it
    to `qory-github.db`. The user that `serve` runs as must own the folder, with mode
    `0700`, and the file, with mode `0600`.
