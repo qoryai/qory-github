@@ -154,6 +154,42 @@ func TestAnOpenEventWithoutAListIsSentAgainOnce(t *testing.T) {
 	wantSent(t, e, "the second read", "open: build")
 }
 
+// TestARefusedEventIsNotSentForAnotherCheck: once Qory Apiary refused the event of a head,
+// another check that fails there queues nothing.
+func TestARefusedEventIsNotSentForAnotherCheck(t *testing.T) {
+	e := watchEnv(t)
+	applyFailed(t, e, "build")
+	e.sender.dropUndelivered(e.waiting(t)[0], true)
+	applyFailed(t, e, "build", "test")
+	if got := e.waiting(t); len(got) != 0 {
+		t.Errorf("queued %v", got)
+	}
+}
+
+// TestASecondCheckOfTheSameNameIsSent: jobs of two workflows can have one name. The second
+// one that fails sends the event again, and a job that runs again, with a new id, does not.
+func TestASecondCheckOfTheSameNameIsSent(t *testing.T) {
+	e := watchEnv(t)
+	apply := func(ids ...int64) {
+		t.Helper()
+		c := failedChecks()
+		for _, id := range ids {
+			c.Failed = append(c.Failed, github.FailedCheck{Name: "test", ID: id, App: "github-actions"})
+		}
+		if err := e.out.applyWatch(octoApp, watchReads{Pulls: map[int]pullReads{7: {Pull: pullAt(head1, nil), Checks: c}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(501)
+	wantSent(t, e, "the first", "open: test")
+	apply(601)
+	wantSent(t, e, "it runs again", "open: test")
+	apply(601, 502)
+	wantSent(t, e, "the second", "open: test", "open: test test")
+	apply(602, 603)
+	wantSent(t, e, "both run again", "open: test", "open: test test")
+}
+
 // TestACheckIsListedByItsNameOnOneLine: a name is cut to the contract's 300 characters on
 // one line, and a check with no visible name is left out.
 func TestACheckIsListedByItsNameOnOneLine(t *testing.T) {

@@ -234,15 +234,19 @@ func (m move) entries(at func(state, key, summary string) eventEntry, clearedSum
 // listChecks is the failed checks that change.checks_failed lists, five at most, and
 // whether one of them is not in last, the names listed before. Each name is one line, see
 // [summaryLine], and a check whose name has no visible character is left out. The checks
-// in last come first, so with more than five that fail the list stays as it is.
+// in last come first, so with more than five that fail the list stays as it is. Two
+// checks may have one name, as jobs of two workflows, so each name in last is one check.
 func listChecks(failed []github.FailedCheck, last []string) (list []github.FailedCheck, added bool) {
 	var others []github.FailedCheck
+	last = slices.Clone(last)
 	for _, c := range failed {
 		c.Name = summaryLine(c.Name)
+		i := slices.Index(last, c.Name)
 		switch {
 		case c.Name == "":
-		case slices.Contains(last, c.Name):
+		case i >= 0:
 			list = append(list, c)
+			last = slices.Delete(last, i, i+1)
 		default:
 			others = append(others, c)
 		}
