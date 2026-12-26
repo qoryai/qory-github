@@ -10,6 +10,9 @@ import (
 	"testing"
 )
 
+// testWebhookURL is a webhook address on another host than serve's public URL.
+const testWebhookURL = "https://hooks.example.com/webhooks/github"
+
 // TestServeManifestMakesTheWebhookInactiveWithoutAPublicAddress pins [ServeManifest]:
 // with active, the App serveManifest makes of Manifest, public or private as asked;
 // without it, the same App with its webhook inactive at the address Manifest gives a
@@ -17,15 +20,18 @@ import (
 func TestServeManifestMakesTheWebhookInactiveWithoutAPublicAddress(t *testing.T) {
 	for _, public := range []bool{true, false} {
 		want := Manifest("qory-acme", "https://qory-github.example.com/setup/created")
-		serveManifest(want, "https://qory-github.example.com", public)
-		got := ServeManifest("qory-acme", "https://qory-github.example.com/setup/created", "https://qory-github.example.com", public, true)
+		serveManifest(want, "https://qory-github.example.com", testWebhookURL, public)
+		got := ServeManifest("qory-acme", "https://qory-github.example.com/setup/created", "https://qory-github.example.com", testWebhookURL, public, true)
 		if a, b := mustJSON(got), mustJSON(want); a != b || got["public"] != public {
 			t.Errorf("active, public %v: %s\nwant %s", public, a, b)
 		}
+		if hook := mustJSON(got["hook_attributes"]); hook != `{"active":true,"url":"https://hooks.example.com/webhooks/github"}` {
+			t.Errorf("active, public %v: the webhook is %s", public, hook)
+		}
 	}
 	want := Manifest("qory-acme", "https://qory-github.example.com/setup/created")
-	serveManifest(want, "https://qory-github.example.com", true)
-	m := ServeManifest("qory-acme", "https://qory-github.example.com/setup/created", "https://qory-github.example.com", true, false)
+	serveManifest(want, "https://qory-github.example.com", testWebhookURL, true)
+	m := ServeManifest("qory-acme", "https://qory-github.example.com/setup/created", "https://qory-github.example.com", testWebhookURL, true, false)
 	hook, _ := json.Marshal(m["hook_attributes"])
 	if string(hook) != `{"active":false,"url":"https://github.com/qoryai/qory-github"}` {
 		t.Errorf("inactive: the webhook is %s", hook)
@@ -41,8 +47,8 @@ func TestServeManifestMakesTheWebhookInactiveWithoutAPublicAddress(t *testing.T)
 // [Manifest], which qory-github setup posts, keeps name.
 func TestServeManifestWithoutANameHasNoName(t *testing.T) {
 	for _, active := range []bool{true, false} {
-		named := ServeManifest("qory-acme", "https://qory-github.example.com/setup/created", "https://qory-github.example.com", false, active)
-		m := ServeManifest("", "https://qory-github.example.com/setup/created", "https://qory-github.example.com", false, active)
+		named := ServeManifest("qory-acme", "https://qory-github.example.com/setup/created", "https://qory-github.example.com", testWebhookURL, false, active)
+		m := ServeManifest("", "https://qory-github.example.com/setup/created", "https://qory-github.example.com", testWebhookURL, false, active)
 		if _, ok := m["name"]; ok {
 			t.Errorf("active %v: the manifest has a name: %v", active, m)
 		}

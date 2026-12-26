@@ -171,6 +171,26 @@ A token never gets more than the App has. The App `setup` creates has contents a
 requests `write` and metadata `read`. For more, for example `issues`, change the App's
 permissions on GitHub and accept the change on the installation.
 
+## The address for webhooks
+
+GitHub sends the App's webhooks to `qory-github-server serve` at `public_url` followed by
+`/v1/events`. To receive them at another address, for example through a proxy, set
+`webhook_url`:
+
+| Setting | Environment variable | Required | Meaning |
+|---|---|---|---|
+| `webhook_url` | `QORY_GITHUB_WEBHOOK_URL` | no | The full https address GitHub sends the webhooks to, such as `https://hooks.example.com/webhooks/github`. Left out, or an empty variable: `public_url` followed by `/v1/events`. |
+
+- The path has letters, digits, `-`, `.`, `_`, `~` and single slashes, with no slash at its
+  end. `serve` does not start with a path that it uses for something else: `/health`,
+  `/setup`, `/v1/connect`, `/v1/calls` or a path under one of the last three.
+- The proxy forwards the path unchanged to the address in `listen`.
+- An App that you create on the setup page gets the address, unless `public_address` is
+  false.
+- For an App that exists, open the App's settings on GitHub, change **Webhook URL**, and
+  turn on **Active** if it is off. Until then, `serve` also receives the webhooks at
+  `/v1/events`.
+
 ## An App made on an earlier setup page
 
 If you made the App on the setup page of `qory-github-server serve`, and the App has no

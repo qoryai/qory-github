@@ -74,7 +74,8 @@ var serveHelp = cli.Help{
 	Long: `Take the GitHub App's webhook deliveries at POST /v1/events, on plain HTTP: a
 proxy in front terminates TLS and passes each request on with its path unchanged.
 public_url is the adapter's host name only, such as https://github.example.com, so
-GitHub sends the deliveries to https://github.example.com/v1/events.
+GitHub sends the deliveries to https://github.example.com/v1/events, or to
+webhook_url when it is set.
 
 serve checks each delivery's signature with the App's webhook secret, keeps it in a
 store in the state directory and answers GitHub at once; it handles the delivery
@@ -98,9 +99,11 @@ they are one JSON document in FILE: listen, state_dir, apiary_url, public_url,
 access_key_id, access_key_secret_file, apiary_public_key and adapter_id; api_url,
 which may be left out for GitHub's API; apiary_public_url, where a person's browser
 is sent back to Qory Apiary, https, which may be left out for apiary_url;
-enrolment_code_file and call_url, which may be left out; public_address, false when
-GitHub cannot reach public_url: the App setup creates has its webhook inactive, and
-serve learns of changes on GitHub by pulling. Left out, it is true.
+webhook_url, the https address GitHub sends the deliveries to, which may be left out
+for public_url followed by /v1/events; enrolment_code_file and call_url, which may be
+left out; public_address, false when GitHub cannot reach the webhook address: the App
+setup creates has its webhook inactive, and serve learns of changes on GitHub by
+pulling. Left out, it is true.
 upload_retry_seconds is how long the App setup tries again to store the App in Qory
 Apiary, 60 to 86400; left out, it is 600. The access key's secret is in a file only
 its owner may read.

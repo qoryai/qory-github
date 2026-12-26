@@ -524,6 +524,79 @@ func TestPublicAddressIsTrueOrFalse(t *testing.T) {
 	}
 }
 
+// TestWebhookURLIsAnHTTPSAddressServeCanReceiveAt pins webhook_url, in the file and in
+// the environment: an https URL whose path serve uses for nothing else, taken with its
+// host in lower case; left out, or empty in the environment, public_url followed by
+// /v1/events; anything else refused with an error that starts with the fix and never
+// says the value.
+func TestWebhookURLIsAnHTTPSAddressServeCanReceiveAt(t *testing.T) {
+	inFile := func(v any) (Settings, error) {
+		doc := map[string]any{"listen": ":8080", "state_dir": "/d", "apiary_url": "https://apiary.example.com", "public_url": "https://github.example.com"}
+		if v != nil {
+			doc["webhook_url"] = v
+		}
+		b, _ := json.Marshal(doc)
+		return parseSettings(b)
+	}
+	inEnv := func(v string) (Settings, error) {
+		return ReadEnvironment(lookupIn(map[string]string{"QORY_GITHUB_LISTEN": ":8080", "QORY_GITHUB_STATE_DIR": "/d", "QORY_GITHUB_APIARY_URL": "https://apiary.example.com",
+			"QORY_GITHUB_PUBLIC_URL": "https://github.example.com", "QORY_GITHUB_WEBHOOK_URL": v}))
+	}
+	const host = "https://hooks.example.com"
+	for in, want := range map[string][2]string{
+		host + "/webhooks/github":                        {host + "/webhooks/github", "/webhooks/github"},
+		"HTTPS://Hooks.example.com:8443/Webhooks/g~1":    {host + ":8443/Webhooks/g~1", "/Webhooks/g~1"},
+		host + "/v1/events":                              {host + "/v1/events", "/v1/events"},
+		host + "/healthy":                                {host + "/healthy", "/healthy"},
+		host + "/setups":                                 {host + "/setups", "/setups"},
+		host + "/v1/connections":                         {host + "/v1/connections", "/v1/connections"},
+		host + "/" + strings.Repeat("a", 2047-len(host)): {host + "/" + strings.Repeat("a", 2047-len(host)), "/" + strings.Repeat("a", 2047-len(host))},
+	} {
+		s, err := inFile(in)
+		e, envErr := inEnv(in)
+		if err != nil || envErr != nil || s.webhookURL() != want[0] || s.webhookPath() != want[1] || e.webhookURL() != want[0] || e.webhookPath() != want[1] {
+			t.Errorf("%s: %q %v, %q %v", in, s.WebhookURL, err, e.WebhookURL, envErr)
+		}
+	}
+	s, err := inFile(nil)
+	e, envErr := inEnv("")
+	if want := "https://github.example.com/v1/events"; err != nil || envErr != nil || s.WebhookURL != "" || s.webhookURL() != want || e.webhookURL() != want || e.webhookPath() != WebhookPath {
+		t.Errorf("left out: %+v %v, %+v %v", s, err, e, envErr)
+	}
+	const fix = " to an https address without a query, such as https://hooks.example.com/webhooks/github: the settings "
+	refused := func(in string, want error) {
+		t.Helper()
+		if _, err := inFile(in); err == nil || err.Error() != "Set webhook_url"+fix+"are invalid: /webhook_url: "+want.Error() {
+			t.Errorf("%s: err %v", in, err)
+		}
+		if _, err := inEnv(in); err == nil || err.Error() != "Set QORY_GITHUB_WEBHOOK_URL"+fix+"in the environment are invalid: QORY_GITHUB_WEBHOOK_URL: "+want.Error() {
+			t.Errorf("%s: err %v", in, err)
+		}
+	}
+	for _, in := range []string{
+		"hooks.example.com/webhooks/github", "http://hooks.example.com/webhooks/github", "https:///webhooks/github", "https:webhooks/github",
+		"https://user@hooks.example.com/webhooks/github", "https://hooks.example.com:0/webhooks/github", " " + host + "/webhooks/github",
+		host, host + "/", host + "/webhooks/github/", host + "//webhooks", host + "/webhooks//github", host + "/webhooks/../setup", host + "/./setup", host + "/..",
+		host + "/webhooks/github?", host + "/webhooks/github?a=b", host + "/webhooks/github#", host + "/webhooks/github#a",
+		host + "/{path}", host + "/webhooks/{path...}", host + "/%73etup", host + "/web%2Fhooks", host + "/web hooks", host + "/wébhooks",
+		host + "/" + strings.Repeat("a", 2048-len(host)),
+	} {
+		refused(in, errWebhookURL)
+	}
+	for _, path := range []string{healthPath, setupPath, setupPath + "/created", connectPath, github.ConnectReturnPath, github.ConnectAuthorizedPath, "/v1/calls", callsPath + "read"} {
+		refused(host+path, errWebhookPath)
+	}
+	if _, err := inFile(7); err == nil || err.Error() != "Set webhook_url"+fix+"are invalid: /webhook_url: is not a string that is not empty" {
+		t.Errorf("a number: err %v", err)
+	}
+	if _, err := inFile(host + "/qak_secret"); err != errSecretInSettings {
+		t.Errorf("a secret in the file: err %v", err)
+	}
+	if _, err := inEnv(host + "/qak_secret"); err == nil || !strings.HasPrefix(err.Error(), "the environment variable QORY_GITHUB_WEBHOOK_URL holds what looks like an access key secret, qak_, ") || strings.Contains(err.Error(), "qak_secret") {
+		t.Errorf("a secret in the environment: err %v", err)
+	}
+}
+
 // TestAPublicURLLongerThan2037CharactersIsRefused pins the bound on public_url, which
 // keeps connect_url and setup_url within the contract's 2048 characters.
 func TestAPublicURLLongerThan2037CharactersIsRefused(t *testing.T) {
