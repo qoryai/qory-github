@@ -19,6 +19,8 @@ import (
 const (
 	maxEventSummary = 300
 	maxEventText    = 65536
+	// maxListedChecks is the most failed checks an event lists.
+	maxListedChecks = 5
 )
 
 // The summaries of the work item events, one line each that a person reads in Qory
@@ -229,6 +231,31 @@ func (m move) entries(at func(state, key, summary string) eventEntry, clearedSum
 	return out
 }
 
+// listChecks is the failed checks that change.checks_failed lists, five at most, and
+// whether one of them is not in last, the names listed before. Each name is one line, see
+// [summaryLine], and a check whose name has no visible character is left out. The checks
+// in last come first, so with more than five that fail the list stays as it is. Two
+// checks may have one name, as jobs of two workflows, so each name in last is one check.
+func listChecks(failed []github.FailedCheck, last []string) (list []github.FailedCheck, added bool) {
+	var others []github.FailedCheck
+	last = slices.Clone(last)
+	for _, c := range failed {
+		c.Name = summaryLine(c.Name)
+		i := slices.Index(last, c.Name)
+		switch {
+		case c.Name == "":
+		case i >= 0:
+			list = append(list, c)
+			last = slices.Delete(last, i, i+1)
+		default:
+			others = append(others, c)
+		}
+	}
+	added = len(others) > 0 && len(list) < maxListedChecks
+	list = append(list, others...)
+	return list[:min(len(list), maxListedChecks)], added
+}
+
 // baseEvents is the change.base_failed events of the base branch name of the repository
 // ref, from what serve read, r, with the states of the base's events that wait in the
 // outbox, states. It keeps in b the tip read, and changes nothing else in b: what Qory
@@ -265,16 +292,19 @@ var pullKinds = []string{contracts.EventChangeConflicted, contracts.EventChangeO
 // pullEvents is the events of the conditions of the pull request number of the
 // repository ref, d, from what serve read, r, at now, with the states of its events that
 // wait in the outbox, w; b is the record of its base branch, whose tip [baseEvents] has
-// set from the same reads. A key is open as [opens] has it. It keeps in d the head read
-// and closed_at, and changes nothing else in d: what Qory Apiary took as open changes
-// only when it answers an event, see [watchDelivered]. It sends no request.
+// set from the same reads. A key is open as [opens] has it. It keeps in d the head read,
+// closed_at and the failed checks listed, and changes nothing else in d: what Qory Apiary
+// took as open changes only when it answers an event, see [watchDelivered]. It sends no
+// request.
 //
 //   - change.conflicted holds when GitHub's mergeable is false, key {head}/{base tip};
 //     mergeable null, still computed, changes nothing.
 //   - change.out_of_date holds when the head is behind the base's tip, key
 //     {head}/{base tip}; a read without how far behind changes nothing.
 //   - change.checks_failed holds when the head's checks failed, key {head}. A new head
-//     clears the old key at once; checks pending or none change nothing else.
+//     clears the old key at once; checks pending or none change nothing else. It is
+//     queued again, with its key open, when another check of the head fails, see
+//     [listChecks].
 //   - change.checks_running holds while a check of the head runs, key {head}, whether
 //     or not another check failed. A new head clears the old key at once.
 //   - change.handed_over holds while the pull request read open is no draft, key the
@@ -377,12 +407,32 @@ func pullEvents(ref string, number int, d *watchedDraft, b *watchedBase, r pullR
 	case r.Checks != nil && (r.Checks.State == github.ChecksFailed || r.Checks.State == github.ChecksPassed):
 		holds := r.Checks.State == github.ChecksFailed
 		m := moveOf(open, true, holds, head, d.Refused[kind])
-		out = append(out, m.entries(at(kind), func(old string) string {
+		var last []string
+		if d.Listed.Key == head {
+			last = d.Listed.Names
+		}
+		list, added := listChecks(r.Checks.Failed, last)
+		if holds && added && head != d.Refused[kind] {
+			m.opened = head
+		}
+		var names []string
+		for _, c := range r.Checks.Failed {
+			names = append(names, c.Name)
+		}
+		events := m.entries(at(kind), func(old string) string {
 			if old != head {
 				return summaries.newCommits
 			}
 			return summaries.checksPass
-		}, summaries.checksFailed(r.Checks.Failed))...)
+		}, summaries.checksFailed(names))
+		if m.opened != "" {
+			events[len(events)-1].Checks = list
+			d.Listed = listedChecks{Key: head}
+			for _, c := range list {
+				d.Listed.Names = append(d.Listed.Names, c.Name)
+			}
+		}
+		out = append(out, events...)
 	case r.Checks != nil || r.Pull != nil:
 		out = append(out, newHead(at(kind), open, head)...)
 	}
@@ -669,15 +719,21 @@ func watchDelivered(o *outbox, log *slog.Logger) func(eventEntry) {
 // its key as seen, as a delivered one does, and a condition's event keeps its key as
 // refused for its pull request or base and kind, see [move]; a refused cleared event
 // also drops its key from the open keys. An event dropped for another reason changes
-// nothing, so the next read queues it again. A failure is logged with the event's kind
-// and key.
+// nothing but the failed checks listed, which it forgets, so the next read queues it
+// again. A failure is logged with the event's kind and key.
 func watchRefused(o *outbox, log *slog.Logger) func(eventEntry, bool) {
 	return func(e eventEntry, refused bool) {
-		if !refused {
+		if !refused && len(e.Checks) == 0 {
 			return
 		}
 		now := o.clock()
 		err := updateWatched(o.store, e.Repository, now, func(w *watched) error {
+			if !refused {
+				if d := w.Drafts[e.Number]; d != nil && d.Listed.Key == e.Key {
+					d.Listed = listedChecks{}
+				}
+				return nil
+			}
 			if e.Number == 0 {
 				if b := w.Bases[e.Base]; b != nil && e.Kind == contracts.EventChangeBaseFailed {
 					b.Refused = e.Key
@@ -707,7 +763,7 @@ func watchRefused(o *outbox, log *slog.Logger) func(eventEntry, bool) {
 			return nil
 		})
 		if err != nil {
-			log.Error("keeping a work item event Qory Apiary refused", slog.String("kind", e.Kind), slog.String("key", e.Key), slog.String("error", err.Error()))
+			log.Error("keeping a work item event Qory Apiary did not take", slog.String("kind", e.Kind), slog.String("key", e.Key), slog.String("error", err.Error()))
 		}
 	}
 }

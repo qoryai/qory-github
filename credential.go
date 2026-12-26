@@ -555,13 +555,14 @@ var errRequestLeftOut = errors.New("its error is left out, since it says the req
 // unsent is the error a request failed with, without the request. A *url.Error says the
 // URL, and with it the path, so what it wraps is kept alone: why the API could not be
 // reached, which may name its host and port, never a path. Should that say the path all
-// the same, it is left out.
+// the same, it is left out, and so is the error about a Location header that is not an
+// address, since it says the header, which can be a signed address.
 func unsent(err error, path string) error {
 	var u *url.Error
 	if errors.As(err, &u) {
 		err = u.Err
 	}
-	if err == nil || strings.Contains(err.Error(), path) {
+	if err == nil || strings.Contains(err.Error(), path) || strings.Contains(err.Error(), "Location header") {
 		return errRequestLeftOut
 	}
 	return err

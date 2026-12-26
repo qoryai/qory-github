@@ -79,13 +79,19 @@ func closedAt(headSHA, mergeSHA string) *github.PullRead {
 func runningChecks(failed ...string) *github.ChecksRead {
 	c := &github.ChecksRead{State: github.ChecksPending, Running: true, StatusesRead: true}
 	if len(failed) > 0 {
-		c.State, c.Failed = github.ChecksFailed, failed
+		c.State, c.Failed = github.ChecksFailed, failedChecks(failed...).Failed
 	}
 	return c
 }
 
+// failedChecks is the checks of a commit where those of names failed, each a job of
+// GitHub Actions whose id is 500 and its place in names.
 func failedChecks(names ...string) *github.ChecksRead {
-	return &github.ChecksRead{State: github.ChecksFailed, Failed: names, StatusesRead: true}
+	c := &github.ChecksRead{State: github.ChecksFailed, StatusesRead: true}
+	for i, name := range names {
+		c.Failed = append(c.Failed, github.FailedCheck{Name: name, ID: int64(500 + i), App: "github-actions"})
+	}
+	return c
 }
 
 func checksIn(state string) *github.ChecksRead {
@@ -229,6 +235,9 @@ func TestTheTransitionsOfAPullRequest(t *testing.T) {
 			d := &watchedDraft{ChangeRequestID: testChangeID, BaseBranch: "main", HeadSHA: head1, Open: map[string][]string{}}
 			for k, v := range tc.open {
 				d.Open[k] = []string{v}
+			}
+			if key := tc.open[checksKind]; key != "" {
+				d.Listed = listedChecks{Key: key, Names: []string{"build"}}
 			}
 			b := &watchedBase{Tip: tip1}
 			switch tc.tip {
