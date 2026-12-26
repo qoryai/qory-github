@@ -250,7 +250,8 @@ func newSetupRig(t *testing.T, active bool) *setupRig {
 	rig := &setupRig{t: t, gh: gh, server: server, log: log, dir: filepath.Join(dir, "state"), kept: make(chan *app, 2)}
 	rig.setup = &appSetup{
 		Store: st, GitHub: github.Client{API: gh.srv.URL}, PublicURL: "https://qory-github.example.com", ApiaryPublicURL: "https://apiary.example.com",
-		Active: active, Log: slog.New(slog.NewJSONHandler(log, nil)), Upload: rig.upload, UploadFor: time.Minute,
+		WebhookURL: "https://qory-github.example.com/v1/events",
+		Active:     active, Log: slog.New(slog.NewJSONHandler(log, nil)), Upload: rig.upload, UploadFor: time.Minute,
 		creds: &credentials{e: enrolment{pin: pinOf(server), adapterID: testAdapterID}},
 		setUp: func(a *app) { rig.kept <- a }, refusalEvery: time.Nanosecond, wait: rig.wait,
 	}
@@ -590,15 +591,22 @@ func TestASetupWithoutAPublicAddressMakesTheWebhookInactive(t *testing.T) {
 // the adapter's host name, with and without a trailing slash, as the settings take it:
 // the cookies are for /setup, the redirects and the form's action are /setup and the
 // paths under it, and the manifest's redirect, webhook, Setup URL and callback URL are
-// the origin followed by one slash and their path.
+// the origin followed by one slash and their path. With webhook_url set, the manifest's
+// webhook is that address and the rest is the same.
 func TestASetupAtAHostOnlyPublicURLSendsItsAddresses(t *testing.T) {
-	for _, in := range []string{"https://github.example.com", "https://github.example.com/"} {
+	for _, tc := range []struct{ in, webhookURL, hook string }{
+		{"https://github.example.com", "", "https://github.example.com/v1/events"},
+		{"https://github.example.com/", "", "https://github.example.com/v1/events"},
+		{"https://github.example.com", "https://hooks.example.com/webhooks/github", "https://hooks.example.com/webhooks/github"},
+	} {
+		in := tc.in
 		publicURL, err := checkPublicURL(in)
 		if err != nil {
 			t.Fatalf("%s: %v", in, err)
 		}
 		rig := newSetupRig(t, true)
 		rig.setup.PublicURL = publicURL
+		rig.setup.WebhookURL = Settings{PublicURL: publicURL, WebhookURL: tc.webhookURL}.webhookURL()
 		j := jar{}
 		w := rig.do(j, http.MethodGet, "/setup?state="+rig.pass(), nil)
 		ck := (&http.Response{Header: w.Header()}).Cookies()
@@ -613,7 +621,7 @@ func TestASetupAtAHostOnlyPublicURLSendsItsAddresses(t *testing.T) {
 		_, _, manifest := rig.account(j, token, "acme")
 		hook, _ := manifest["hook_attributes"].(map[string]any)
 		callbacks, _ := manifest["callback_urls"].([]any)
-		if manifest["redirect_url"] != "https://github.example.com/setup/created" || hook["url"] != "https://github.example.com/v1/events" ||
+		if manifest["redirect_url"] != "https://github.example.com/setup/created" || hook["url"] != tc.hook ||
 			manifest["setup_url"] != "https://github.example.com/v1/connect/return" ||
 			len(callbacks) != 1 || callbacks[0] != "https://github.example.com/v1/connect/authorized" {
 			t.Errorf("%s: the manifest is %v", in, manifest)

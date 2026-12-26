@@ -24,6 +24,8 @@ import (
 
 // WebhookPath is where serve receives the App's webhook deliveries, by POST,
 // [github.WebhookPath]: GitHub sends them to serve's public URL followed by this path.
+// With webhook_url set, serve receives them at that URL's path too, see
+// [Receiver.Path].
 const WebhookPath = github.WebhookPath
 
 // MaxBody is the largest delivery the receiver takes, 25 MiB: GitHub caps a payload at
@@ -99,6 +101,10 @@ type Receiver struct {
 	// is not logged, since GitHub sends some events, such as check_suite, for every
 	// commit. Nil keeps every delivery.
 	Wanted func(event string, body []byte) bool
+	// Path, when set, is the path of webhook_url, as [checkWebhookURL] takes it: the
+	// receiver takes deliveries there and at [WebhookPath], where an App created before
+	// webhook_url was set still sends them.
+	Path string
 
 	once sync.Once
 	// budget is the bytes of bodies held; maxBudget is its bound, which a test lowers,
@@ -165,11 +171,15 @@ func (rc *Receiver) give(n int64) {
 	rc.held -= n
 }
 
-// Mux is the receiver at [WebhookPath], POST alone. Another method on that path is
-// answered 405 and another path 404, as [http.ServeMux] answers them.
+// Mux is the receiver at [WebhookPath] and at [Receiver.Path], POST alone. Another
+// method on those paths is answered 405 and another path 404, as [http.ServeMux]
+// answers them.
 func (rc *Receiver) Mux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("POST "+WebhookPath, rc)
+	if rc.Path != "" && rc.Path != WebhookPath {
+		mux.Handle("POST "+rc.Path, rc)
+	}
 	return mux
 }
 

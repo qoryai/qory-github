@@ -111,7 +111,8 @@ func Manifest(name, redirect string) map[string]any {
 }
 
 // WebhookPath is where serve receives the App's webhook deliveries: the App's webhook
-// URL is serve's public URL, an origin, followed by this path.
+// URL is serve's public URL, an origin, followed by this path, unless serve's settings
+// give another address.
 const WebhookPath = "/v1/events"
 
 // The bounds of a webhook secret serve's receiver takes, which serve's setup page keeps
@@ -127,17 +128,17 @@ const (
 // otherwise private, so GitHub lets only the account that owns the App install it, and
 // Connect links only that account's installation, which a self-hosted organisation
 // wants; what Connect needs, see [ConnectManifest]; a webhook, active, at
-// [WebhookPath], for the events issues, issue_comment, repository, workflow_run,
+// webhookURL, for the events issues, issue_comment, repository, workflow_run,
 // pull_request, push, check_suite, check_run, status, pull_request_review and
 // pull_request_review_comment; and, in place of those [Manifest] sets, the permissions
 // metadata read, issues write, members read, contents write, pull_requests write,
 // actions write, checks write and statuses read, which an installation approves once,
 // when it is made. Each installation token serve mints is narrowed to its step all the
 // same, see [Client.MintListingToken] and [Client.MintInstallationToken].
-func serveManifest(m map[string]any, publicURL string, public bool) {
+func serveManifest(m map[string]any, publicURL, webhookURL string, public bool) {
 	ConnectManifest(m, publicURL)
 	m["public"] = public
-	m["hook_attributes"] = map[string]any{"url": publicURL + WebhookPath, "active": true}
+	m["hook_attributes"] = map[string]any{"url": webhookURL, "active": true}
 	m["default_events"] = []string{
 		"issues", "issue_comment", "repository", "workflow_run", "pull_request", "push",
 		"check_suite", "check_run", "status", "pull_request_review", "pull_request_review_comment",
@@ -150,15 +151,16 @@ func serveManifest(m map[string]any, publicURL string, public bool) {
 
 // ServeManifest is the App serve's App setup requests from GitHub: [Manifest] named
 // name, with GitHub's redirect to redirect, changed to the App serve needs under its
-// public URL publicURL, see [serveManifest]: public only when public is set, which the
-// instance admin picks on the setup page. Without active, its webhook is inactive at
-// the address [Manifest] gives a webhook, since GitHub cannot reach publicURL: GitHub
-// then sends the App no deliveries until a person sets the webhook's address and turns
-// it on, on the App's settings page; the API cannot turn it on. An empty name leaves
-// the member name out, and GitHub's page then opens with its name field empty.
-func ServeManifest(name, redirect, publicURL string, public, active bool) map[string]any {
+// public URL publicURL, its webhook at webhookURL, see [serveManifest]: public only when
+// public is set, which the instance admin picks on the setup page. Without active, its
+// webhook is inactive at the address [Manifest] gives a webhook, since GitHub cannot
+// reach webhookURL: GitHub then sends the App no deliveries until a person sets the
+// webhook's address and turns it on, on the App's settings page; the API cannot turn it
+// on. An empty name leaves the member name out, and GitHub's page then opens with its
+// name field empty.
+func ServeManifest(name, redirect, publicURL, webhookURL string, public, active bool) map[string]any {
 	m := Manifest(name, redirect)
-	serveManifest(m, publicURL, public)
+	serveManifest(m, publicURL, webhookURL, public)
 	if !active {
 		m["hook_attributes"] = Manifest(name, redirect)["hook_attributes"]
 	}

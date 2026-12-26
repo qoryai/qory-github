@@ -97,6 +97,8 @@ type appSetup struct {
 	// page that ends a setup links back to.
 	PublicURL       string
 	ApiaryPublicURL string
+	// WebhookURL is where GitHub sends the App's deliveries, see [Settings.webhookURL].
+	WebhookURL string
 	// Upload stores an App in Qory Apiary, see [runner.upload], and UploadFor is how
 	// long the setup tries again when an upload fails, upload_retry_seconds.
 	Upload    func(context.Context, *app) error
@@ -1154,7 +1156,7 @@ var submitScriptHash = func() string {
 func (a *appSetup) manifestPage(w http.ResponseWriter, s setupSession, name string) {
 	web := a.GitHub.Web()
 	org := orgOf(s.Login, s.Kind)
-	manifest, _ := json.Marshal(github.ServeManifest(name, a.PublicURL+setupPath+"/created", a.PublicURL, s.Public, a.Active))
+	manifest, _ := json.Marshal(github.ServeManifest(name, a.PublicURL+setupPath+"/created", a.PublicURL, a.WebhookURL, s.Public, a.Active))
 	writePage(w, http.StatusOK, pageCSP("form-action "+web+"; script-src "+submitScriptHash), manifestPageHTML, manifestView{
 		pageFrame: a.frame(2, true), Action: github.ManifestAction(web, org, s.State), Manifest: string(manifest), Org: org,
 	})

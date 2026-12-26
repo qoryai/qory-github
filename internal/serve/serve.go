@@ -450,7 +450,7 @@ func (r *runner) run(ctx context.Context, ln net.Listener) error {
 		log.Info("public_address is false: GitHub sends no webhooks, and serve learns of changes on GitHub by pulling")
 	}
 	r.setup = &appSetup{
-		Store: st, GitHub: github.Client{API: s.APIURL}, PublicURL: s.PublicURL, ApiaryPublicURL: cmp.Or(s.ApiaryPublicURL, s.ApiaryURL),
+		Store: st, GitHub: github.Client{API: s.APIURL}, PublicURL: s.PublicURL, ApiaryPublicURL: cmp.Or(s.ApiaryPublicURL, s.ApiaryURL), WebhookURL: s.webhookURL(),
 		Active: s.publicAddress(), Log: log, creds: r.creds, refusalEvery: r.opts.refusalEvery,
 		Upload: r.upload, UploadFor: s.uploadFor(), ctx: ctx, wait: r.opts.uploadWait,
 		setUp: func(kept *app) { r.setUp <- kept },
@@ -693,7 +693,7 @@ func (r *runner) serveApp(a *app, atStart bool) {
 	web := github.Client{API: s.APIURL}.Web()
 	r.apiary.PullsAlone = !s.publicAddress() || !a.webhookActive
 	if s.publicAddress() && !a.webhookActive {
-		log.Warn("the App's webhook was created inactive, so serve declares that it learns of changes by pulling; to change that, set the App's webhook URL to " + s.PublicURL + WebhookPath + " and turn the webhook on at " + a.settingsURL(web))
+		log.Warn("the App's webhook was created inactive, so serve declares that it learns of changes by pulling. To receive deliveries, set the App's webhook URL to " + s.webhookURL() + " and turn the webhook on at " + a.settingsURL(web) + ". To change the declaration, create a new App")
 	}
 	adapter := &Adapter{Store: st, GitHub: github.Client{API: s.APIURL}, AppID: a.id, Key: a.key, Slug: a.slug, Sink: r.apiary, Log: log}
 	r.apiary.Ended = adapter.forgetEnded(r.apiary.Ended)
@@ -713,7 +713,7 @@ func (r *runner) serveApp(a *app, atStart bool) {
 		wanted = adapter.wanted
 	}
 	worker := &Worker{Store: st, Handlers: handlers, Log: log}
-	rc := &Receiver{Secret: a.webhookSecret, Store: st, Log: log, Stored: worker.Notify, Handlers: handlers, Linked: linked, Wanted: wanted, refusalEvery: r.opts.refusalEvery}
+	rc := &Receiver{Secret: a.webhookSecret, Store: st, Log: log, Stored: worker.Notify, Handlers: handlers, Linked: linked, Wanted: wanted, Path: s.webhookPath(), refusalEvery: r.opts.refusalEvery}
 	in := r.creds.get()
 	connect := &Connect{
 		Store: st, Adapter: adapter, Pin: in.pin, AdapterID: in.adapterID, Key: in.key, ClientID: a.clientID, ClientSecret: a.clientSecret,
@@ -736,7 +736,7 @@ func (r *runner) serveApp(a *app, atStart bool) {
 	}
 	worker.Start()
 	r.router.set(&phase{health: healthServing, setup: r.setup, next: next})
-	log.Info("serving", slog.String("address", r.limited.Addr().String()), slog.String("path", WebhookPath))
+	log.Info("serving", slog.String("address", r.limited.Addr().String()), slog.String("path", s.webhookPath()))
 	r.start = func() func() {
 		if r.opts.feedStarts != nil {
 			r.opts.feedStarts()

@@ -188,7 +188,7 @@ func TestTheAppKeepsItsNewSlug(t *testing.T) {
 	_, log, stop := runWith(t, s, Options{feedSleep: shortSleep})
 	stop()
 	const line = `"level":"INFO","msg":"GitHub's answer has the slug qory-acme-2 for the App with app_id 777001 now, so serve uses qory-acme-2 in place of qory-acme"`
-	if strings.Count(log.String(), line) != 1 || !strings.Contains(log.String(), "/organizations/acme/settings/apps/qory-acme-2\"") || !strings.Contains(log.String(), lineServing) {
+	if strings.Count(log.String(), line) != 1 || !strings.Contains(log.String(), "/organizations/acme/settings/apps/qory-acme-2. ") || !strings.Contains(log.String(), lineServing) {
 		t.Errorf("the log: %s", log.String())
 	}
 	ups := apiary.uploaded()

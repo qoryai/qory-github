@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -62,6 +64,12 @@ type Settings struct {
 	// characters. serve serves /v1/connect, /setup, /v1/events and /health at the
 	// root of PublicURL's host, so the proxy in front must pass each path on unchanged.
 	PublicURL string
+	// WebhookURL is webhook_url: the address GitHub sends the App's deliveries to, https,
+	// as [checkWebhookURL] takes it, such as https://hooks.example.com/webhooks/github.
+	// serve receives the deliveries at its path, whatever the request's host, so the
+	// proxy in front must pass the path on unchanged. It may be left out, empty, for
+	// PublicURL/v1/events, see [Settings.webhookURL].
+	WebhookURL string
 	// AccessKeyID is the adapter's access key's id in Qory Apiary, ak_ and 16
 	// characters.
 	AccessKeyID string
@@ -87,8 +95,9 @@ type Settings struct {
 	// each 401, and a code it finds enrols a new key, see [reenroller]. With the
 	// enrolment in the settings, it never reads the file.
 	EnrolmentCodeFile string
-	// PublicAddress is public_address: whether GitHub reaches PublicURL, so the App
-	// serve's App setup creates has its webhook active there. nil, left out, is true.
+	// PublicAddress is public_address: whether GitHub reaches the webhook address, see
+	// [Settings.webhookURL], so the App serve's App setup creates has its webhook active
+	// there. nil, left out, is true.
 	// false makes that App's webhook inactive, and serve declares to Qory Apiary that it
 	// learns of changes on GitHub by pulling, see [Settings.publicAddress].
 	PublicAddress *bool
@@ -137,13 +146,14 @@ func (v SecretValue) LogValue() slog.Value { return slog.StringValue(v.String())
 
 // fields are the settings' fields, in the order an error lists the missing ones. A
 // field that is added later is added here and in [settingsOf]'s switch.
-var fields = []string{"listen", "state_dir", "api_url", "public_git_url", "public_raw_url", "public_api_url", "apiary_url", "apiary_public_url", "public_url", "access_key_id", "access_key_secret_file", "apiary_public_key", "adapter_id", "enrolment_code_file", "public_address", "upload_retry_seconds", "call_url"}
+var fields = []string{"listen", "state_dir", "api_url", "public_git_url", "public_raw_url", "public_api_url", "apiary_url", "apiary_public_url", "public_url", "webhook_url", "access_key_id", "access_key_secret_file", "apiary_public_key", "adapter_id", "enrolment_code_file", "public_address", "upload_retry_seconds", "call_url"}
 
 // required are the fields the settings always give. api_url may be left out for
 // GitHub's API, public_git_url, public_raw_url and public_api_url for GitHub's hosts of
-// a public read, apiary_public_url for apiary_url, enrolment_code_file and call_url,
-// which have no default, public_address for true, and upload_retry_seconds for
-// [defaultUploadRetry]; the others are in a group, see [groups].
+// a public read, apiary_public_url for apiary_url, webhook_url for public_url followed
+// by /v1/events, enrolment_code_file and call_url, which have no default,
+// public_address for true, and upload_retry_seconds for [defaultUploadRetry]; the
+// others are in a group, see [groups].
 var required = []string{"listen", "state_dir", "apiary_url", "public_url"}
 
 // secretFields are the fields that name a file that contains a secret, which the
@@ -296,6 +306,19 @@ func (s Settings) check() error {
 // publicAddress is public_address: true when the settings leave it out.
 func (s Settings) publicAddress() bool { return s.PublicAddress == nil || *s.PublicAddress }
 
+// webhookURL is where GitHub sends the App's deliveries: webhook_url, or public_url
+// followed by [WebhookPath] when the settings leave it out.
+func (s Settings) webhookURL() string { return cmp.Or(s.WebhookURL, s.PublicURL+WebhookPath) }
+
+// webhookPath is the path of [Settings.webhookURL], where serve receives the deliveries.
+func (s Settings) webhookPath() string {
+	u, err := url.Parse(s.WebhookURL)
+	if err != nil {
+		return WebhookPath
+	}
+	return cmp.Or(u.Path, WebhookPath)
+}
+
 // uploadFor is upload_retry_seconds as a duration: [defaultUploadRetry] seconds when the
 // settings leave it out.
 func (s Settings) uploadFor() time.Duration {
@@ -320,11 +343,11 @@ var adapterIDShape = regexp.MustCompile(`^na_[0-9a-hjkmnp-tv-z]{16}$`)
 // but white space. listen, state_dir, apiary_url and public_url are required. api_url
 // may be left out for GitHub's API; public_git_url, public_raw_url and public_api_url,
 // for a test, for GitHub's hosts of a public read; apiary_public_url for apiary_url,
-// enrolment_code_file, call_url, public_address, a JSON boolean, for true, and
-// upload_retry_seconds, a JSON integer, for [defaultUploadRetry]. The enrolment's
-// fields, access_key_id, access_key_secret_file, apiary_public_key and adapter_id, are
-// given all or none. Run refuses
-// settings that give no enrolment when the state directory holds none and
+// webhook_url for public_url followed by /v1/events, enrolment_code_file, call_url,
+// public_address, a JSON boolean, for true, and upload_retry_seconds, a JSON integer,
+// for [defaultUploadRetry]. The enrolment's fields, access_key_id,
+// access_key_secret_file, apiary_public_key and adapter_id, are given all or none. Run
+// refuses settings that give no enrolment when the state directory holds none and
 // enrolment_code_file is not set. A field it does not know is refused. An error says
 // where the settings are wrong and what is wrong there, never a value: a field's name
 // is quoted as Go quotes a string. Settings that hold what looks like a secret
@@ -547,6 +570,10 @@ func settingsOf(doc map[string]json.RawMessage, values map[string]SecretValue, s
 			if s.PublicURL, err = text(raw); err == nil {
 				s.PublicURL, err = checkPublicURL(s.PublicURL)
 			}
+		case "webhook_url":
+			if s.WebhookURL, err = text(raw); err == nil {
+				s.WebhookURL, err = checkWebhookURL(s.WebhookURL)
+			}
 		case "access_key_id":
 			if s.AccessKeyID, err = text(raw); err == nil && accesskey.CheckID(s.AccessKeyID) != nil {
 				err = errors.New("is not ak_ and 16 lower-case Crockford base32 characters")
@@ -576,6 +603,9 @@ func settingsOf(doc map[string]json.RawMessage, values map[string]SecretValue, s
 		}
 		if err != nil && name == "public_url" {
 			return Settings{}, fmt.Errorf("Set %s %s: %s are invalid: %s: %w", src.name(name), publicURLFix, src.what(), src.pointer(name), err)
+		}
+		if err != nil && name == "webhook_url" {
+			return Settings{}, fmt.Errorf("Set %s %s: %s are invalid: %s: %w", src.name(name), webhookURLFix, src.what(), src.pointer(name), err)
 		}
 		if err != nil && slices.Contains(publicBaseFields, name) {
 			return Settings{}, fmt.Errorf("Set %s %s: %s are invalid: %s: %w", src.name(name), publicBaseFix, src.what(), src.pointer(name), err)
@@ -702,6 +732,50 @@ func checkPublicURL(s string) (string, error) {
 		return "", fmt.Errorf("is longer than %d characters", maxPublicURL)
 	}
 	return u, err
+}
+
+// webhookURLFix is the fix every error about webhook_url starts with, after "Set " and
+// the setting's name.
+const webhookURLFix = "to an https address without a query, such as https://hooks.example.com/webhooks/github"
+
+// webhookPathShape is a path of webhook_url: segments of the characters no URL escapes,
+// so the path is the same in the App's webhook URL, in a proxy and in [http.ServeMux],
+// and has no { or }, which ServeMux reads as a wildcard.
+var webhookPathShape = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
+
+// The errors of a webhook_url, which quote nothing.
+var (
+	errWebhookURL  = errors.New("is not an https URL of at most 2048 characters, without a user, a query or a fragment, whose path has parts of letters, digits, -, ., _ and ~, none empty, . or .., and no slash at its end")
+	errWebhookPath = errors.New("has a path serve uses for something else: /health, /setup, /v1/connect or /v1/calls/")
+)
+
+// checkWebhookURL takes webhook_url: an https origin as [github.CheckPublicURL] takes
+// one, followed by a path of [webhookPathShape] that has no . or .. segment, at most
+// 2048 characters. It refuses one that holds what looks like a secret, and the paths
+// serve answers with anything but the receiver, and those under them. It returns the
+// URL with its scheme and host in lower case.
+func checkWebhookURL(s string) (string, error) {
+	if accesskey.ContainsSecret(s) || len(s) > 2048 {
+		return "", errWebhookURL
+	}
+	u, err := url.Parse(s)
+	if err != nil || !webhookPathShape.MatchString(u.Path) || path.Clean(u.Path) != u.Path {
+		return "", errWebhookURL
+	}
+	// An escaped path is not the end of s, so CheckPublicURL refuses it as a path.
+	origin, err := github.CheckPublicURL(strings.TrimSuffix(s, u.Path))
+	if err != nil {
+		return "", errWebhookURL
+	}
+	if u.Path == healthPath {
+		return "", errWebhookPath
+	}
+	for _, taken := range []string{setupPath + "/", connectPath + "/", callsPath} {
+		if strings.HasPrefix(u.Path+"/", taken) {
+			return "", errWebhookPath
+		}
+	}
+	return origin + u.Path, nil
 }
 
 // callURLShape is the contract's pattern for a URL, definitions.schema.json's url, which

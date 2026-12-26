@@ -146,7 +146,7 @@ func checkPhase(t *testing.T, addr, health, unavailable string) {
 	if unavailable == "" {
 		return
 	}
-	for _, rq := range []struct{ method, target string }{{http.MethodPost, WebhookPath}, {http.MethodGet, "/v1/connect?state=x"}, {http.MethodGet, "/other"}, {http.MethodGet, "/base/health"}} {
+	for _, rq := range []struct{ method, target string }{{http.MethodPost, WebhookPath}, {http.MethodPost, "/webhooks/github"}, {http.MethodGet, "/v1/connect?state=x"}, {http.MethodGet, "/other"}, {http.MethodGet, "/base/health"}} {
 		resp, body := fetch(t, nil, rq.method, addr, rq.target, strings.NewReader(body1), nil)
 		if resp.StatusCode != http.StatusServiceUnavailable || body != unavailable+"\n" || resp.Header.Get("Content-Type") != "text/plain; charset=utf-8" || resp.Header.Get("X-Content-Type-Options") != "nosniff" ||
 			resp.Header.Get("Referrer-Policy") != "no-referrer" {
@@ -567,23 +567,80 @@ func TestTheDeclarationWithSetupURLIsAnsweredFirst(t *testing.T) {
 
 // TestAnAppWithAnInactiveWebhookDeclaresPulling pins that an App whose webhook was
 // created inactive makes serve declare that it does not send changes, with the line
-// that says how to change that, though public_address is true.
+// that says how to receive deliveries, at public_url followed by /v1/events or at
+// webhook_url, though public_address is true.
 func TestAnAppWithAnInactiveWebhookDeclaresPulling(t *testing.T) {
+	for webhookURL, address := range map[string]string{
+		"": "https://qory-github.example.com/v1/events",
+		"https://hooks.example.com/webhooks/github": "https://hooks.example.com/webhooks/github",
+	} {
+		dir := t.TempDir()
+		access := newKey(t)
+		apiary := newFakeApiary(t, access)
+		s := settingsFiles(t, dir, access, apiary.srv.URL, pinOf(apiary.server))
+		s.WebhookURL = webhookURL
+		apiary.storeApp(setupApp().with(func(a *app) { a.webhookActive = false }))
+		_, log, _ := runWith(t, s, Options{feedSleep: shortSleep})
+		eventually(t, "declared", func() bool { return len(apiary.sent(routeAdapter)) > 0 })
+		got, _ := json.Marshal(apiary.sent(routeAdapter)[0].body["sync"])
+		if !strings.Contains(string(got), `"sends_changes":false`) || apiary.sent(routeAdapter)[0].body["setup_url"] != nil {
+			t.Errorf("declared %s", apiary.sent(routeAdapter)[0].raw)
+		}
+		want := `"msg":"the App's webhook was created inactive, so serve declares that it learns of changes by pulling. To receive deliveries, set the App's webhook URL to ` + address + ` and turn the webhook on at ` + s.APIURL + `/organizations/acme/settings/apps/qory-acme. To change the declaration, create a new App"`
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the log: %s", log.String())
+		}
+	}
+}
+
+// TestServeTakesDeliveriesAtTheWebhookURLsPath runs serve with webhook_url on another
+// host than public_url: a signed delivery is taken at its path, whatever the request's
+// Host, and at /v1/events; there, a wrong signature and a body over the bound are
+// refused as at /v1/events, and another path or method is not taken.
+func TestServeTakesDeliveriesAtTheWebhookURLsPath(t *testing.T) {
 	dir := t.TempDir()
 	access := newKey(t)
 	apiary := newFakeApiary(t, access)
 	s := settingsFiles(t, dir, access, apiary.srv.URL, pinOf(apiary.server))
-	apiary.storeApp(setupApp().with(func(a *app) { a.webhookActive = false }))
-	_, log, _ := runWith(t, s, Options{feedSleep: shortSleep})
-	eventually(t, "declared", func() bool { return len(apiary.sent(routeAdapter)) > 0 })
-	got, _ := json.Marshal(apiary.sent(routeAdapter)[0].body["sync"])
-	if !strings.Contains(string(got), `"sends_changes":false`) || apiary.sent(routeAdapter)[0].body["setup_url"] != nil {
-		t.Errorf("declared %s", apiary.sent(routeAdapter)[0].raw)
+	s.WebhookURL = "https://hooks.example.com/webhooks/github"
+	hs := &Handlers{}
+	hs.HandleFunc("issues", func(context.Context, Delivery) error { return nil })
+	addr, log, _ := runWith(t, s, Options{Handlers: hs, feedSleep: shortSleep})
+	const path = "/webhooks/github"
+	for _, tc := range []struct {
+		name, method, path, host, guid, sig string
+		want                                int
+	}{
+		{"the public host", http.MethodPost, path, "hooks.example.com", guid1, sign(body1), http.StatusAccepted},
+		{"another host", http.MethodPost, path, "other.example.com", guid2, sign(body1), http.StatusAccepted},
+		{"/v1/events", http.MethodPost, WebhookPath, "qory-github.example.com", guid3, sign(body1), http.StatusAccepted},
+		{"a wrong signature", http.MethodPost, path, "hooks.example.com", guid1, sign("other"), http.StatusUnauthorized},
+		{"no signature", http.MethodPost, path, "hooks.example.com", guid1, "", http.StatusUnauthorized},
+		{"another method", http.MethodGet, path, "hooks.example.com", guid1, sign(body1), http.StatusMethodNotAllowed},
+		{"a path under it", http.MethodPost, path + "/x", "hooks.example.com", guid1, sign(body1), http.StatusNotFound},
+		{"another path", http.MethodPost, "/webhooks/helpdesk", "hooks.example.com", guid1, sign(body1), http.StatusNotFound},
+	} {
+		h := http.Header{"Host": {tc.host}, "X-Github-Event": {"issues"}, "X-Github-Delivery": {tc.guid}, "X-Hub-Signature-256": {tc.sig}}
+		if resp, body := fetch(t, nil, tc.method, addr, tc.path, strings.NewReader(body1), h); resp.StatusCode != tc.want {
+			t.Errorf("%s: answered %d %q, want %d", tc.name, resp.StatusCode, body, tc.want)
+		}
 	}
-	want := `"msg":"the App's webhook was created inactive, so serve declares that it learns of changes by pulling; to change that, set the App's webhook URL to https://qory-github.example.com/v1/events and turn the webhook on at ` + s.APIURL + `/organizations/acme/settings/apps/qory-acme"`
-	if !strings.Contains(log.String(), want) {
+	if !strings.Contains(log.String(), `"path":"/webhooks/github"`) {
 		t.Errorf("the log: %s", log.String())
 	}
+	// The bound on a body holds at the path too.
+	rc := &Receiver{Secret: []byte(secret), Path: path}
+	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body1))
+	r.Header.Set("X-GitHub-Event", "issues")
+	r.Header.Set("X-GitHub-Delivery", guid1)
+	r.ContentLength = MaxBody + 1
+	w := httptest.NewRecorder()
+	rc.Mux().ServeHTTP(w, r)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("a body over the bound: %d", w.Code)
+	}
+	// webhook_url may have the path /v1/events.
+	(&Receiver{Path: WebhookPath}).Mux()
 }
 
 // TestAnInactiveAppWithoutAPublicAddressSaysPullingOnce pins that an App whose webhook
