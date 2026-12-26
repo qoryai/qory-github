@@ -70,6 +70,9 @@ type watched struct {
 // is not sent. It is zero for a pull request a change_request entry opened, whose
 // comments are all sent.
 //
+// Listed are the names of the failed checks that the last change.checks_failed queued
+// had, and its key, so the event is sent again only for another check, see [listChecks].
+//
 // Verification is the outcome in the comment that the adapter keeps on the pull request,
 // nil when it wrote none, and VerificationNewer whether that comment says that newer
 // commits have not been verified, see [Adapter.keepVerification].
@@ -90,9 +93,16 @@ type watchedDraft struct {
 	Person          bool                `json:"person,omitempty"`
 	BehindAt        string              `json:"behind_at,omitempty"`
 	CommentsFrom    time.Time           `json:"comments_from,omitzero"`
+	Listed          listedChecks        `json:"listed,omitzero"`
 
 	Verification      *contracts.ChangeVerification `json:"verification,omitempty"`
 	VerificationNewer bool                          `json:"verification_newer,omitempty"`
+}
+
+// listedChecks are the names of the failed checks of the head commit Key.
+type listedChecks struct {
+	Key   string   `json:"key"`
+	Names []string `json:"names"`
 }
 
 // watchedBase is a base branch that a watched pull request goes into. Tip is its head

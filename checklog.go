@@ -34,16 +34,22 @@ func (c Client) MintLogToken(ctx context.Context, appID string, key *rsa.Private
 	return t, nil
 }
 
-// FailedCheck is a failed check run whose log [Watch.FailedLog] reads: its id, and the
-// slug of the App that made it.
+// FailedCheck is a failed check of a commit, as [Watch.Checks] reads it: the name of the
+// check run or the context of the commit status, and for a check run its id and the slug
+// of the App that made it.
 type FailedCheck struct {
-	ID  int64
-	App string
+	Name string `json:"name"`
+	ID   int64  `json:"id,omitempty"`
+	App  string `json:"app,omitempty"`
 }
 
 // actionsApp is the slug of GitHub Actions, the one App whose check runs have a log on
 // GitHub: the id of its check run is the id of the job.
 const actionsApp = "github-actions"
+
+// HasLog is whether the check is a job of GitHub Actions, whose log [Watch.FailedLog]
+// reads.
+func (c FailedCheck) HasLog() bool { return c.App == actionsApp && c.ID > 0 }
 
 const (
 	// logTimeout is how long the download of a log may take.
@@ -79,7 +85,7 @@ func (w Watch) FailedLog(ctx context.Context, token InstallationToken, check Fai
 	if err != nil {
 		return "", err
 	}
-	if check.App != actionsApp || check.ID <= 0 {
+	if !check.HasLog() {
 		return "", errors.New(reading + ": the check is not a job of GitHub Actions")
 	}
 	path := repo + "/actions/jobs/" + strconv.FormatInt(check.ID, 10)

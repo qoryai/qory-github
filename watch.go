@@ -54,9 +54,9 @@ const (
 type ChecksRead struct {
 	// State is [ChecksFailed], [ChecksPending], [ChecksPassed] or [ChecksNone].
 	State string
-	// Failed are the names of the failed check runs, then the contexts of the failed
-	// commit statuses, in GitHub's order; empty unless State is [ChecksFailed].
-	Failed []string
+	// Failed are the failed check runs, then the failed commit statuses, in GitHub's
+	// order; empty unless State is [ChecksFailed].
+	Failed []FailedCheck
 	// Running is whether a check run is queued or in progress, or a commit status is
 	// pending, whatever State is: a check can fail while others still run.
 	Running bool
@@ -410,13 +410,17 @@ func (w Watch) Checks(ctx context.Context, sha string) (ChecksRead, error) {
 	if !shaShape.MatchString(sha) {
 		return ChecksRead{}, errors.New(runs + ": the commit's id is not one")
 	}
-	var failed []string
+	var failed []FailedCheck
 	var pending, some bool
 	type ghRuns struct {
 		CheckRuns []struct {
+			ID         int64  `json:"id"`
 			Name       string `json:"name"`
 			Status     string `json:"status"`
 			Conclusion string `json:"conclusion"`
+			App        struct {
+				Slug string `json:"slug"`
+			} `json:"app"`
 		} `json:"check_runs"`
 	}
 	err = readPages(ctx, w, runs, repo+"/commits/"+sha+"/check-runs?filter=latest&per_page=100", func(page ghRuns) {
@@ -426,7 +430,7 @@ func (w Watch) Checks(ctx context.Context, sha string) (ChecksRead, error) {
 			case r.Status != "completed":
 				pending = true
 			case slices.Contains(failedConclusions, r.Conclusion):
-				failed = append(failed, r.Name)
+				failed = append(failed, FailedCheck{Name: r.Name, ID: r.ID, App: r.App.Slug})
 			}
 		}
 	})
@@ -448,7 +452,7 @@ func (w Watch) Checks(ctx context.Context, sha string) (ChecksRead, error) {
 				some = true
 				switch s.State {
 				case "failure", "error":
-					failed = append(failed, s.Context)
+					failed = append(failed, FailedCheck{Name: s.Context})
 				case "pending":
 					pending = true
 				}

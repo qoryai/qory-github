@@ -30,6 +30,14 @@ type watchFake struct {
 	runs         map[string][]map[string]any
 	statuses     map[string][]map[string]any
 	pullComments map[string][]map[string]any
+	// jobs are the jobs of GitHub Actions, by id, and logAt the address that the download
+	// of a job's log is redirected to, 404 when it is not set. logMint is the status of the
+	// mint of the token that reads them, zero for 201, and logAuth the Authorization of
+	// each request for a job.
+	jobs    map[string]string
+	logAt   map[string]string
+	logMint int
+	logAuth []string
 }
 
 // commentsShape is the path after acme/widgets of a list of a pull request's comments
@@ -46,7 +54,7 @@ func watchRoute(path string) (string, bool) {
 	if commentsShape.MatchString(rest) {
 		return rest, true
 	}
-	for _, p := range []string{"git/ref/heads/", "compare/", "commits/"} {
+	for _, p := range []string{"git/ref/heads/", "compare/", "commits/", "actions/jobs/"} {
 		if strings.HasPrefix(rest, p) {
 			return rest, true
 		}
@@ -81,6 +89,18 @@ func (f *fakeGitHub) watchAPI(w http.ResponseWriter, r *http.Request, rest strin
 	case strings.HasPrefix(rest, "commits/") && strings.HasSuffix(rest, "/status"):
 		statuses := append([]map[string]any{}, f.statuses[strings.TrimSuffix(strings.TrimPrefix(rest, "commits/"), "/status")]...)
 		enc.Encode(map[string]any{"state": "pending", "statuses": statuses})
+	case strings.HasPrefix(rest, "actions/jobs/"):
+		f.logAuth = append(f.logAuth, r.Header.Get("Authorization"))
+		id, log := strings.CutSuffix(strings.TrimPrefix(rest, "actions/jobs/"), "/logs")
+		switch {
+		case log && f.logAt[id] != "":
+			w.Header().Set("Location", f.logAt[id])
+			w.WriteHeader(302)
+		case !log && f.jobs[id] != "":
+			io.WriteString(w, f.jobs[id])
+		default:
+			notFound()
+		}
 	case commentsShape.MatchString(rest):
 		enc.Encode(append([]map[string]any{}, f.pullComments[rest]...))
 	default:
@@ -95,7 +115,7 @@ func failedRun(name string) map[string]any {
 
 // newWatchFake is a [watchFake] with nothing in it.
 func newWatchFake() watchFake {
-	return watchFake{tips: map[string]string{}, behind: map[string]int{}, runs: map[string][]map[string]any{}, statuses: map[string][]map[string]any{}, pullComments: map[string][]map[string]any{}}
+	return watchFake{tips: map[string]string{}, behind: map[string]int{}, runs: map[string][]map[string]any{}, statuses: map[string][]map[string]any{}, pullComments: map[string][]map[string]any{}, jobs: map[string]string{}, logAt: map[string]string{}}
 }
 
 // newWatchWired is the adapter whole with an outbox of work item events and its sender,
@@ -116,7 +136,7 @@ func newWatchWired(t *testing.T) *wired {
 	w.gh.mu.Lock()
 	w.gh.watchFake = newWatchFake()
 	w.gh.mu.Unlock()
-	s := &eventSender{outbox: w.adapter.events, apiary: w.client, log: w.client.Log, subject: watchSubjectOf(w.st), delivered: watchDelivered(w.adapter.events, w.client.Log), dropped: watchRefused(w.adapter.events, w.client.Log)}
+	s := &eventSender{outbox: w.adapter.events, apiary: w.client, log: w.client.Log, subject: watchSubjectOf(w.st), logs: w.adapter.checkLogs, delivered: watchDelivered(w.adapter.events, w.client.Log), dropped: watchRefused(w.adapter.events, w.client.Log)}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); s.run(ctx) }()

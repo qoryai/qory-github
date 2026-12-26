@@ -701,7 +701,7 @@ func (r *runner) serveApp(a *app, atStart bool) {
 	// to, see [outbox.applyWatch], and its sender, which keeps in the watch record what
 	// Qory Apiary took, see [watchDelivered].
 	adapter.events = newOutbox(st, r.apiary.now, adapter.slug)
-	events := &eventSender{outbox: adapter.events, apiary: r.apiary, log: log, subject: watchSubjectOf(st), delivered: watchDelivered(adapter.events, log), dropped: watchRefused(adapter.events, log)}
+	events := &eventSender{outbox: adapter.events, apiary: r.apiary, log: log, subject: watchSubjectOf(st), logs: adapter.checkLogs, delivered: watchDelivered(adapter.events, log), dropped: watchRefused(adapter.events, log)}
 	// The adapter's handlers serve only a linked installation, so the receiver keeps no
 	// other's delivery but those [Receiver.Linked] names.
 	handlers, linked := r.opts.Handlers, func(int64) (bool, error) { return true, nil }

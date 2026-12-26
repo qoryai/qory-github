@@ -1104,6 +1104,14 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f.oldRead != nil {
 			f.oldRead()
 		}
+	case r.Method == "POST" && r.URL.Path == "/app/installations/42/access_tokens" && strings.Contains(string(b), `"permissions":{"actions":"read"}`):
+		if f.logMint != 0 {
+			w.WriteHeader(f.logMint)
+			io.WriteString(w, `{"message":"The permissions requested are not granted to this installation."}`)
+			return
+		}
+		w.WriteHeader(201)
+		json.NewEncoder(w).Encode(map[string]any{"token": logsToken, "expires_at": "2099-01-01T00:00:00Z", "permissions": map[string]string{"actions": "read"}, "repositories": []any{map[string]any{"id": widgetsID, "full_name": "acme/widgets"}}})
 	case r.Method == "POST" && r.URL.Path == "/app/installations/42/access_tokens" && f.pullMint != nil && strings.Contains(string(b), "pull_requests"):
 		status, body := f.pullMint()
 		w.WriteHeader(status)

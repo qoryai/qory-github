@@ -179,7 +179,7 @@ func checksOf(runs ...string) string {
 	var out []map[string]any
 	for _, r := range runs {
 		p := strings.Split(r, ":")
-		run := map[string]any{"name": p[0], "status": p[1], "conclusion": nil}
+		run := map[string]any{"id": 501, "name": p[0], "status": p[1], "conclusion": nil, "app": map[string]any{"slug": "github-actions"}}
 		if p[2] != "" {
 			run["conclusion"] = p[2]
 		}
@@ -205,6 +205,15 @@ var (
 	runsPath   = "/repos/octo/app/commits/" + headSHA + "/check-runs?filter=latest&per_page=100"
 	statusPath = "/repos/octo/app/commits/" + headSHA + "/status?per_page=100"
 )
+
+// failedNames are the names of the failed checks of c.
+func failedNames(c ChecksRead) []string {
+	var out []string
+	for _, f := range c.Failed {
+		out = append(out, f.Name)
+	}
+	return out
+}
 
 // TestChecksIsFailedPendingPassedOrNone: each conclusion and each status state gives
 // the outcome of the rules, and Failed lists the failed ones, runs first. Running is set
@@ -238,7 +247,7 @@ func TestChecksIsFailedPendingPassedOrNone(t *testing.T) {
 	} {
 		w, _ := watchOn(t, map[string]watchReply{runsPath: {body: checksOf(tc.runs...)}, statusPath: {body: statusOf(tc.statuses...)}})
 		got, err := w.Checks(context.Background(), headSHA)
-		if err != nil || got.State != tc.want || !slices.Equal(got.Failed, tc.failed) || !got.StatusesRead {
+		if err != nil || got.State != tc.want || !slices.Equal(failedNames(got), tc.failed) || !got.StatusesRead {
 			t.Errorf("%s: %+v, %v", tc.name, got, err)
 		}
 		running := slices.Contains([]string{"queued", "in progress", "a failure beside a run in progress", "a pending status beside runs that passed"}, tc.name)
@@ -249,7 +258,8 @@ func TestChecksIsFailedPendingPassedOrNone(t *testing.T) {
 }
 
 // TestChecksReadsEveryPageOfTheRunsAndOfTheStatuses: a failed run on the second page of
-// the runs, and a failed status on the second page of the statuses, count.
+// the runs, and a failed status on the second page of the statuses, count. The run has
+// its id and its App, and the status its name alone.
 func TestChecksReadsEveryPageOfTheRunsAndOfTheStatuses(t *testing.T) {
 	w, _ := watchOn(t, map[string]watchReply{
 		runsPath:               {body: checksOf("build:completed:success"), next: runsPath + "&page=2"},
@@ -258,7 +268,7 @@ func TestChecksReadsEveryPageOfTheRunsAndOfTheStatuses(t *testing.T) {
 		statusPath + "&page=2": {body: statusOf("ci/b:failure")},
 	})
 	got, err := w.Checks(context.Background(), headSHA)
-	if err != nil || got.State != ChecksFailed || !slices.Equal(got.Failed, []string{"lint", "ci/b"}) {
+	if err != nil || got.State != ChecksFailed || !slices.Equal(got.Failed, []FailedCheck{{Name: "lint", ID: 501, App: "github-actions"}, {Name: "ci/b"}}) {
 		t.Errorf("%+v, %v", got, err)
 	}
 }
