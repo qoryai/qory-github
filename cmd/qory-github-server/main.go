@@ -100,10 +100,11 @@ access_key_id, access_key_secret_file, apiary_public_key and adapter_id; api_url
 which may be left out for GitHub's API; apiary_public_url, where a person's browser
 is sent back to Qory Apiary, https, which may be left out for apiary_url;
 webhook_url, the https address GitHub sends the deliveries to, which may be left out
-for public_url followed by /v1/events; enrolment_code_file and call_url, which may be
-left out; public_address, false when GitHub cannot reach the webhook address: the App
-setup creates has its webhook inactive, and serve learns of changes on GitHub by
-pulling. Left out, it is true.
+for public_url followed by /v1/events; state_copy_dir, an existing folder that serve
+copies its store to at start and then every 5 minutes, which may be left out;
+enrolment_code_file and call_url, which may be left out; public_address, false when
+GitHub cannot reach the webhook address: the App setup creates has its webhook
+inactive, and serve learns of changes on GitHub by pulling. Left out, it is true.
 upload_retry_seconds is how long the App setup tries again to store the App in Qory
 Apiary, 60 to 86400; left out, it is 600. The access key's secret is in a file only
 its owner may read.

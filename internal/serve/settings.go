@@ -40,6 +40,10 @@ type Settings struct {
 	Listen string
 	// StateDir is the directory the store is in, see [store.Open].
 	StateDir string
+	// StateCopyDir is state_copy_dir: a folder serve copies the store to at start and
+	// then every 5 minutes, see [stateCopier]. serve never makes it. It may be left out,
+	// empty: serve then makes no copy.
+	StateCopyDir string
 	// APIURL is GitHub's API, which [github.CheckAPIURL] takes; the field may be left
 	// out for [github.APIURL].
 	APIURL string
@@ -146,13 +150,13 @@ func (v SecretValue) LogValue() slog.Value { return slog.StringValue(v.String())
 
 // fields are the settings' fields, in the order an error lists the missing ones. A
 // field that is added later is added here and in [settingsOf]'s switch.
-var fields = []string{"listen", "state_dir", "api_url", "public_git_url", "public_raw_url", "public_api_url", "apiary_url", "apiary_public_url", "public_url", "webhook_url", "access_key_id", "access_key_secret_file", "apiary_public_key", "adapter_id", "enrolment_code_file", "public_address", "upload_retry_seconds", "call_url"}
+var fields = []string{"listen", "state_dir", "state_copy_dir", "api_url", "public_git_url", "public_raw_url", "public_api_url", "apiary_url", "apiary_public_url", "public_url", "webhook_url", "access_key_id", "access_key_secret_file", "apiary_public_key", "adapter_id", "enrolment_code_file", "public_address", "upload_retry_seconds", "call_url"}
 
 // required are the fields the settings always give. api_url may be left out for
 // GitHub's API, public_git_url, public_raw_url and public_api_url for GitHub's hosts of
 // a public read, apiary_public_url for apiary_url, webhook_url for public_url followed
-// by /v1/events, enrolment_code_file and call_url, which have no default,
-// public_address for true, and upload_retry_seconds for [defaultUploadRetry]; the
+// by /v1/events, state_copy_dir, enrolment_code_file and call_url, which have no
+// default, public_address for true, and upload_retry_seconds for [defaultUploadRetry]; the
 // others are in a group, see [groups].
 var required = []string{"listen", "state_dir", "apiary_url", "public_url"}
 
@@ -343,9 +347,9 @@ var adapterIDShape = regexp.MustCompile(`^na_[0-9a-hjkmnp-tv-z]{16}$`)
 // but white space. listen, state_dir, apiary_url and public_url are required. api_url
 // may be left out for GitHub's API; public_git_url, public_raw_url and public_api_url,
 // for a test, for GitHub's hosts of a public read; apiary_public_url for apiary_url,
-// webhook_url for public_url followed by /v1/events, enrolment_code_file, call_url,
-// public_address, a JSON boolean, for true, and upload_retry_seconds, a JSON integer,
-// for [defaultUploadRetry]. The enrolment's fields, access_key_id,
+// webhook_url for public_url followed by /v1/events, state_copy_dir,
+// enrolment_code_file, call_url, public_address, a JSON boolean, for true, and
+// upload_retry_seconds, a JSON integer, for [defaultUploadRetry]. The enrolment's fields, access_key_id,
 // access_key_secret_file, apiary_public_key and adapter_id, are given all or none. Run
 // refuses settings that give no enrolment when the state directory holds none and
 // enrolment_code_file is not set. A field it does not know is refused. An error says
@@ -548,6 +552,8 @@ func settingsOf(doc map[string]json.RawMessage, values map[string]SecretValue, s
 			}
 		case "state_dir":
 			s.StateDir, err = text(raw)
+		case "state_copy_dir":
+			s.StateCopyDir, err = filePath(raw)
 		case "api_url":
 			if s.APIURL, err = text(raw); err == nil {
 				err = github.CheckAPIURL(s.APIURL)
