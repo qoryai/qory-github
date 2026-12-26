@@ -8,13 +8,15 @@ import (
 )
 
 // TestTheCommentWithTheVerification writes the whole comment: a criterion with two proofs,
-// one that is not met, and the sentences to look at.
+// one that is not met, one with no proof, whose line has no link, and the sentences to look
+// at.
 func TestTheCommentWithTheVerification(t *testing.T) {
 	v := contracts.ChangeVerification{
 		Version: "6eaefe6" + strings.Repeat("0", 33), URL: "https://qory.example/work/42",
 		Criteria: []contracts.VerifiedCriterion{
 			{Text: "The page\r\nloads", State: contracts.CriterionMet, Proof: []contracts.CriterionProof{{URL: "https://qory.example/a", Kind: contracts.ProofRecord}, {URL: "https://qory.example/b", Kind: contracts.ProofPicture}}},
 			{Text: "The link opens the right page", State: contracts.CriterionNotMet, Proof: []contracts.CriterionProof{{URL: "http://127.0.0.1:4000/c(1)", Kind: contracts.ProofFilm}}},
+			{Text: "The total is right", State: contracts.CriterionNotMet},
 		},
 		LookAt: []string{"Reminders are turned off", "Payments"},
 	}
@@ -22,11 +24,12 @@ func TestTheCommentWithTheVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `<!-- qory:verification -->
-**Verified: 1 of 2 criteria met**
+**Verified: 1 of 3 criteria met**
 Newer changes have not been verified.
 
 ✓ The page loads · [proof](<https://qory.example/a>) · [picture](<https://qory.example/b>)
 ✗ The link opens the right page · [film](<http://127.0.0.1:4000/c(1)>)
+✗ The total is right
 
 **Look at this before you merge**
 Reminders are turned off
