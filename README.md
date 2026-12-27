@@ -120,8 +120,8 @@ qory-github describe
 ```
 
 Prints the integration's description: the settings as a JSON Schema and the credential
-role. `qory` calls it to check a declaration. No settings, no network. From the
-description's `links`, Qory Apiary can make a link to a commit on github.com.
+role. `qory` calls it to check a declaration. No settings, no network. The
+description's `links` has the template of the link to a commit on github.com.
 
 ### Exit status
 
