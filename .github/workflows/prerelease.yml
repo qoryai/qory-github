@@ -34,9 +34,9 @@ concurrency:
 # ghcr.io/qoryai/qory-github-server-prerelease@sha256:<digest>; the tag is for people to
 # read.
 #
-# ghcr.io/qoryai/qory-github-server-prerelease stays private for good: it is never made
-# public. GHCR sets visibility per package, not per tag, so every image in it stays
-# private.
+# ghcr.io/qoryai/qory-github-server-prerelease is public: anyone can pull its images
+# without signing in. GHCR sets visibility per package, not per tag, so every image in it
+# is public.
 #
 # No job deletes old images: old sha- tags are deleted by hand, in the package's settings
 # on GitHub.

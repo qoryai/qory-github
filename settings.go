@@ -28,7 +28,7 @@ var description []byte
 
 // Description is the integration's description, contracts/integration/v1: its name,
 // the domains it works with, the settings it takes as a JSON Schema, the roles it plays,
-// and the hosts its runs reach.
+// the hosts its runs reach, and the templates of its links.
 type Description struct {
 	Version     int    `json:"version"`
 	Name        string `json:"name"`
@@ -43,6 +43,15 @@ type Description struct {
 	// EgressHosts are the hosts the integration's runs reach: github.com and
 	// api.github.com. The contract requires them to cover Roles.Credential.Hosts.
 	EgressHosts []string `json:"egress_hosts,omitempty"`
+	// Links are the templates of the links to a repository's commits.
+	Links []Link `json:"links,omitempty"`
+}
+
+// Link is the template of the links to one system: System is its host, and Template
+// the address, with the placeholders {collection_path} and {path}.
+type Link struct {
+	System   string `json:"system"`
+	Template string `json:"template"`
 }
 
 // Roles are the roles the program plays.

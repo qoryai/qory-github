@@ -9,6 +9,7 @@ change what the program does, and notes it under Upgrading.
 
 ### Added
 
+- The description has `links`: the template of the link to a commit on github.com.
 - `qory-github-server serve` sends `change.checks_failed` with `failed_checks`: the names
   of up to five failed checks, and for GitHub Actions the log of the step that failed. It
   sends the event again when another check of the same commit fails. See
