@@ -1145,8 +1145,7 @@ func TestAWriteCallForSeveralRepositoriesGets400(t *testing.T) {
 // for 40 repositories and for 250, the most the contract allows: a read call writes 2
 // paths for each repository, so 250 repositories have 500 paths in 16 items. The answer
 // has at most 16 items of 1 to 32 paths, no path twice, no two paths of one host that
-// overlap, and passes the answer's Check. Past the schema, a call for 257 repositories,
-// 514 paths in 17 items, gets 403 resource_not_covered and mints nothing.
+// overlap, and passes the answer's Check.
 func TestTheAnswerForManyRepositoriesFitsTheContractsLimits(t *testing.T) {
 	for _, n := range []int{40, 250} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
@@ -1195,21 +1194,6 @@ func TestTheAnswerForManyRepositoriesFitsTheContractsLimits(t *testing.T) {
 				t.Errorf("%d items with %d paths, want at most 16 items and %d paths", len(apply), total, 2*n)
 			}
 		})
-	}
-	// The contract allows 1 to 250 resources in a read call, and they fit. A call past the
-	// schema over the limit of the paths gets 403, and its log line says how many fit.
-	rig := newCallsRig(t)
-	refs := reachRepositories(t, rig.st, 42, 257)
-	status, answer := rig.calls.runCredentialFor(context.Background(), contracts.RunCredential{Version: 1, ConnectionID: testConnection, Resources: refs, Access: "read", Purpose: "work"}, time.Now())
-	if refusal, _ := answer.(contracts.Refusal); status != http.StatusForbidden || refusal.Error != codeResourceNotCovered {
-		t.Errorf("257 resources: answered %d %v", status, answer)
-	}
-	if mints := rig.gh.mintsSoFar(); len(mints) != 0 {
-		t.Errorf("257 resources: minted %q for a call over the limit", mints)
-	}
-	line := "Send at most 256 repositories in one call. This call has 257 and needs over 16 items."
-	if len(line) > 100 || !strings.Contains(rig.log.String(), `"msg":"`+line+`"`) {
-		t.Errorf("257 resources: no line has the message %q: %s", line, rig.log.String())
 	}
 }
 

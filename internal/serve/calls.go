@@ -540,9 +540,7 @@ func (c *Calls) runCredential(ctx context.Context, body []byte, at time.Time) (i
 // with no resources gets 400 invalid_request here, beside the schema's minItems, and so
 // does a call that lists a resource twice. A call for work with a grant_ref, with no
 // connection_id, or with access write and other than one resource gets 400
-// invalid_request here too, beside the schema. A call whose repositories do not fit
-// the answer's 16 items of 32 paths gets 403 resource_not_covered before anything is
-// minted.
+// invalid_request here too, beside the schema.
 func (c *Calls) runCredentialFor(ctx context.Context, req contracts.RunCredential, at time.Time) (int, any) {
 	if len(req.Resources) == 0 || len(slices.Compact(slices.Sorted(slices.Values(req.Resources)))) != len(req.Resources) {
 		return http.StatusBadRequest, contracts.Refusal{Error: codeInvalidRequest}
@@ -562,18 +560,6 @@ func (c *Calls) runCredentialFor(ctx context.Context, req contracts.RunCredentia
 	}
 	if status != 0 {
 		return status, refusal
-	}
-	// The paths of a repository do not depend on its name, so a list of empty ones counts
-	// the items of the answer before the mint. A read call and a harness call have 2 paths
-	// for each repository, so up to 256 repositories fit, more than the 250 that the
-	// contract allows in one call.
-	if len(runCredentialUses(req.Purpose, req.Access, make([]github.Repository, len(ids)))) > maxApplyItems {
-		most := len(ids) - 1
-		for len(runCredentialUses(req.Purpose, req.Access, make([]github.Repository, most))) > maxApplyItems {
-			most--
-		}
-		c.log().Info(fmt.Sprintf("Send at most %d repositories in one call. This call has %d and needs over %d items.", most, len(ids), maxApplyItems), slog.Int64("installation", installation))
-		return http.StatusForbidden, contracts.Refusal{Error: codeResourceNotCovered}
 	}
 	t, err := c.GitHub.MintInstallationToken(ctx, github.Request{AppID: c.AppID, Key: c.Key, InstallationID: installation, RepositoryIDs: ids, Permissions: runPermissions(req.Purpose, req.Access)})
 	switch {
@@ -618,12 +604,10 @@ func (c *Calls) runCredentialFor(ctx context.Context, req contracts.RunCredentia
 	return http.StatusOK, answer
 }
 
-// The limits of the apply of a run credential answer, run-credential-answer.schema.json:
-// at most 16 items of 1 to 32 paths each, which makes at most 512 paths together.
-const (
-	maxApplyItems = 16
-	maxItemPaths  = 32
-)
+// maxItemPaths is the most paths in one item of the apply of a run credential answer,
+// run-credential-answer.schema.json: at most 16 items of 1 to 32 paths each, which makes
+// at most 512 paths together.
+const maxItemPaths = 32
 
 // runCredentialUses is the apply of a run credential for purpose and access:
 //
