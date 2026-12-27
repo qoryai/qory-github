@@ -89,8 +89,8 @@ jobs:
 
       # Both platforms in one image index, pushed by digest alone: no tag names the image
       # until both are built. The program reports sha-<7> as its version. The labels give
-      # the image's revision, source and licenses, and no version, as no release names the
-      # image; the build uses the GitHub Actions cache in the scope server-image.
+      # the image's revision, source and licenses, and no version, as a pre-release image
+      # has none; the build uses the GitHub Actions cache in the scope server-image.
       - name: Build and push by digest
         id: build
         uses: docker/build-push-action@v7

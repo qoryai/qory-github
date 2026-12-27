@@ -14,6 +14,10 @@
 # linux/amd64,linux/arm64. The build stage runs on the building machine's platform, and
 # Go cross-compiles the program, so nothing runs under emulation.
 #
+# A release publishes the server's image for both platforms to
+# ghcr.io/qoryai/qory-github-server: .github/workflows/release.yml tags the image of the
+# git tag vX.Y.Z as X.Y.Z, X.Y and latest.
+#
 # Pull the server's pre-release image by its digest from
 # ghcr.io/qoryai/qory-github-server-prerelease. .github/workflows/prerelease.yml
 # builds it only from a commit on main, publishes it for both platforms, tags it only
@@ -70,8 +74,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 
-# The version the program reports: sha-<the commit's first 7 characters> for a
-# pre-release image, and dev when none is given.
+# The version the program reports: X.Y.Z for a release's image, sha-<the commit's first 7
+# characters> for a pre-release image, and dev when none is given.
 ARG VERSION=dev
 # The platform of the image, which docker buildx sets from --platform, or to the platform
 # of the machine that builds when no --platform is given.

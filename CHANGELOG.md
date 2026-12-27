@@ -9,6 +9,9 @@ change what the program does, and notes it under Upgrading.
 
 ### Added
 
+- A release publishes the image of `qory-github-server` to
+  `ghcr.io/qoryai/qory-github-server`, tagged `X.Y.Z`, `X.Y` and `latest`, for
+  linux/amd64 and linux/arm64.
 - The description has `links`: the template of the link to a commit on github.com.
 - `qory-github-server serve` sends `change.checks_failed` with `failed_checks`: the names
   of up to five failed checks, and for GitHub Actions the log of the step that failed. It
