@@ -1145,7 +1145,8 @@ func TestAWriteCallForSeveralRepositoriesGets400(t *testing.T) {
 // for 40 repositories and for 250, the most the contract allows: a read call writes 2
 // paths for each repository, so 250 repositories have 500 paths in 16 items. The answer
 // has at most 16 items of 1 to 32 paths, no path twice, no two paths of one host that
-// overlap, and passes the answer's Check.
+// overlap, and passes the answer's Check. A call for 251 repositories gets 400
+// invalid_request and mints nothing.
 func TestTheAnswerForManyRepositoriesFitsTheContractsLimits(t *testing.T) {
 	for _, n := range []int{40, 250} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
@@ -1194,6 +1195,13 @@ func TestTheAnswerForManyRepositoriesFitsTheContractsLimits(t *testing.T) {
 				t.Errorf("%d items with %d paths, want at most 16 items and %d paths", len(apply), total, 2*n)
 			}
 		})
+	}
+	rig := newCallsRig(t)
+	refs := reachRepositories(t, rig.st, 42, 251)
+	got := rig.send(t, signedCall{path: contracts.RunCredentialPath}, rig.callBody(workCalls(testConnection, refs, "read")))
+	checkAnswer(t, got, http.StatusBadRequest, "refusal.schema.json", codeInvalidRequest)
+	if mints := rig.gh.mintsSoFar(); len(mints) != 0 {
+		t.Errorf("251 resources: minted %q for a refused call", mints)
 	}
 }
 
