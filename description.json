@@ -118,5 +118,6 @@
       ]
     }
   },
-  "egress_hosts": ["github.com", "api.github.com"]
+  "egress_hosts": ["github.com", "api.github.com"],
+  "links": [{"system": "github.com", "template": "https://github.com/{collection_path}/commit/{path}"}]
 }

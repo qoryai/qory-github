@@ -43,6 +43,15 @@ type Description struct {
 	// EgressHosts are the hosts the integration's runs reach: github.com and
 	// api.github.com. The contract requires them to cover Roles.Credential.Hosts.
 	EgressHosts []string `json:"egress_hosts,omitempty"`
+	// Links are the addresses at which a person opens a commit of a repository.
+	Links []Link `json:"links,omitempty"`
+}
+
+// Link is the template of the links to one system: System is its host, and Template
+// the address, with the placeholders {collection_path} and {path}.
+type Link struct {
+	System   string `json:"system"`
+	Template string `json:"template"`
 }
 
 // Roles are the roles the program plays.
