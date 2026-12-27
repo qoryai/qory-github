@@ -301,7 +301,7 @@ func TestARefusalWithAnUnmetMustUnderstandHasNoCode(t *testing.T) {
 // object, or another member of the wrong type, is no feed.
 func TestTheFeedReadsAPageWithMembersItDoesNotDefine(t *testing.T) {
 	const head = `{"version":1,"revision":1,"cursor":"c_1",`
-	page, err := checkChanges([]byte(head + `"more":true,"changes":[{"kind":"sync","interval":null,"x":1},{"kind":"label","status":["a"],"interval":"soon"},{"kind":"watch","work_item_id":"wi_1","url":"https://apiary.example.com/","must_understand":["/zz"]},{"kind":"sync","must_understand":["/interval"]}]}`))
+	page, err := checkChanges([]byte(head + `"more":true,"changes":[{"kind":"sync","interval":null,"x":1},{"kind":"label","status":["a"],"interval":"soon"},{"kind":"sync","must_understand":["/zz"]},{"kind":"sync","must_understand":["/interval"]}]}`))
 	if err != nil || len(page.Changes) != 4 || len(page.unmet) != 4 {
 		t.Fatalf("%+v %v", page, err)
 	}
