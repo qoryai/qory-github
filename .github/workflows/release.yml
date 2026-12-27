@@ -24,7 +24,6 @@ jobs:
   image:
     name: Build and publish the image
     needs: release
-    if: ${{ github.server_url == 'https://github.com' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
