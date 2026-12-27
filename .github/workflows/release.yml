@@ -15,3 +15,74 @@ jobs:
     uses: qoryai/integrations/.github/workflows/release.yml@5f92b11673052874cd1e2f9fbf246a230d50dd16
     with:
       program: qory-github
+
+  # Publishes the server's image, the Dockerfile's server target, to
+  # ghcr.io/qoryai/qory-github-server, tagged X.Y.Z, X.Y and latest, for linux/amd64 and
+  # linux/arm64 in one build: the Dockerfile cross-compiles, so nothing runs under
+  # emulation. The job release fails for a tag without a section in CHANGELOG.md, so no
+  # image is published for that tag.
+  image:
+    name: Build and publish the image
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/qoryai/qory-github-server
+    steps:
+      - uses: actions/checkout@v7
+
+      # The tag without its v, as in the archives' version.
+      - name: Read the version from the tag
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=ghcr.io/qoryai/ci-images:buildkit-buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+
+      # Both platforms in one image index, pushed by digest alone: no tag names the image
+      # until both are built.
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: server
+          platforms: linux/amd64,linux/arm64
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=Apache-2.0
+
+      # The tags name the image index pushed above, under the same digest; a version tag
+      # that names another digest fails the run.
+      - name: Tag the image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create \
+            --tag "${IMAGE}:${VERSION}" \
+            --tag "${IMAGE}:${VERSION%.*}" \
+            --tag "${IMAGE}:latest" \
+            "${IMAGE}@${DIGEST}"
+          docker buildx imagetools inspect "${IMAGE}:${VERSION}" | tee inspect.txt
+          tagged="$(awk '/^Digest:/ { print $2; exit }' inspect.txt)"
+          [ "$tagged" = "$DIGEST" ] || {
+            echo "Delete or retag ${IMAGE}:${VERSION}: it points to ${tagged:-no digest}, not to the pushed image ${DIGEST}" >&2; exit 1; }
+          echo "::notice::Published ${IMAGE}:${VERSION}, ${IMAGE}@${DIGEST}"

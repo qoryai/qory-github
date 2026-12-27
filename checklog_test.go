@@ -199,12 +199,16 @@ func TestALongLogKeepsItsLastCharacters(t *testing.T) {
 // body, and the error has no address.
 func TestADownloadThatHangsEndsAtItsLimit(t *testing.T) {
 	w, _ := logsOn(t, &fakeLogHost{}, jobJSON, toLog)
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	// The handler blocks until the test ends, not until r.Context() is done: that is when
+	// the client starts to close its connection, and it can still read the end of the body.
+	ended := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
 		rw.WriteHeader(http.StatusOK)
 		rw.(http.Flusher).Flush()
-		<-r.Context().Done()
+		<-ended
 	}))
 	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(ended) }) // Runs before srv.Close, which waits for the handler.
 	transport := w.Client.HTTP.Transport.(*http.Transport)
 	inner := transport.DialContext
 	transport.TLSClientConfig = &tls.Config{RootCAs: srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs, ServerName: "example.com"}

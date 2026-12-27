@@ -79,6 +79,8 @@ branch adds the release's section to `CHANGELOG.md`, `[X.Y.Z] - YYYY-MM-DD` with
 the tag lands; a fix that goes to `main` outside a release branch goes under
 `[Unreleased]` until the next one. The tag's workflow publishes the program's archives,
 `description.json`, and `checksums.txt`, by the rule every integration follows
-([§Release rule](https://github.com/qoryai/integrations#release-rule)).
+([§Release rule](https://github.com/qoryai/integrations#release-rule)). It then publishes
+the server's image to `ghcr.io/qoryai/qory-github-server`, tagged `X.Y.Z`, `X.Y` and
+`latest`.
 
 Commit messages state what changed and why it was needed, in the imperative.
