@@ -279,6 +279,33 @@ change request:
 - Pull request review comment: to send each new comment on the lines of a pull request's
   changes to Qory Apiary.
 
+## Pushes that change workflow files
+
+GitHub refuses a push that changes a file in `.github/workflows/` when the App has no
+**Workflows** permission. The App that you make on the setup page of
+`qory-github-server serve` does not have it. To let Qory Apiary's runs push such changes,
+add the permission:
+
+1. Open the App's settings on GitHub, as in step 1 of
+   [An App made on an earlier setup page](#an-app-made-on-an-earlier-setup-page), and
+   click **Permissions & events**.
+2. Under **Repository permissions**, set **Workflows** to **Read and write**.
+3. Click **Save changes**.
+4. [Accept the new permission](https://docs.github.com/en/apps/using-github-apps/approving-updated-permissions-for-a-github-app)
+   on each installation.
+
+Every run that may push can then change workflow files, in every repository the App
+covers. A changed workflow can run at the push, before any merge, with the repository's
+Actions secrets.
+
+Without the permission, or until an installation accepts it, GitHub refuses pushes that
+change these files, and other pushes work. To end the access, set **Workflows** to
+**No access**: later tokens do not have it, and a token that GitHub issued before expires
+within an hour.
+
+The `permissions` setting in [Permissions](#permissions) is for `qory-github credential`
+and does not change these tokens.
+
 ## What the token reaches
 
 This section describes the token that the command `qory-github credential` returns. For
@@ -327,10 +354,12 @@ Qory Apiary has a list of paths for each purpose and access:
 - The `read` credential and the credential for a harness have items for `github.com`
   alone, and none for `api.github.com`. No request to a REST path or to `/graphql`,
   such as the calls of `gh pr create`, gets the token.
-- Qory-github asks GitHub for the `write` token with `contents: write` alone, so it
-  cannot open, edit or comment on a pull request: it has no pull request permission.
-  It asks for the `read` token and the token for a harness with `contents: read` alone.
-  GitHub adds `metadata: read` to every token.
+- Qory-github asks GitHub for the `write` token with `contents: write` and
+  `workflows: write`, or with `contents: write` alone when the installation does not grant
+  Workflows, see [Pushes that change workflow files](#pushes-that-change-workflow-files).
+  The token cannot open, edit or comment on a pull request: it has no pull request
+  permission. Qory-github asks for the `read` token and the token for a harness with
+  `contents: read` alone. GitHub adds `metadata: read` to every token.
 - A run with the access `write-no-push` (a checkout that is writable but cannot push)
   gets the `read` credential: Qory Apiary sends the call with access `read` for it.
 - A call for `work` with access `read` may list several repositories of one connection

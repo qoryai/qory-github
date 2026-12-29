@@ -12,6 +12,12 @@ change what the program does, and notes it under Upgrading.
 - A release publishes the image of `qory-github-server` to
   `ghcr.io/qoryai/qory-github-server`, tagged `X.Y.Z`, `X.Y` and `latest`, for
   linux/amd64 and linux/arm64.
+- Qory Apiary's runs can push changes to files in `.github/workflows/` when the App's
+  installation grants the Workflows permission. `qory-github-server serve` asks GitHub
+  for the token of a run that may push with `contents: write` and `workflows: write`, and
+  with `contents: write` alone when the installation does not grant Workflows. Before,
+  GitHub refused every such push. See
+  [Pushes that change workflow files](README.md#pushes-that-change-workflow-files).
 - The description has `links`: the template of the link to a commit on github.com.
 - `qory-github-server serve` sends `change.checks_failed` with `failed_checks`: the names
   of up to five failed checks, and for GitHub Actions the log of the step that failed. It
@@ -249,9 +255,9 @@ change what the program does, and notes it under Upgrading.
   path, such as `/owner/name.git/git-upload-pack`, `/repos/owner/name/pulls` or
   `/graphql`, gets no token under it. A query string is not part of a path, so
   `/owner/name.git/info/refs` is covered for both services, `git-receive-pack` and
-  `git-upload-pack`. The token minted for it has the permission `contents: write` alone;
-  before, it also had `pull_requests: write`. The run credential for a harness and the
-  App's permissions are unchanged.
+  `git-upload-pack`. The token minted for it no longer has the permission
+  `pull_requests: write`. The run credential for a harness and the App's permissions are
+  unchanged.
 - The run credential for work with access `read` reaches only git on `github.com`:
   `/owner/name.git/*` and `/owner/name/*`, the paths of the run credential for a
   harness. It has no item for `api.github.com`, so no token reaches a REST path or

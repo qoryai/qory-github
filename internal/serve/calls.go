@@ -505,22 +505,25 @@ func installationOf(ref string) (int64, bool) {
 func repositoryOf(ref string) (int64, bool) { return installationOf(ref) }
 
 // runPermissions are the permissions of a run's token for purpose and access. A token
-// for work with access write writes the contents alone, since the token reaches only
-// git's push. Every other token, for work with access read or for a harness, reads the
-// contents alone, since it reaches only git on github.com. GitHub adds metadata read to
-// every token. No token has pull_requests or workflows.
+// for work with access write writes the contents and the workflows alone, since the token
+// reaches only git's push, and GitHub refuses a push that changes a file in
+// .github/workflows/ without workflows; an installation that does not grant workflows
+// gets a token without it, see [Calls.runCredentialFor]. Every other token, for work with
+// access read or for a harness, reads the contents alone, since it reaches only git on
+// github.com. GitHub adds metadata read to every token. No token has pull_requests.
 func runPermissions(purpose, access string) map[string]string {
 	if purpose == "work" && access == "write" {
-		return map[string]string{"contents": "write"}
+		return map[string]string{"contents": "write", "workflows": "write"}
 	}
 	return map[string]string{"contents": "read"}
 }
 
 // runCredential serves the call run-credential, run-credential.schema.json, made at at:
 // a token GitHub mints for one installation, limited to the repositories of the
-// resources and to [runPermissions]. A call for a harness has the installation's id in
-// grant_ref, see [Calls.harnessGrant]; a call for work has the connection of its
-// repositories in connection_id, see [Calls.workGrant]. Past those checks, it returns
+// resources and to [runPermissions], without workflows when the installation does not
+// grant it. A call for a harness has the installation's id in grant_ref, see
+// [Calls.harnessGrant]; a call for work has the connection of its repositories in
+// connection_id, see [Calls.workGrant]. Past those checks, it returns
 // 403 access_not_granted when GitHub returns 422 for the permissions on those
 // repositories, as for an installation that does not grant them, or the installation
 // is suspended; when the mint fails for good, as for an installation GitHub has no
@@ -541,6 +544,10 @@ func (c *Calls) runCredential(ctx context.Context, body []byte, at time.Time) (i
 // does a call that lists a resource twice. A call for work with a grant_ref, with no
 // connection_id, or with access write and other than one resource gets 400
 // invalid_request here too, beside the schema.
+//
+// When GitHub returns 422 to a mint with workflows, a second mint without it decides the
+// answer, so a run can push its other files whatever the installation grants. The grant
+// is not stored: it can change on GitHub between two calls.
 func (c *Calls) runCredentialFor(ctx context.Context, req contracts.RunCredential, at time.Time) (int, any) {
 	if len(req.Resources) == 0 || len(slices.Compact(slices.Sorted(slices.Values(req.Resources)))) != len(req.Resources) {
 		return http.StatusBadRequest, contracts.Refusal{Error: codeInvalidRequest}
@@ -561,7 +568,12 @@ func (c *Calls) runCredentialFor(ctx context.Context, req contracts.RunCredentia
 	if status != 0 {
 		return status, refusal
 	}
-	t, err := c.GitHub.MintInstallationToken(ctx, github.Request{AppID: c.AppID, Key: c.Key, InstallationID: installation, RepositoryIDs: ids, Permissions: runPermissions(req.Purpose, req.Access)})
+	mint := github.Request{AppID: c.AppID, Key: c.Key, InstallationID: installation, RepositoryIDs: ids, Permissions: runPermissions(req.Purpose, req.Access)}
+	t, err := c.GitHub.MintInstallationToken(ctx, mint)
+	if mint.Permissions["workflows"] != "" && errors.Is(err, github.ErrRepositoryRefused) {
+		delete(mint.Permissions, "workflows")
+		t, err = c.GitHub.MintInstallationToken(ctx, mint)
+	}
 	switch {
 	case errors.Is(err, github.ErrRepositoryRefused):
 		c.log().Info("minting the run credential's token failed: GitHub returned 422", slog.Int64("installation", installation), slog.String("error", err.Error()))
