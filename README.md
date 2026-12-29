@@ -296,7 +296,7 @@ add the permission:
 
 Every run that may push can then change workflow files, in every repository the App
 covers. A changed workflow can run at the push, before any merge, with the repository's
-Actions secrets.
+Actions secrets and a `GITHUB_TOKEN` that has the permissions the workflow asks for.
 
 Without the permission, or until an installation accepts it, GitHub refuses pushes that
 change these files, and other pushes work. To end the access, set **Workflows** to

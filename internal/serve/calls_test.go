@@ -547,12 +547,14 @@ func TestARunCredentialForWorkMapsTheAccess(t *testing.T) {
 // credential for work with access write, over calls of one server while GitHub changes:
 // one mint with contents and workflows write when the installation grants both; when
 // GitHub returns 422, a second with contents write alone, whose answer counts, and no line
-// about the 422 when it succeeds; and no second mint after any other failure.
+// about the 422 when it succeeds; and no second mint after any other failure, or for
+// access read.
 func TestAPushTokenHasWorkflowsWhenTheInstallationGrantsIt(t *testing.T) {
 	const both, contents = `{"contents":"write","workflows":"write"}`, `{"contents":"write"}`
 	rig := newCallsRig(t)
 	for _, tc := range []struct {
 		name        string
+		access      string // write when empty
 		noWorkflows bool
 		refused     []int64
 		mintStatus  int
@@ -568,6 +570,7 @@ func TestAPushTokenHasWorkflowsWhenTheInstallationGrantsIt(t *testing.T) {
 		{name: "404", mintStatus: 404, status: 403, code: codeResourceNotCovered, mints: []string{both}},
 		{name: "502", mintStatus: 502, status: 503, code: codeSourceUnavailable, mints: []string{both}},
 		{name: "suspended", suspended: true, status: 403, code: codeAccessNotGranted},
+		{name: "read refused", access: "read", refused: []int64{widgetsID}, status: 403, code: codeAccessNotGranted, mints: []string{`{"contents":"read"}`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig.gh.mu.Lock()
@@ -578,7 +581,7 @@ func TestAPushTokenHasWorkflowsWhenTheInstallationGrantsIt(t *testing.T) {
 			rig.gh.gh.installSuspended = tc.suspended
 			rig.gh.gh.mu.Unlock()
 			logged := len(rig.log.String())
-			got := rig.send(t, signedCall{path: contracts.RunCredentialPath}, rig.callBody(workCall(testConnection, widgetsRef, "write")))
+			got := rig.send(t, signedCall{path: contracts.RunCredentialPath}, rig.callBody(workCall(testConnection, widgetsRef, cmpOr(tc.access, "write"))))
 			schema := "refusal.schema.json"
 			if tc.status == 200 {
 				schema = "run-credential-answer.schema.json"
