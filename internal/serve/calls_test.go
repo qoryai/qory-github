@@ -37,8 +37,8 @@ const widgetsCommit = "0123456789abcdef0123456789abcdef01234567"
 // answers the check of the installation 42 and everything else: the App's installation
 // on acme's repositories, 42, by owner/name in any case; a repository by its name, each
 // of acme's; the mint of a token limited to repositories by id, which lists them as
-// GitHub's answer does, and answers 422 for one in refused; acme/widgets's commits at
-// main, v1.0 and widgetsCommit; and acme/widgets's files at that commit: README.md,
+// GitHub's answer does, and answers 422 for one in refused, and for workflows under
+// noWorkflows; acme/widgets's commits at main, v1.0 and widgetsCommit; and acme/widgets's files at that commit: README.md,
 // docs, a directory, big.txt, past the read's limit, and bin, with a NUL.
 type callsGitHub struct {
 	gh  *fakeGitHub
@@ -51,6 +51,9 @@ type callsGitHub struct {
 	// answers every mint with that status.
 	refused    []int64
 	mintStatus int
+	// noWorkflows is an installation that does not grant workflows: GitHub answers 422 to
+	// a mint that has it.
+	noWorkflows bool
 	// fullNames are the full_name that GET /repos/{owner}/{repo} answers, by the repository's
 	// owner/name in lower case; a repository it does not list is answered in lower case.
 	fullNames map[string]string
@@ -96,12 +99,18 @@ func (c *callsGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && r.URL.Path == "/app/installations/42/access_tokens" && strings.Contains(string(b), "repository_ids"):
 		c.mints = append(c.mints, string(b))
 		var req struct {
-			IDs []int64 `json:"repository_ids"`
+			IDs         []int64           `json:"repository_ids"`
+			Permissions map[string]string `json:"permissions"`
 		}
 		json.Unmarshal(b, &req)
 		if c.mintStatus != 0 {
 			w.WriteHeader(c.mintStatus)
 			io.WriteString(w, `{"message":"`+http.StatusText(c.mintStatus)+`"}`)
+			return
+		}
+		if c.noWorkflows && req.Permissions["workflows"] != "" {
+			w.WriteHeader(422)
+			io.WriteString(w, `{"message":"The permissions requested are not granted to this installation."}`)
 			return
 		}
 		repos := []map[string]any{}
@@ -478,8 +487,8 @@ func reachRepositories(t *testing.T, st *store.Store, installation int64, n int)
 }
 
 // TestARunCredentialForWorkMapsTheAccess pins a run credential for work: access read
-// mints contents read alone, access write contents write alone, never pull_requests
-// or workflows, for the one repository alone, by id. The answer for read is the
+// mints contents read alone, access write contents and workflows write alone, never
+// pull_requests, for the one repository alone, by id. The answer for read is the
 // github.com item of [github.Uses] for that repository: the token with basic and
 // x-access-token on its git paths, and none for api.github.com. The answer for write
 // is [github.PushUses]: one apply item, github.com with the git-receive-pack paths,
@@ -494,7 +503,7 @@ func TestARunCredentialForWorkMapsTheAccess(t *testing.T) {
 		{"read", `{"contents":"read"}`, []contracts.CredentialApply{
 			{Hosts: []string{"github.com"}, Scheme: "basic", Username: "x-access-token", Paths: []string{"/acme/widgets.git/*", "/acme/widgets/*"}},
 		}, func(r []github.Repository) []github.Apply { return github.Uses(r)[:1] }},
-		{"write", `{"contents":"write"}`, []contracts.CredentialApply{
+		{"write", `{"contents":"write","workflows":"write"}`, []contracts.CredentialApply{
 			{Hosts: []string{"github.com"}, Scheme: "basic", Username: "x-access-token", Paths: []string{"/acme/widgets.git/info/refs", "/acme/widgets.git/git-receive-pack"}},
 		}, github.PushUses},
 	} {
@@ -529,6 +538,76 @@ func TestARunCredentialForWorkMapsTheAccess(t *testing.T) {
 			json.Unmarshal(again.body, &second)
 			if fmt.Sprint(second.Credential.Apply) != fmt.Sprint(ans.Credential.Apply) {
 				t.Errorf("a second call answered %v, the first %v", second.Credential.Apply, ans.Credential.Apply)
+			}
+		})
+	}
+}
+
+// TestAPushTokenHasWorkflowsWhenTheInstallationGrantsIt pins the mints of a run
+// credential for work with access write, over calls of one server while GitHub changes:
+// one mint with contents and workflows write when the installation grants both; when
+// GitHub returns 422, a second with contents write alone, whose answer counts, and no line
+// about the 422 when it succeeds; and no second mint after any other failure, or for
+// access read.
+func TestAPushTokenHasWorkflowsWhenTheInstallationGrantsIt(t *testing.T) {
+	const both, contents = `{"contents":"write","workflows":"write"}`, `{"contents":"write"}`
+	rig := newCallsRig(t)
+	for _, tc := range []struct {
+		name        string
+		access      string // write when empty
+		noWorkflows bool
+		refused     []int64
+		mintStatus  int
+		suspended   bool
+		status      int
+		code        string
+		mints       []string
+	}{
+		{name: "granted", status: 200, mints: []string{both}},
+		{name: "taken back", noWorkflows: true, status: 200, mints: []string{both, contents}},
+		{name: "granted again", status: 200, mints: []string{both}},
+		{name: "both refused", refused: []int64{widgetsID}, status: 403, code: codeAccessNotGranted, mints: []string{both, contents}},
+		{name: "404", mintStatus: 404, status: 403, code: codeResourceNotCovered, mints: []string{both}},
+		{name: "502", mintStatus: 502, status: 503, code: codeSourceUnavailable, mints: []string{both}},
+		{name: "suspended", suspended: true, status: 403, code: codeAccessNotGranted},
+		{name: "read refused", access: "read", refused: []int64{widgetsID}, status: 403, code: codeAccessNotGranted, mints: []string{`{"contents":"read"}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig.gh.mu.Lock()
+			rig.gh.noWorkflows, rig.gh.refused, rig.gh.mintStatus = tc.noWorkflows, tc.refused, tc.mintStatus
+			rig.gh.mints, rig.gh.requests = nil, nil
+			rig.gh.mu.Unlock()
+			rig.gh.gh.mu.Lock()
+			rig.gh.gh.installSuspended = tc.suspended
+			rig.gh.gh.mu.Unlock()
+			logged := len(rig.log.String())
+			got := rig.send(t, signedCall{path: contracts.RunCredentialPath}, rig.callBody(workCall(testConnection, widgetsRef, cmpOr(tc.access, "write"))))
+			schema := "refusal.schema.json"
+			if tc.status == 200 {
+				schema = "run-credential-answer.schema.json"
+			}
+			checkAnswer(t, got, tc.status, schema, tc.code)
+			var want []string
+			for _, p := range tc.mints {
+				want = append(want, `{"permissions":`+p+`,"repository_ids":[`+widgetsRef+`]}`)
+			}
+			if mints := rig.gh.mintsSoFar(); !slices.Equal(mints, want) {
+				t.Errorf("minted %q, want %q", mints, want)
+			}
+			// Each attempt at a mint checks the installation first.
+			rig.gh.mu.Lock()
+			checks := 0
+			for _, r := range rig.gh.requests {
+				if r == "GET /app/installations/42" {
+					checks++
+				}
+			}
+			rig.gh.mu.Unlock()
+			if checks != max(1, len(tc.mints)) {
+				t.Errorf("checked the installation %d times for %d mints", checks, len(tc.mints))
+			}
+			if lines := rig.log.String()[logged:]; tc.status == 200 && strings.Contains(lines, "minting") {
+				t.Errorf("logged %s", lines)
 			}
 		})
 	}
@@ -628,13 +707,13 @@ func TestTheRunCredentialUsesAreCutIntoItemsOf32Paths(t *testing.T) {
 }
 
 // TestTheRunPermissionsFollowThePurposeAndTheAccess pins runPermissions: work with write
-// has contents write and nothing else, and work with read and a harness, whatever the
+// has contents and workflows write and nothing else, and work with read and a harness, whatever the
 // access, have contents read and nothing else.
 func TestTheRunPermissionsFollowThePurposeAndTheAccess(t *testing.T) {
 	for _, tc := range []struct {
 		purpose, access, want string
 	}{
-		{"work", "write", `{"contents":"write"}`},
+		{"work", "write", `{"contents":"write","workflows":"write"}`},
 		{"work", "read", `{"contents":"read"}`},
 		{"harness", "read", `{"contents":"read"}`},
 		{"harness", "write", `{"contents":"read"}`},
