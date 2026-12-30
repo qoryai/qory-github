@@ -739,6 +739,9 @@ pull request, and starts no run.
   commits. For `change.base_failed`, the event about the old commit stays open until
   the checks on the new commit finish. If the new commit has no checks, the event stays
   open until the checks of a later commit finish.
+- `change.checks_failed` and `change.checks_running` of one pull request are sent in
+  order: a new event waits until Qory Apiary has answered each older one, or the adapter
+  has dropped it. Other events do not wait.
 - Right after the adapter opens or updates a pull request, it reads the pull request
   once to learn whether the pull request has merge conflicts. While GitHub has not yet
   worked out whether the pull request has merge conflicts, `change.conflicted` does not

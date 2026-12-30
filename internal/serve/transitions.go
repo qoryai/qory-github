@@ -289,6 +289,13 @@ func baseEvents(ref, name string, b *watchedBase, r baseReads, states map[string
 // clears, in the order their events are queued.
 var pullKinds = []string{contracts.EventChangeConflicted, contracts.EventChangeOutOfDate, contracts.EventChangeChecksFailed, contracts.EventChangeChecksRunning}
 
+// checkKinds are the kinds about the checks of a pull request, keyed by its head commit.
+// The contract orders their events: a new head's open event is sent only after each
+// cleared event of an older head is answered or dropped. So [pullEvents] queues the
+// cleared events first, and [eventSender.step] sends an open one after the older events
+// of these kinds.
+var checkKinds = []string{contracts.EventChangeChecksFailed, contracts.EventChangeChecksRunning}
+
 // pullEvents is the events of the conditions of the pull request number of the
 // repository ref, d, from what serve read, r, at now, with the states of its events that
 // wait in the outbox, w; b is the record of its base branch, whose tip [baseEvents] has
@@ -400,6 +407,8 @@ func pullEvents(ref string, number int, d *watchedDraft, b *watchedBase, r pullR
 		}, summaries.behind(*r.Behind, base))...)
 	}
 
+	// checks are the events of the kinds of [checkKinds].
+	var checks []eventEntry
 	kind = contracts.EventChangeChecksFailed
 	open := opens(d.Open[kind], w[kind])
 	switch {
@@ -432,9 +441,9 @@ func pullEvents(ref string, number int, d *watchedDraft, b *watchedBase, r pullR
 				d.Listed.Names = append(d.Listed.Names, c.Name)
 			}
 		}
-		out = append(out, events...)
+		checks = append(checks, events...)
 	case r.Checks != nil || r.Pull != nil:
-		out = append(out, newHead(at(kind), open, head)...)
+		checks = append(checks, newHead(at(kind), open, head)...)
 	}
 
 	kind = contracts.EventChangeChecksRunning
@@ -443,16 +452,18 @@ func pullEvents(ref string, number int, d *watchedDraft, b *watchedBase, r pullR
 	case head == "":
 	case r.Checks != nil:
 		m := moveOf(open, true, r.Checks.Running, head, d.Refused[kind])
-		out = append(out, m.entries(at(kind), func(old string) string {
+		checks = append(checks, m.entries(at(kind), func(old string) string {
 			if old != head {
 				return summaries.newCommits
 			}
 			return summaries.checksEnded
 		}, summaries.checksRunning)...)
 	case r.Pull != nil:
-		out = append(out, newHead(at(kind), open, head)...)
+		checks = append(checks, newHead(at(kind), open, head)...)
 	}
-	return out
+	// Each cleared event goes before the open ones, see [checkKinds].
+	slices.SortStableFunc(checks, func(a, b eventEntry) int { return strings.Compare(a.State, b.State) })
+	return append(out, checks...)
 }
 
 // newHead is the cleared events of each open key of a kind keyed by the head commit,

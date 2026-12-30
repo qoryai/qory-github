@@ -295,7 +295,8 @@ func (s *eventSender) run(ctx context.Context) {
 }
 
 // step sends the oldest event that may be sent now and returns 0, or, when none may,
-// returns how long until one may, eventIdle at most.
+// returns how long until one may, eventIdle at most. An open event of [checkKinds] waits
+// while an older event of these kinds of its pull request is in the outbox.
 func (s *eventSender) step(ctx context.Context) time.Duration {
 	s.init()
 	entries, bad, err := s.outbox.waiting()
@@ -309,13 +310,20 @@ func (s *eventSender) step(ctx context.Context) time.Duration {
 	now := s.apiary.now()
 	s.forget(now, entries)
 	wait := eventIdle
+	// older has each pull request with an event of [checkKinds] that waits.
+	older := map[string]bool{}
 	for _, e := range entries {
+		pull, onChecks := e.Repository+"#"+strconv.Itoa(e.Number), slices.Contains(checkKinds, e.Kind)
+		if onChecks && e.State == contracts.EventOpen && older[pull] {
+			continue
+		}
 		at := s.readyAt(e)
 		if !at.After(now) {
 			s.send(ctx, e)
 			return 0
 		}
 		wait = min(wait, at.Sub(now))
+		older[pull] = older[pull] || onChecks
 	}
 	return wait
 }

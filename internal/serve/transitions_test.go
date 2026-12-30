@@ -220,8 +220,15 @@ func TestTheTransitionsOfAPullRequest(t *testing.T) {
 			want: []event{{runningKind, cleared, head1, "The checks on the pull request finished."}}},
 		{name: "checks finished with a failure", open: map[string]string{runningKind: head1}, r: pullReads{Checks: failedChecks("lint")},
 			want: []event{
-				{checksKind, open, head1, "1 check failed on the pull request: lint."},
 				{runningKind, cleared, head1, "The checks on the pull request finished."},
+				{checksKind, open, head1, "1 check failed on the pull request: lint."},
+			}},
+		{name: "a new head, every cleared event first", open: map[string]string{checksKind: head1, runningKind: head1}, r: pullReads{Pull: pullAt(head2, nil), Checks: runningChecks("lint")},
+			want: []event{
+				{checksKind, cleared, head1, "The pull request has new commits."},
+				{runningKind, cleared, head1, "The pull request has new commits."},
+				{checksKind, open, head2, "1 check failed on the pull request: lint."},
+				{runningKind, open, head2, "Checks are running on the pull request."},
 			}},
 		{name: "checks running at a new head", open: map[string]string{runningKind: head1}, r: pullReads{Pull: pullAt(head2, nil), Checks: runningChecks()},
 			want: []event{
