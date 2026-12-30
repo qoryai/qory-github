@@ -331,9 +331,21 @@ change what the program does, and notes it under Upgrading.
   so an approval near the end of the wait could fail the exchange.
 - `setup` escapes the code it exchanges for the App in the request's path. When an error
   from GitHub's API quotes the code, the error shows `[the code]` in its place.
-- Building `qory-github` from source needs Go 1.27.4, up from 1.27.1: the integrations
-  and Forager modules it builds against require Go 1.27.4, and Go 1.27.4 fixes
-  GO-2026-6859 in the standard library. The image builds with Go 1.27.4.
+- Building `qory-github` from source needs Go 1.27.5, up from 1.27.1, and the image builds
+  with Go 1.27.5. It fixes these vulnerabilities in the standard library:
+  - GO-2026-6859: an HTTP/1 server crash in `net/http`, from a race on `MaxBytesReader`
+    headers.
+  - GO-2026-7037: excessive allocations when `net/http`, `net/http/httputil` and
+    `mime/multipart` parse media types.
+  - GO-2026-7038: excessive memory use from unused errors when `encoding/json` decodes.
+  - GO-2026-7039: small field names that keep large `Content-Disposition` headers in
+    memory in `mime/multipart`.
+  - GO-2026-7049: an HTTP/2 connection to an HTTPS proxy that `net/http` pools under the
+    target's authority.
+  - GO-2026-7051: excessive CPU use when `net/http` processes internationalized domain
+    names.
+  - GO-2026-7052: excessive CPU use when `ReverseProxy` in `net/http/httputil` forwards
+    many trailers.
 - A repository is a collection with a `ref`, and its target is that `ref` with an
   optional address. `qory-github-server serve` sends each collection and each issue with
   `target` as `{"collection": "<ref>", "address": {"system": "github.com", "path":

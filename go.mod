@@ -1,6 +1,6 @@
 module github.com/qoryai/qory-github
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/qoryai/forager v0.7.1-0.20261217000457-fabff7a2c65c
