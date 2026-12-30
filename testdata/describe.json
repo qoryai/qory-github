@@ -162,7 +162,7 @@
         },
         {
           "kind": "change.checks_passed",
-          "label": "When the checks on the pull request end and none failed"
+          "label": "When the checks on the pull request end and none fail"
         }
       ],
       "targets": true,

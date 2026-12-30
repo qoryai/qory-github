@@ -424,13 +424,6 @@ change what the program does, and notes it under Upgrading.
   `data.draft` that was not `true` or `false`, and never changed whether an existing
   pull request was a draft.
 
-### Fixed
-
-- `qory-github-server serve` sends the end of `change.checks_failed` and
-  `change.checks_running` for a pull request's old commit before either event for its new
-  commit. Before, the event for the new commit could be sent first, for example when Qory
-  Apiary returned a 5xx status to the end of the old one.
-
 ### Upgrading
 
 - You can deploy this `qory-github-server` before a Qory Apiary that takes
