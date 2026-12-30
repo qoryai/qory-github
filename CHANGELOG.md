@@ -423,6 +423,8 @@ change what the program does, and notes it under Upgrading.
   Before, the adapter opened a draft when `data.draft` was `true` or missing, refused a
   `data.draft` that was not `true` or `false`, and never changed whether an existing
   pull request was a draft.
+- The policy that `qory-github setup` prints starts with `version: 1`. Without that line,
+  `qory run --policy` stops with an error.
 
 ### Upgrading
 

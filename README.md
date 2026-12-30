@@ -57,6 +57,7 @@ List the repositories the run works on, one owner's. Add the other hosts the run
 such as the model's API, to `allow`:
 
 ```yaml
+version: 1
 egress:
   mode: enforce
   allow: [github.com, api.github.com]
