@@ -23,6 +23,11 @@ change what the program does, and notes it under Upgrading.
   of up to five failed checks, and for GitHub Actions the log of the step that failed. It
   sends the event again when another check of the same commit fails. See
   [Events about the pull requests of a change request](README.md#events-about-the-pull-requests-of-a-change-request).
+- `qory-github-server serve` sends the event `change.checks_passed` when every check on a
+  pull request's newest commit ended and none failed. `checks` lists each check by name
+  with its state: `passed`, or `no_result` for one such as a skipped or cancelled check.
+  See
+  [Events about the pull requests of a change request](README.md#events-about-the-pull-requests-of-a-change-request).
 - `qory-github-server serve` has the optional setting `webhook_url`, the https address
   GitHub sends the webhooks to, for example through a proxy. See
   [The address for webhooks](README.md#the-address-for-webhooks).
@@ -433,6 +438,9 @@ change what the program does, and notes it under Upgrading.
   `POST /v1/work-item-events`. Until then, `qory-github-server serve` drops the events
   and logs that at most once a day. After the Qory Apiary upgrade, the next periodic
   check sends what Qory Apiary missed.
+- Upgrade Qory Apiary to a version that takes `change.checks_passed` before you deploy
+  this `qory-github-server`. An earlier Qory Apiary refuses the event, and the adapter does
+  not send it again for the same commit. The other events go on.
 - On an App made on the setup page of an earlier `qory-github-server serve`, add the
   permission Commit statuses: read and the events Check suite, Check run, Status, Pull
   request review and Pull request review comment, set Administration to No access, then

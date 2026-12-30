@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/qoryai/integrations/contracts"
 )
 
 // The commits the watch tests use: a pull request's head and its base branch's tip.
@@ -254,6 +256,22 @@ func TestChecksIsFailedPendingPassedOrNone(t *testing.T) {
 		if got.Running != running {
 			t.Errorf("%s: running is %t, want %t", tc.name, got.Running, running)
 		}
+	}
+}
+
+// TestChecksListsTheEndedChecks: Ended has each check that ended and did not fail, runs
+// first: passed for a success, and no result for any other conclusion or state.
+func TestChecksListsTheEndedChecks(t *testing.T) {
+	w, _ := watchOn(t, map[string]watchReply{
+		runsPath: {body: checksOf("build:completed:success", "a:completed:skipped", "b:completed:neutral", "c:completed:cancelled", "d:completed:stale",
+			"e:completed:action_required", "f:completed:another", "lint:completed:failure", "test:in_progress:")},
+		statusPath: {body: statusOf("ci/a:success", "ci/b:pending", "ci/c:error", "ci/d:another")},
+	})
+	got, err := w.Checks(context.Background(), headSHA)
+	want := []contracts.EventCheck{{Name: "build", State: "passed"}, {Name: "a", State: "no_result"}, {Name: "b", State: "no_result"}, {Name: "c", State: "no_result"},
+		{Name: "d", State: "no_result"}, {Name: "e", State: "no_result"}, {Name: "f", State: "no_result"}, {Name: "ci/a", State: "passed"}, {Name: "ci/d", State: "no_result"}}
+	if err != nil || !slices.Equal(got.Ended, want) {
+		t.Errorf("%+v, %v", got.Ended, err)
 	}
 }
 

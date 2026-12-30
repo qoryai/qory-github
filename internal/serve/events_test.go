@@ -454,6 +454,70 @@ func TestEventsOfOneKeyAreASecondApart(t *testing.T) {
 	}
 }
 
+// onChecks is an event of kind, about the checks at head of the pull request number of
+// octo/app.
+func onChecks(number int, kind, state, head string) eventEntry {
+	return eventEntry{Repository: octoApp, Number: number, Kind: kind, Key: head, State: state, Summary: eventSummary}
+}
+
+// TestAnOpenEventOnChecksWaitsForTheOlderOnes: an open event on the checks of a pull
+// request is sent only after each older event on its checks is answered or dropped. Any
+// other event is sent meanwhile.
+func TestAnOpenEventOnChecksWaitsForTheOlderOnes(t *testing.T) {
+	oldFailed, oldRunning := onChecks(7, checksKind, cleared, head1), onChecks(7, runningKind, cleared, head1)
+	opened, other, conflict, comment := onChecks(7, runningKind, open, head2), onChecks(8, runningKind, open, head2), conflicted("aaa/bbb", open), commented()
+	for _, tc := range []struct {
+		name string
+		// first is sent before the others are queued, in the same second.
+		first  []eventEntry
+		queued []eventEntry
+		// status is Qory Apiary's answer to the first event sent.
+		status int
+		// now is sent before the clock moves, and later after it.
+		now, later []eventEntry
+	}{
+		{name: "the cleared event fails", queued: []eventEntry{oldFailed, opened, other, conflict, comment}, status: 503,
+			now: []eventEntry{oldFailed, other, conflict, comment}, later: []eventEntry{oldFailed, opened}},
+		{name: "the cleared event waits for the next second", first: []eventEntry{onChecks(7, runningKind, open, head1)}, queued: []eventEntry{oldRunning, onChecks(7, checksKind, open, head2), comment},
+			now: []eventEntry{comment}, later: []eventEntry{oldRunning, onChecks(7, checksKind, open, head2)}},
+		{name: "the cleared event is refused", queued: []eventEntry{oldFailed, opened}, status: 400, now: []eventEntry{oldFailed, opened}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEventsEnv(t, filepath.Join(t.TempDir(), "state"))
+			e.watched[octoApp+"#8"] = e.watched[octoApp+"#7"]
+			e.apiary.refuse = func(_ string, n int) (int, string) {
+				if n == 1 && tc.status != 0 {
+					return tc.status, `{"error":"invalid_request"}`
+				}
+				return 0, ""
+			}
+			send := func(when string, want []eventEntry) {
+				t.Helper()
+				before := len(sentEvents(e))
+				for e.sender.step(context.Background()) == 0 {
+				}
+				var wanted []event
+				for _, w := range want {
+					wanted = append(wanted, event{w.Kind, w.State, w.Key, ""})
+				}
+				if got := sentEvents(e)[before:]; !slices.Equal(got, wanted) {
+					t.Errorf("%s: sent %v, want %v", when, got, wanted)
+				}
+			}
+			for _, en := range tc.first {
+				e.queue(t, en)
+			}
+			send("first", tc.first)
+			for _, en := range tc.queued {
+				e.queue(t, en)
+			}
+			send("now", tc.now)
+			e.advance(eventFirstBackoff)
+			send("later", tc.later)
+		})
+	}
+}
+
 // TestTheEventOfAPullRequestNotWatchedIsDropped queues the event of a pull request
 // serve does not watch, and checks nothing is sent.
 func TestTheEventOfAPullRequestNotWatchedIsDropped(t *testing.T) {

@@ -963,6 +963,51 @@ func TestACheckRunCreatedOnAWatchedHeadSendsChecksRunning(t *testing.T) {
 	}
 }
 
+// TestACheckRunCreatedClearsChecksPassed delivers check_run created for a head whose
+// change.checks_passed is open, beside a change.checks_running that never cleared: the
+// checks are read, and change.checks_passed is cleared.
+func TestACheckRunCreatedClearsChecksPassed(t *testing.T) {
+	w := newWatchWired(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	if err := updateWatched(w.st, widgetsRef, time.Now(), func(r *watched) error {
+		r.Drafts[1].Open = map[string][]string{passedKind: {sha(5)}, runningKind: {sha(5)}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.fake(func(f *watchFake) {
+		f.runs[sha(5)] = []map[string]any{{"name": "build", "status": "queued", "conclusion": nil}}
+	})
+	w.deliverDone(t, "check_run", guidOf(1), map[string]any{"action": "created", "check_run": map[string]any{"head_sha": sha(5), "check_suite": map[string]any{"head_branch": "x"}}, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()})
+	if got := w.eventsSent(t, 1); brief(got[0]) != "change.checks_passed cleared "+sha(5)+": Checks are running on the pull request." {
+		t.Errorf("event %q", brief(got[0]))
+	}
+}
+
+// TestACheckRunCreatedMakesTheChecksReadBeforeItStale: a read that began between two jobs,
+// when every check run had ended, is applied after the check_run created of the next job,
+// which reads nothing. change.checks_running stays open and change.checks_passed is not
+// sent, while the conflict that the same read has is.
+func TestACheckRunCreatedMakesTheChecksReadBeforeItStale(t *testing.T) {
+	w := newWatchWired(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	w.fake(func(f *watchFake) {
+		f.runs[sha(5)] = []map[string]any{{"name": "build", "status": "in_progress", "conclusion": nil}}
+	})
+	created := map[string]any{"action": "created", "check_run": map[string]any{"head_sha": sha(5), "check_suite": map[string]any{"head_branch": "x"}}, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()}
+	w.deliverDone(t, "check_run", guidOf(1), created)
+	w.eventsSent(t, 1)
+	pull := &github.PullRead{Number: 1, State: "open", Draft: true, Mergeable: isFalse, HeadSHA: sha(5), BaseRef: "main"}
+	between := watchReads{At: w.adapter.clock(), Pulls: map[int]pullReads{1: {Pull: pull, Checks: passedChecks("build")}}, Bases: map[string]baseReads{"main": {Tip: sha(6)}}}
+	w.deliverDone(t, "check_run", guidOf(2), created)
+	if err := w.adapter.events.applyWatch(widgetsRef, between); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.eventsSent(t, 2); got[0].Kind != runningKind || got[1].Kind != conflictedKind {
+		t.Errorf("events %q", briefs(got))
+	}
+}
+
 // TestACheckRunCreatedOnABaseTipReadsNothing delivers check_run created for the tip of
 // the base branch of the watched pull request 1: a run that starts cannot fail the base,
 // so it reads nothing on GitHub and sends nothing.

@@ -3031,9 +3031,9 @@ func issueCommentOn(n int, node string, at time.Time) map[string]any {
 // requests with no webhook: 1 into main conflicts, is 2 commits behind, its build
 // failed, and has a comment; 2 into release is 3 commits behind, and its checks pass.
 // main's checks fail. The round sends 1's conflict, out-of-date, failed checks and
-// comment, 2's out-of-date, and main's failure. The next round, once 1's build passes,
-// clears its failed checks, does not send the comment again, and forgets a comment key
-// seen long ago.
+// comment, 2's out-of-date and passed checks, and main's failure. The next round, once 1's
+// build passes, clears its failed checks and opens its passed ones, does not send the
+// comment again, and forgets a comment key seen long ago.
 func TestTheRoundChecksThePullRequestsServeWatches(t *testing.T) {
 	w, p, clock := sweeping(t)
 	w.watchPull(t, 1, sha(5), "main", isFalse)
@@ -3051,12 +3051,13 @@ func TestTheRoundChecksThePullRequestsServeWatches(t *testing.T) {
 	want := []string{
 		"change.base_failed open " + sha(6) + ": Checks fail on main at " + shortSha(sha(6)) + ".",
 		"change.checks_failed open " + sha(5) + ": 1 check failed on the pull request: build.",
+		"change.checks_passed open " + sha(7) + ": The checks on the pull request ended, and none failed.",
 		"change.conflicted open " + key + ": The pull request has merge conflicts with main.",
 		"change.out_of_date open " + key + ": The pull request is 2 commits behind main.",
 		"change.out_of_date open " + sha(7) + "/" + sha(8) + ": The pull request is 3 commits behind release.",
 		"change.review_commented open IC_1: dana commented on the pull request.",
 	}
-	if got := w.eventsSent(t, 6); !slices.Equal(briefs(got), want) {
+	if got := w.eventsSent(t, 7); !slices.Equal(briefs(got), want) {
 		t.Errorf("events %q, want %q", briefs(got), want)
 	}
 	eventually(t, "the opens and the comment kept", func() bool {
@@ -3076,8 +3077,12 @@ func TestTheRoundChecksThePullRequestsServeWatches(t *testing.T) {
 		f.runs[sha(5)] = []map[string]any{{"name": "build", "status": "completed", "conclusion": "success"}}
 	})
 	roundAt(p, clock, time.Hour)
-	if got := w.eventsSent(t, 7)[6]; brief(got) != "change.checks_failed cleared "+sha(5)+": The checks on the pull request pass." {
-		t.Errorf("event %q", brief(got))
+	want = []string{
+		"change.checks_failed cleared " + sha(5) + ": The checks on the pull request pass.",
+		"change.checks_passed open " + sha(5) + ": The checks on the pull request ended, and none failed.",
+	}
+	if got := w.eventsSent(t, 9)[7:]; !slices.Equal(briefs(got), want) {
+		t.Errorf("events %q, want %q", briefs(got), want)
 	}
 	if asked := w.ghRequests("/repos/acme/widgets/issues/1/comments?"); asked != 2 || w.ghRequests("/issues/1/comments?per_page=100&since=2026-03-01T11%3A54%3A00Z") != 1 {
 		t.Errorf("the comments were read %d times, not from 5 minutes before the comment", asked)
@@ -3297,10 +3302,11 @@ func TestTheRoundSendsReadyForReviewAndRunningChecks(t *testing.T) {
 	})
 	roundAt(p, clock, time.Hour)
 	want = []string{
+		"change.checks_passed open " + sha(5) + ": The checks on the pull request ended, and none failed.",
 		"change.checks_running cleared " + sha(5) + ": The checks on the pull request finished.",
 		"change.handed_over cleared " + sha(5) + ": The pull request was converted to a draft.",
 	}
-	if got := w.eventsSent(t, 4)[2:]; !slices.Equal(briefs(got), want) {
+	if got := w.eventsSent(t, 5)[2:]; !slices.Equal(briefs(got), want) {
 		t.Errorf("events %q, want %q", briefs(got), want)
 	}
 }

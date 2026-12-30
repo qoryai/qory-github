@@ -1396,7 +1396,7 @@ func TestTheDeclarationListsTheKindsAndTheNouns(t *testing.T) {
 		kinds = append(kinds, kind)
 	}
 	want := []string{contracts.EventChangeConflicted, contracts.EventChangeOutOfDate, contracts.EventChangeChecksFailed, contracts.EventChangeBaseFailed, contracts.EventChangeReviewCommented,
-		contracts.EventChangeAccepted, contracts.EventChangeClosed, contracts.EventChangeHandedOver, contracts.EventChangeChecksRunning}
+		contracts.EventChangeAccepted, contracts.EventChangeClosed, contracts.EventChangeHandedOver, contracts.EventChangeChecksRunning, contracts.EventChangeChecksPassed}
 	if !slices.Equal(kinds, want) {
 		t.Errorf("the source role's event_kinds list the kinds %v, want %v", kinds, want)
 	}
