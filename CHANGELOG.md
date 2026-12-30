@@ -346,6 +346,9 @@ change what the program does, and notes it under Upgrading.
     names.
   - GO-2026-7052: excessive CPU use when `ReverseProxy` in `net/http/httputil` forwards
     many trailers.
+- Build with `golang.org/x/text` v0.45.0, up from v0.14.0. It fixes GO-2026-5970, an
+  infinite loop in `unicode/norm`, and GO-2026-6629, a panic in `secure/precis`;
+  `qory-github` imports neither package.
 - A repository is a collection with a `ref`, and its target is that `ref` with an
   optional address. `qory-github-server serve` sends each collection and each issue with
   `target` as `{"collection": "<ref>", "address": {"system": "github.com", "path":

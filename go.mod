@@ -7,7 +7,7 @@ require (
 	github.com/qoryai/integrations v0.3.1-0.20261230155537-36090439fca1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	go.etcd.io/bbolt v1.5.0
-	golang.org/x/text v0.14.0
+	golang.org/x/text v0.45.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
