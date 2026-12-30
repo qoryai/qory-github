@@ -963,6 +963,27 @@ func TestACheckRunCreatedOnAWatchedHeadSendsChecksRunning(t *testing.T) {
 	}
 }
 
+// TestACheckRunCreatedClearsChecksPassed delivers check_run created for a head whose
+// change.checks_passed is open, beside a change.checks_running that never cleared: the
+// checks are read, and change.checks_passed is cleared.
+func TestACheckRunCreatedClearsChecksPassed(t *testing.T) {
+	w := newWatchWired(t)
+	w.watchPull(t, 1, sha(5), "main", isTrue)
+	if err := updateWatched(w.st, widgetsRef, time.Now(), func(r *watched) error {
+		r.Drafts[1].Open = map[string][]string{passedKind: {sha(5)}, runningKind: {sha(5)}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.fake(func(f *watchFake) {
+		f.runs[sha(5)] = []map[string]any{{"name": "build", "status": "queued", "conclusion": nil}}
+	})
+	w.deliverDone(t, "check_run", guidOf(1), map[string]any{"action": "created", "check_run": map[string]any{"head_sha": sha(5), "check_suite": map[string]any{"head_branch": "x"}}, "installation": map[string]any{"id": 42}, "repository": widgetsRepo()})
+	if got := w.eventsSent(t, 1); brief(got[0]) != "change.checks_passed cleared "+sha(5)+": Checks are running on the pull request." {
+		t.Errorf("event %q", brief(got[0]))
+	}
+}
+
 // TestACheckRunCreatedOnABaseTipReadsNothing delivers check_run created for the tip of
 // the base branch of the watched pull request 1: a run that starts cannot fail the base,
 // so it reads nothing on GitHub and sends nothing.

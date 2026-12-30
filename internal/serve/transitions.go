@@ -1,6 +1,9 @@
 package serve
 
 import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -21,6 +24,11 @@ const (
 	maxEventText    = 65536
 	// maxListedChecks is the most failed checks an event lists.
 	maxListedChecks = 5
+	// maxEndedChecks is the most checks change.checks_passed lists, and maxEndedBytes the
+	// most bytes of its list: the event stays under [contracts.MaxRequest], with 16 KiB for
+	// its other members.
+	maxEndedChecks = 1000
+	maxEndedBytes  = contracts.MaxRequest - 16<<10
 )
 
 // The summaries of the work item events, one line each that a person reads in Qory
@@ -36,6 +44,7 @@ var summaries = struct {
 	merged, closed, reopened     string
 	ready, toDraft               string
 	checksRunning, checksEnded   string
+	noneFailed, notListed        string
 	commented, approved, changes func(author string) string
 }{
 	conflicted:    func(base string) string { return "The pull request has merge conflicts with " + base + "." },
@@ -68,6 +77,8 @@ var summaries = struct {
 	toDraft:        "The pull request was converted to a draft.",
 	checksRunning:  "Checks are running on the pull request.",
 	checksEnded:    "The checks on the pull request finished.",
+	noneFailed:     "The checks on the pull request ended, and none failed.",
+	notListed:      "Not all checks on the pull request can be listed.",
 	commented:      func(author string) string { return author + " commented on the pull request." },
 	approved:       func(author string) string { return author + " approved the pull request." },
 	changes:        func(author string) string { return author + " requested changes on the pull request." },
@@ -256,6 +267,34 @@ func listChecks(failed []github.FailedCheck, last []string) (list []github.Faile
 	return list[:min(len(list), maxListedChecks)], added
 }
 
+// endedChecks is the checks that change.checks_passed lists, sorted, so that GitHub's
+// order changes nothing, and whether the event holds: every check ended, none failed, the
+// commit statuses were read too, and the list has 1 to [maxEndedChecks] checks and at most
+// [maxEndedBytes]. Each name is one line, see [summaryLine], and a check whose name has no
+// visible character is left out.
+func endedChecks(c *github.ChecksRead) (list []contracts.EventCheck, holds bool) {
+	for _, e := range c.Ended {
+		if e.Name = summaryLine(e.Name); e.Name != "" {
+			list = append(list, e)
+		}
+	}
+	slices.SortFunc(list, func(a, b contracts.EventCheck) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.State, b.State))
+	})
+	if c.State != github.ChecksPassed || !c.StatusesRead || len(list) == 0 || len(list) > maxEndedChecks {
+		return list, false
+	}
+	b, err := json.Marshal(list)
+	return list, err == nil && len(b) <= maxEndedBytes
+}
+
+// endedHash is a hash of the head commit and of the list that change.checks_passed has.
+func endedHash(head string, list []contracts.EventCheck) string {
+	b, _ := json.Marshal(list)
+	sum := sha256.Sum256(append([]byte(head), b...))
+	return hex.EncodeToString(sum[:])
+}
+
 // baseEvents is the change.base_failed events of the base branch name of the repository
 // ref, from what serve read, r, with the states of the base's events that wait in the
 // outbox, states. It keeps in b the tip read, and changes nothing else in b: what Qory
@@ -287,20 +326,20 @@ func baseEvents(ref, name string, b *watchedBase, r baseReads, states map[string
 
 // pullKinds are the kinds of a pull request's conditions that its merge or close
 // clears, in the order their events are queued.
-var pullKinds = []string{contracts.EventChangeConflicted, contracts.EventChangeOutOfDate, contracts.EventChangeChecksFailed, contracts.EventChangeChecksRunning}
+var pullKinds = []string{contracts.EventChangeConflicted, contracts.EventChangeOutOfDate, contracts.EventChangeChecksFailed, contracts.EventChangeChecksRunning, contracts.EventChangeChecksPassed}
 
 // checkKinds are the kinds about the checks of a pull request, keyed by its head commit.
 // The contract orders their events: a new head's open event is sent only after each
 // cleared event of an older head is answered or dropped. So [pullEvents] queues the
 // cleared events first, and [eventSender.step] sends an open one after the older events
 // of these kinds.
-var checkKinds = []string{contracts.EventChangeChecksFailed, contracts.EventChangeChecksRunning}
+var checkKinds = []string{contracts.EventChangeChecksFailed, contracts.EventChangeChecksRunning, contracts.EventChangeChecksPassed}
 
 // pullEvents is the events of the conditions of the pull request number of the
 // repository ref, d, from what serve read, r, at now, with the states of its events that
 // wait in the outbox, w; b is the record of its base branch, whose tip [baseEvents] has
 // set from the same reads. A key is open as [opens] has it. It keeps in d the head read,
-// closed_at and the failed checks listed, and changes nothing else in d: what Qory Apiary
+// closed_at and the checks listed, and changes nothing else in d: what Qory Apiary
 // took as open changes only when it answers an event, see [watchDelivered]. It sends no
 // request.
 //
@@ -314,6 +353,9 @@ var checkKinds = []string{contracts.EventChangeChecksFailed, contracts.EventChan
 //     [listChecks].
 //   - change.checks_running holds while a check of the head runs, key {head}, whether
 //     or not another check failed. A new head clears the old key at once.
+//   - change.checks_passed holds when every check of the head ended and none failed, key
+//     {head}, see [endedChecks]. Any other read of the checks, or a new head, clears it. It
+//     is queued again, with its key open, when its list changes.
 //   - change.handed_over holds while the pull request read open is no draft, key the
 //     head when it became one, see [keptMove]: new commits keep that key.
 //   - A pull request read merged sends change.accepted, key the merge commit, once, and
@@ -407,8 +449,14 @@ func pullEvents(ref string, number int, d *watchedDraft, b *watchedBase, r pullR
 		}, summaries.behind(*r.Behind, base))...)
 	}
 
-	// checks are the events of the kinds of [checkKinds].
+	// checks are the events of the kinds of [checkKinds], and names the failed checks.
 	var checks []eventEntry
+	var names []string
+	if r.Checks != nil {
+		for _, c := range r.Checks.Failed {
+			names = append(names, c.Name)
+		}
+	}
 	kind = contracts.EventChangeChecksFailed
 	open := opens(d.Open[kind], w[kind])
 	switch {
@@ -423,10 +471,6 @@ func pullEvents(ref string, number int, d *watchedDraft, b *watchedBase, r pullR
 		list, added := listChecks(r.Checks.Failed, last)
 		if holds && added && head != d.Refused[kind] {
 			m.opened = head
-		}
-		var names []string
-		for _, c := range r.Checks.Failed {
-			names = append(names, c.Name)
 		}
 		events := m.entries(at(kind), func(old string) string {
 			if old != head {
@@ -461,6 +505,38 @@ func pullEvents(ref string, number int, d *watchedDraft, b *watchedBase, r pullR
 	case r.Pull != nil:
 		checks = append(checks, newHead(at(kind), open, head)...)
 	}
+
+	kind = contracts.EventChangeChecksPassed
+	open = opens(d.Open[kind], w[kind])
+	switch {
+	case head == "":
+	case r.Checks != nil:
+		list, holds := endedChecks(r.Checks)
+		m := moveOf(open, true, holds, head, d.Refused[kind])
+		hash := endedHash(head, list)
+		if holds && hash != d.EndedHash && head != d.Refused[kind] {
+			m.opened = head
+		}
+		events := m.entries(at(kind), func(old string) string {
+			switch {
+			case old != head:
+				return summaries.newCommits
+			case r.Checks.State == github.ChecksFailed:
+				return summaries.checksFailed(names)
+			case r.Checks.Running:
+				return summaries.checksRunning
+			}
+			return summaries.notListed
+		}, summaries.noneFailed)
+		if m.opened != "" {
+			events[len(events)-1].Ended = list
+			d.EndedHash = hash
+		}
+		checks = append(checks, events...)
+	case r.Pull != nil:
+		checks = append(checks, newHead(at(kind), open, head)...)
+	}
+
 	// Each cleared event goes before the open ones, see [checkKinds].
 	slices.SortStableFunc(checks, func(a, b eventEntry) int { return strings.Compare(a.State, b.State) })
 	return append(out, checks...)
@@ -730,17 +806,24 @@ func watchDelivered(o *outbox, log *slog.Logger) func(eventEntry) {
 // its key as seen, as a delivered one does, and a condition's event keeps its key as
 // refused for its pull request or base and kind, see [move]; a refused cleared event
 // also drops its key from the open keys. An event dropped for another reason changes
-// nothing but the failed checks listed, which it forgets, so the next read queues it
-// again. A failure is logged with the event's kind and key.
+// nothing but the checks listed, which it forgets, so the next read queues it again. A
+// failure is logged with the event's kind and key.
 func watchRefused(o *outbox, log *slog.Logger) func(eventEntry, bool) {
 	return func(e eventEntry, refused bool) {
-		if !refused && len(e.Checks) == 0 {
+		if !refused && len(e.Checks) == 0 && len(e.Ended) == 0 {
 			return
 		}
 		now := o.clock()
 		err := updateWatched(o.store, e.Repository, now, func(w *watched) error {
 			if !refused {
-				if d := w.Drafts[e.Number]; d != nil && d.Listed.Key == e.Key {
+				d := w.Drafts[e.Number]
+				switch {
+				case d == nil:
+				case len(e.Ended) > 0:
+					if d.EndedHash == endedHash(e.Key, e.Ended) {
+						d.EndedHash = ""
+					}
+				case d.Listed.Key == e.Key:
 					d.Listed = listedChecks{}
 				}
 				return nil

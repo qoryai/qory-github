@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/qoryai/integrations/contracts"
 )
 
 // PullRead is a pull request as [Watch.Pull] reads it from GitHub, GET
@@ -57,6 +59,11 @@ type ChecksRead struct {
 	// Failed are the failed check runs, then the failed commit statuses, in GitHub's
 	// order; empty unless State is [ChecksFailed].
 	Failed []FailedCheck
+	// Ended are the check runs, then the commit statuses, that ended and did not fail, in
+	// GitHub's order, whatever State is: [contracts.EventCheckPassed] for a success, and
+	// [contracts.EventCheckNoResult] for any other end, such as skipped, neutral or
+	// cancelled.
+	Ended []contracts.EventCheck
 	// Running is whether a check run is queued or in progress, or a commit status is
 	// pending, whatever State is: a check can fail while others still run.
 	Running bool
@@ -411,7 +418,15 @@ func (w Watch) Checks(ctx context.Context, sha string) (ChecksRead, error) {
 		return ChecksRead{}, errors.New(runs + ": the commit's id is not one")
 	}
 	var failed []FailedCheck
+	var ended []contracts.EventCheck
 	var pending, some bool
+	end := func(name string, passed bool) {
+		state := contracts.EventCheckNoResult
+		if passed {
+			state = contracts.EventCheckPassed
+		}
+		ended = append(ended, contracts.EventCheck{Name: name, State: state})
+	}
 	type ghRuns struct {
 		CheckRuns []struct {
 			ID         int64  `json:"id"`
@@ -431,6 +446,8 @@ func (w Watch) Checks(ctx context.Context, sha string) (ChecksRead, error) {
 				pending = true
 			case slices.Contains(failedConclusions, r.Conclusion):
 				failed = append(failed, FailedCheck{Name: r.Name, ID: r.ID, App: r.App.Slug})
+			default:
+				end(r.Name, r.Conclusion == "success")
 			}
 		}
 	})
@@ -455,6 +472,8 @@ func (w Watch) Checks(ctx context.Context, sha string) (ChecksRead, error) {
 					failed = append(failed, FailedCheck{Name: s.Context})
 				case "pending":
 					pending = true
+				default:
+					end(s.Context, s.State == "success")
 				}
 			}
 		})
@@ -466,7 +485,7 @@ func (w Watch) Checks(ctx context.Context, sha string) (ChecksRead, error) {
 			return ChecksRead{}, err
 		}
 	}
-	out := ChecksRead{State: ChecksNone, Running: pending, StatusesRead: read}
+	out := ChecksRead{State: ChecksNone, Ended: ended, Running: pending, StatusesRead: read}
 	switch {
 	case len(failed) > 0:
 		out.State, out.Failed = ChecksFailed, failed

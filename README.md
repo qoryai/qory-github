@@ -711,10 +711,10 @@ header and no address with a password.
 ### Events about the pull requests of a change request
 
 `qory-github-server serve` tells Qory Apiary when a pull request of a change request
-needs attention, is merged or closed, is ready for review, or has checks running, and
-when each of these ends. The adapter watches each pull request that it
-opened or updated from a `change_request` entry, and the base branch that the pull
-request goes into. It sends Qory Apiary a work item event about each: a signed
+needs attention, is merged or closed, is ready for review, or has checks that run or have
+ended with none failed, and when each of these ends. The adapter watches each pull
+request that it opened or updated from a `change_request` entry, and the base branch that
+the pull request goes into. It sends Qory Apiary a work item event about each: a signed
 `POST /v1/work-item-events`.
 It never brings a pull request's branch up to date with its base branch, never merges a
 pull request, and starts no run.
@@ -730,6 +730,7 @@ pull request, and starts no run.
 | `change.closed` | The pull request is closed without merging. | The pull request is reopened, or merged after it is reopened. |
 | `change.handed_over` | The pull request is ready for review. | The pull request is converted to a draft. |
 | `change.checks_running` | A check runs on the pull request's newest commit. | Every check on that commit finished, the pull request gets new commits, or the pull request is merged or closed. |
+| `change.checks_passed` | Every check on the pull request's newest commit ended, and none failed. | A check runs again or fails, the pull request gets new commits, or the pull request is merged or closed. |
 
 - Each event has a summary, one line that a person reads in Qory Apiary, such as "The
   pull request is 3 commits behind main." An event that ends is sent again with the
@@ -739,9 +740,9 @@ pull request, and starts no run.
   commits. For `change.base_failed`, the event about the old commit stays open until
   the checks on the new commit finish. If the new commit has no checks, the event stays
   open until the checks of a later commit finish.
-- `change.checks_failed` and `change.checks_running` of one pull request are sent in
-  order: a new event waits until Qory Apiary has answered each older one, or the adapter
-  has dropped it. Other events do not wait.
+- `change.checks_failed`, `change.checks_running` and `change.checks_passed` of one pull
+  request are sent in order: a new event waits until Qory Apiary has answered each older
+  one, or the adapter has dropped it. Other events do not wait.
 - Right after the adapter opens or updates a pull request, it reads the pull request
   once to learn whether the pull request has merge conflicts. While GitHub has not yet
   worked out whether the pull request has merge conflicts, `change.conflicted` does not
@@ -760,11 +761,19 @@ pull request, and starts no run.
   progress or waiting for an approval, or while a commit status is `pending`. When one
   check fails while others still run, both `change.checks_failed` and
   `change.checks_running` are open.
+- `change.checks_passed` lists every check by name in `checks`, each with a `state`:
+  `passed` for a check run that ended as `success` or a commit status that is `success`,
+  and `no_result` for any other end that is not a failure, such as a skipped, neutral or
+  cancelled check run. When the list changes for the same commit, the adapter sends the
+  event again with the whole list. It sends no `change.checks_passed`, and ends an open
+  one, when the commit has no checks or more than 1000, when the event would reach 1 MiB,
+  or when the adapter cannot read commit statuses, because one of them could have failed.
 - Each event has a key, the state of the pull request that the event is about. For
   `change.accepted` the key is the merge commit. For `change.closed` and
   `change.handed_over` the key is the pull request's newest commit when it was closed or
   became ready for review; new commits after that do not change it. For
-  `change.checks_running` the key is the newest commit, as for `change.checks_failed`.
+  `change.checks_running` and `change.checks_passed` the key is the newest commit, as for
+  `change.checks_failed`.
 - A pull request that the adapter opens ready for review, not as a draft, gets
   `change.handed_over` at the first check.
 - The adapter keeps checking a merged or closed pull request until Qory Apiary takes its
@@ -776,7 +785,7 @@ pull request, and starts no run.
   review with no text is sent only when it approves or requests changes. The event has
   the comment's text, its author's GitHub login and a link to the comment. An edited or
   deleted comment sends nothing.
-- The description of the adapter lists the nine kinds in `roles.source.event_kinds`,
+- The description of the adapter lists the ten kinds in `roles.source.event_kinds`,
   each with the line that Qory Apiary shows for it.
 
 The adapter sends an event when a webhook from GitHub shows a change. It also checks
@@ -795,7 +804,8 @@ the setup page of this `qory-github-server serve` has them all. To add them to a
 made earlier, follow
 [An App made on an earlier setup page](#an-app-made-on-an-earlier-setup-page).
 On an installation that has not approved Commit statuses, the adapter reads check runs
-alone, so a failed commit status sends no event there, and it logs that once a day.
+alone: a failed commit status sends no event there, the adapter sends no
+`change.checks_passed`, and it logs once a day that the permission is missing.
 
 The adapter reads the log of a failed check with the permission Actions: read, in a token
 for that alone. On an installation that has not approved Actions, events have no logs.
@@ -823,8 +833,9 @@ The adapter records an event as sent only once Qory Apiary takes it. Until then:
 repository that Qory Apiary links, once Qory Apiary took the pull request in changes seen
 (see [Pull requests in Qory Apiary](#pull-requests-in-qory-apiary)). It sends the events
 `change.conflicted`, `change.out_of_date`, `change.checks_failed`,
-`change.checks_running`, `change.accepted`, `change.closed`, `change.handed_over` and
-`change.review_commented` for such a pull request, by the rules, keys and summaries of
+`change.checks_running`, `change.checks_passed`, `change.accepted`, `change.closed`,
+`change.handed_over` and `change.review_commented` for such a pull request, by the rules,
+keys and summaries of
 [Events about the pull requests of a change request](#events-about-the-pull-requests-of-a-change-request).
 It differs from a pull request of a change request in five ways:
 

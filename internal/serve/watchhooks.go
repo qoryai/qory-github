@@ -678,7 +678,8 @@ func (a *Adapter) wanted(event string, body []byte) bool {
 // new head, which serve has not read yet, and the pull request is read the same way;
 // any other commit reads nothing. Then it applies what it read. A check_run reads
 // nothing for a pull request whose change.checks_running is open or waits for the
-// commit already: GitHub sends one for each check run, as for each job of a workflow.
+// commit already, unless its change.checks_passed is too, which the read clears: GitHub
+// sends one for each check run, as for each job of a workflow.
 func (a *Adapter) commitChecks(ctx context.Context, d Delivery) error {
 	var ev ghCommitEvent
 	if err := json.Unmarshal(d.Body, &ev); err != nil {
@@ -701,9 +702,10 @@ func (a *Adapter) commitChecks(ctx context.Context, d Delivery) error {
 	running := false
 	for _, n := range sortedKeys(rec.Drafts) {
 		dr := rec.Drafts[n]
+		openAt := func(kind string) bool { return slices.Contains(opens(dr.Open[kind], pulls[n][kind]), sha) }
 		switch {
 		case !dr.ClosedAt.IsZero() || dr.HeadSHA != sha:
-		case d.Event == "check_run" && slices.Contains(opens(dr.Open[contracts.EventChangeChecksRunning], pulls[n][contracts.EventChangeChecksRunning]), sha):
+		case d.Event == "check_run" && openAt(contracts.EventChangeChecksRunning) && !openAt(contracts.EventChangeChecksPassed):
 			running = true
 		default:
 			heads = append(heads, n)

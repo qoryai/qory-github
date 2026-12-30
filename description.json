@@ -80,7 +80,8 @@
         {"kind": "change.accepted", "label": "When the pull request is merged"},
         {"kind": "change.closed", "label": "When the pull request is closed without merging"},
         {"kind": "change.handed_over", "label": "When the pull request is ready for review"},
-        {"kind": "change.checks_running", "label": "When checks run on the pull request"}
+        {"kind": "change.checks_running", "label": "When checks run on the pull request"},
+        {"kind": "change.checks_passed", "label": "When the checks on the pull request end and none failed"}
       ],
       "targets": true,
       "program": "qory-github-server",

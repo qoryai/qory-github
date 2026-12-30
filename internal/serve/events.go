@@ -63,7 +63,8 @@ func (a *Apiary) WorkItemEvent(ctx context.Context, req contracts.WorkItemEvent)
 // its collection_ref. Comment is set for the kind change.review_commented alone.
 // CommentAt is when the comment was made, for change.review_commented; it is not sent.
 // Checks are the failed checks an open change.checks_failed lists, without their logs,
-// which are read as the event is sent and never kept.
+// which are read as the event is sent and never kept. Ended is every check that an open
+// change.checks_passed lists.
 // Queued is when the event was queued, in Unix nanoseconds, later than that of every
 // event queued before it in this process: it orders the outbox, oldest first, and
 // tells an entry from the newer event that replaces it.
@@ -78,6 +79,7 @@ type eventEntry struct {
 	Comment    *contracts.EventComment `json:"comment,omitempty"`
 	CommentAt  time.Time               `json:"comment_at,omitzero"`
 	Checks     []github.FailedCheck    `json:"checks,omitempty"`
+	Ended      []contracts.EventCheck  `json:"ended,omitempty"`
 	Queued     int64                   `json:"queued"`
 }
 
@@ -363,7 +365,7 @@ func (s *eventSender) forget(now time.Time, entries []eventEntry) {
 
 // send sends e once and acts on the answer, see [eventSender].
 func (s *eventSender) send(ctx context.Context, e eventEntry) {
-	req := contracts.WorkItemEvent{Version: contracts.Version, Kind: e.Kind, Key: e.Key, State: e.State, Summary: e.Summary, Comment: e.Comment}
+	req := contracts.WorkItemEvent{Version: contracts.Version, Kind: e.Kind, Key: e.Key, State: e.State, Summary: e.Summary, Comment: e.Comment, Checks: e.Ended}
 	if e.Number != 0 {
 		var sub eventSubject
 		ok, err := false, error(nil)

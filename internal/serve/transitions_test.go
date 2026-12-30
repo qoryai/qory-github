@@ -34,6 +34,7 @@ const (
 	closedKind     = contracts.EventChangeClosed
 	handedKind     = contracts.EventChangeHandedOver
 	runningKind    = contracts.EventChangeChecksRunning
+	passedKind     = contracts.EventChangeChecksPassed
 	open           = contracts.EventOpen
 	cleared        = contracts.EventCleared
 )
@@ -96,6 +97,26 @@ func failedChecks(names ...string) *github.ChecksRead {
 
 func checksIn(state string) *github.ChecksRead {
 	return &github.ChecksRead{State: state, StatusesRead: true}
+}
+
+// passedChecks is the checks of a commit that all ended and did not fail: each of names
+// passed, or has no result when it ends in "?".
+func passedChecks(names ...string) *github.ChecksRead {
+	c := checksIn(github.ChecksPassed)
+	for _, name := range names {
+		check := contracts.EventCheck{Name: name, State: contracts.EventCheckPassed}
+		if n, ok := strings.CutSuffix(name, "?"); ok {
+			check = contracts.EventCheck{Name: n, State: contracts.EventCheckNoResult}
+		}
+		c.Ended = append(c.Ended, check)
+	}
+	return c
+}
+
+// withoutStatuses is c read by a token that reads no commit statuses.
+func withoutStatuses(c *github.ChecksRead) *github.ChecksRead {
+	c.StatusesRead = false
+	return c
 }
 
 // TestTheTransitionsOfAPullRequest runs each condition of a pull request, and its merge,
@@ -237,6 +258,40 @@ func TestTheTransitionsOfAPullRequest(t *testing.T) {
 			}},
 		{name: "a new head, running not read", open: map[string]string{runningKind: head1}, r: pullReads{Pull: pullAt(head2, nil)},
 			want: []event{{runningKind, cleared, head1, "The pull request has new commits."}}},
+
+		{name: "every check ended", r: pullReads{Checks: passedChecks("build", "deploy?")},
+			want: []event{{passedKind, open, head1, "The checks on the pull request ended, and none failed."}}},
+		{name: "every check ended, statuses not read", r: pullReads{Checks: withoutStatuses(passedChecks("build"))}},
+		{name: "every check ended, none with a visible name", r: pullReads{Checks: passedChecks("\u200b")}},
+		{name: "1000 checks", r: pullReads{Checks: passedChecks(slices.Repeat([]string{"build"}, 1000)...)},
+			want: []event{{passedKind, open, head1, "The checks on the pull request ended, and none failed."}}},
+		{name: "a passed check runs again", open: map[string]string{passedKind: head1}, r: pullReads{Checks: runningChecks()},
+			want: []event{
+				{passedKind, cleared, head1, "Checks are running on the pull request."},
+				{runningKind, open, head1, "Checks are running on the pull request."},
+			}},
+		{name: "a passed check fails", open: map[string]string{passedKind: head1}, r: pullReads{Checks: failedChecks("build")},
+			want: []event{
+				{passedKind, cleared, head1, "1 check failed on the pull request: build."},
+				{checksKind, open, head1, "1 check failed on the pull request: build."},
+			}},
+		{name: "passed, then statuses not read", open: map[string]string{passedKind: head1}, r: pullReads{Checks: withoutStatuses(passedChecks("build"))},
+			want: []event{{passedKind, cleared, head1, "Not all checks on the pull request can be listed."}}},
+		{name: "passed, then 1001 checks", open: map[string]string{passedKind: head1}, r: pullReads{Checks: passedChecks(slices.Repeat([]string{"build"}, 1001)...)},
+			want: []event{{passedKind, cleared, head1, "Not all checks on the pull request can be listed."}}},
+		{name: "passed, then a list of 1 MiB", open: map[string]string{passedKind: head1}, r: pullReads{Checks: passedChecks(slices.Repeat([]string{strings.Repeat("🙂", 300)}, 1000)...)},
+			want: []event{{passedKind, cleared, head1, "Not all checks on the pull request can be listed."}}},
+		{name: "passed, a new head, checks not read", open: map[string]string{passedKind: head1}, r: pullReads{Pull: pullAt(head2, nil)},
+			want: []event{{passedKind, cleared, head1, "The pull request has new commits."}}},
+		{name: "passed, then merged", open: map[string]string{passedKind: head1}, r: pullReads{Pull: closedAt(head1, merge1)},
+			want: []event{{passedKind, cleared, head1, "The pull request was merged."}, {acceptedKind, open, merge1, "The pull request was merged."}}},
+		{name: "a new head, all three kinds open", open: map[string]string{checksKind: head1, runningKind: head1, passedKind: head1}, r: pullReads{Pull: pullAt(head2, nil), Checks: passedChecks("build")},
+			want: []event{
+				{checksKind, cleared, head1, "The pull request has new commits."},
+				{runningKind, cleared, head1, "The pull request has new commits."},
+				{passedKind, cleared, head1, "The pull request has new commits."},
+				{passedKind, open, head2, "The checks on the pull request ended, and none failed."},
+			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := &watchedDraft{ChangeRequestID: testChangeID, BaseBranch: "main", HeadSHA: head1, Open: map[string][]string{}}

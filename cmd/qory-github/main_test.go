@@ -540,6 +540,7 @@ func TestDescribeHasASourceRoleTheContractAccepts(t *testing.T) {
 		{Kind: contracts.EventChangeClosed, Label: "When the pull request is closed without merging"},
 		{Kind: contracts.EventChangeHandedOver, Label: "When the pull request is ready for review"},
 		{Kind: contracts.EventChangeChecksRunning, Label: "When checks run on the pull request"},
+		{Kind: contracts.EventChangeChecksPassed, Label: "When the checks on the pull request end and none failed"},
 	}
 	if got := events.Roles.Source.EventKinds; !slices.Equal(got, wantEvents) {
 		t.Errorf("the source role's event_kinds are %v, want %v: Qory Apiary refuses an event of a kind the list lacks, and shows each label", got, wantEvents)
