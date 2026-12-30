@@ -73,7 +73,8 @@ type watched struct {
 // Listed are the names of the failed checks that the last change.checks_failed queued
 // had, and its key, so the event is sent again only for another check, see [listChecks].
 // EndedHash is the [endedHash] of the last change.checks_passed queued, so the event is
-// sent again when its list changes.
+// sent again when its list changes. ChecksFrom is when a check run last started on the
+// head: the checks of a read that began before it are left out, see [outbox.applyWatch].
 //
 // Verification is the outcome in the comment that the adapter keeps on the pull request,
 // nil when it wrote none, and VerificationNewer whether that comment says that newer
@@ -97,6 +98,7 @@ type watchedDraft struct {
 	CommentsFrom    time.Time           `json:"comments_from,omitzero"`
 	Listed          listedChecks        `json:"listed,omitzero"`
 	EndedHash       string              `json:"ended_hash,omitempty"`
+	ChecksFrom      time.Time           `json:"checks_from,omitzero"`
 
 	Verification      *contracts.ChangeVerification `json:"verification,omitempty"`
 	VerificationNewer bool                          `json:"verification_newer,omitempty"`

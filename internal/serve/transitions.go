@@ -634,7 +634,9 @@ func eventText(body string) string {
 // began after reads did, see [watchReads.At], is left as it is, and so is a pull request
 // whose base is, since how far it is behind was read against that base's tip. Their
 // comments are still queued. A base whose reads name IfTip is left as it is once its tip
-// is another. A base or a pull request keeps the time of a read that read something of
+// is another. The checks of a pull request read before a check run started on its head,
+// see [watchedDraft.ChecksFrom], are left out alone, and the rest of the read is applied.
+// A base or a pull request keeps the time of a read that read something of
 // it. shortcut: one time for all that is read of a pull request or a base,
 // so a read of a part, as a check_suite's of the checks, leaves out a fuller read that
 // began before it, until the next delivery or periodic check; keep a time per part if
@@ -684,6 +686,9 @@ func (o *outbox) applyWatch(ref string, reads watchReads) error {
 					d.ReadAt = reads.At
 				}
 				d.BaseBranch = base
+				if reads.stale(d.ChecksFrom) {
+					r.Checks = nil
+				}
 				events = append(events, pullEvents(ref, n, d, w.base(base), r, pulls[n], now)...)
 				if r.Behind != nil {
 					d.BehindAt = d.HeadSHA + "/" + w.base(base).Tip

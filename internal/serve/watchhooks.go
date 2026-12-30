@@ -679,7 +679,9 @@ func (a *Adapter) wanted(event string, body []byte) bool {
 // any other commit reads nothing. Then it applies what it read. A check_run reads
 // nothing for a pull request whose change.checks_running is open or waits for the
 // commit already, unless its change.checks_passed is too, which the read clears: GitHub
-// sends one for each check run, as for each job of a workflow.
+// sends one for each check run, as for each job of a workflow. So that a read that began
+// before the check run does not end change.checks_running, the record first keeps when
+// the check run came, see [watchedDraft.ChecksFrom].
 func (a *Adapter) commitChecks(ctx context.Context, d Delivery) error {
 	var ev ghCommitEvent
 	if err := json.Unmarshal(d.Body, &ev); err != nil {
@@ -694,6 +696,28 @@ func (a *Adapter) commitChecks(ctx context.Context, d Delivery) error {
 	if err != nil {
 		return err
 	}
+	isHead := func(dr *watchedDraft) bool { return dr.ClosedAt.IsZero() && dr.HeadSHA == sha }
+	started := false
+	for _, dr := range rec.Drafts {
+		started = started || d.Event == "check_run" && isHead(dr)
+	}
+	if started {
+		now := a.clock()
+		if err := updateWatched(a.Store, t.ref, now, func(w *watched) error {
+			for _, dr := range w.Drafts {
+				if isHead(dr) {
+					dr.ChecksFrom = now
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		// A read applied meanwhile may have opened change.checks_passed.
+		if rec, err = loadWatched(a.Store, collectionKey(t.ref)); err != nil {
+			return err
+		}
+	}
 	pulls, waitBases, err := waitingOf(a.Store, t.ref)
 	if err != nil {
 		return err
@@ -704,7 +728,7 @@ func (a *Adapter) commitChecks(ctx context.Context, d Delivery) error {
 		dr := rec.Drafts[n]
 		openAt := func(kind string) bool { return slices.Contains(opens(dr.Open[kind], pulls[n][kind]), sha) }
 		switch {
-		case !dr.ClosedAt.IsZero() || dr.HeadSHA != sha:
+		case !isHead(dr):
 		case d.Event == "check_run" && openAt(contracts.EventChangeChecksRunning) && !openAt(contracts.EventChangeChecksPassed):
 			running = true
 		default:
