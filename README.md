@@ -901,7 +901,7 @@ hosts and paths stay the same; only the token changes.
 ## Development
 
 ```sh
-mise install                    # Go 1.27.4
+mise install                    # Go 1.27.5
 go build ./cmd/qory-github
 go test ./...
 ```
