@@ -297,7 +297,8 @@ func declaration(appID int64, keyFile string) (integrations, policy string, err 
     %s:
       settings: %s
 `, d.Name, settings)
-	policy = fmt.Sprintf(`egress:
+	policy = fmt.Sprintf(`version: 1
+egress:
   mode: enforce
   allow: [%s]
 credentials:
