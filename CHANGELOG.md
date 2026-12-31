@@ -226,6 +226,8 @@ change what the program does, and notes it under Upgrading.
 
 ### Changed
 
+- The pages of a failed connection no longer name a button of Qory Apiary: "Connect GitHub
+  again in Qory Apiary."
 - The pull request of a `change_request` entry is only one that the App's bot opened. A
   person's pull request from the entry's branch is never read as the entry's and never
   written to. When one is open into the entry's base branch, GitHub refuses the new pull
@@ -247,7 +249,7 @@ change what the program does, and notes it under Upgrading.
   the first repository, then of the second. The paths are the same set.
 - The page that the setup shows when the connection is linked to another installation of
   the App has this text: "Disconnect the account that is connected now, on the
-  integration's page in Qory Apiary, then press "Install" again. An organisation
+  integration's page in Qory Apiary, then connect GitHub again. An organisation
   connects one GitHub account. The App is still installed on the account you just
   picked: open "Configure" for that account on GitHub and press "Uninstall" if you do
   not need it. Open the App on GitHub." The last sentence links to the App's page on

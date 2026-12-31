@@ -231,8 +231,8 @@ copy, `serve` does not start, so that a new state never replaces the copy.
 
 After the start, check what happened between the copy and the restore:
 
-- An organization that you connected after the copy is not linked: press **Install**
-  again.
+- An organization that you connected after the copy is not linked: connect it again in
+  Qory Apiary.
 - If a run's pull request was closed or merged after the copy, a second pull request can
   open for the same change: close the second one.
 - If a condition such as a failed check ended after the copy, a run can start for it:

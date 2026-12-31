@@ -1837,16 +1837,16 @@ func TestALiveAnswerChangesOnlyTheLinkOfItsConnection(t *testing.T) {
 // checks a page shows its quotes as they are once its HTML is read.
 func TestThePagesSayTheUsersWords(t *testing.T) {
 	for rf, want := range map[*refusal]string{
-		&refuseQuery:     `This link is not one this server reads. Press "Install" in Qory Apiary again.`,
-		&refusePass:      `This link is not valid. Press "Install" in Qory Apiary again.`,
-		&refuseSignature: `This link is not valid. Press "Install" in Qory Apiary again.`,
-		&refusePayload:   `This link is not valid. Press "Install" in Qory Apiary again.`,
-		&refuseUsed:      `This link was used already. Press "Install" in Qory Apiary again.`,
-		&refuseFailed:    `Something failed on this server. Press "Install" in Qory Apiary again.`,
-		&refuseNoSession: `No installation is under way in this browser, or it took too long. Press "Install" in Qory Apiary again.`,
-		&refuseHeld:      `Disconnect the account that is connected now, on the integration's page in Qory Apiary, then press "Install" again. An organisation connects one GitHub account. The App is still installed on the account you just picked: open "Configure" for that account on GitHub and press "Uninstall" if you do not need it. Open the App on GitHub.`,
-		&refuseOlder:     `A newer link for this connection was used already. Press "Install" in Qory Apiary again.`,
-		&refuseAdapter:   `This connect link is for another integration. Press "Install" on this integration's page in Qory Apiary.`,
+		&refuseQuery:     `This link does not work. Connect GitHub again in Qory Apiary.`,
+		&refusePass:      `This link is not valid. Connect GitHub again in Qory Apiary.`,
+		&refuseSignature: `This link is not valid. Connect GitHub again in Qory Apiary.`,
+		&refusePayload:   `This link is not valid. Connect GitHub again in Qory Apiary.`,
+		&refuseUsed:      `This link was used already. Connect GitHub again in Qory Apiary.`,
+		&refuseFailed:    `Something failed here. Connect GitHub again in Qory Apiary.`,
+		&refuseNoSession: `No connection is under way in this browser, or it took too long. Connect GitHub again in Qory Apiary.`,
+		&refuseHeld:      `Disconnect the account that is connected now, on the integration's page in Qory Apiary, then connect GitHub again. An organisation connects one GitHub account. The App is still installed on the account you just picked: open "Configure" for that account on GitHub and press "Uninstall" if you do not need it. Open the App on GitHub.`,
+		&refuseOlder:     `A newer link was used already. Connect GitHub again in Qory Apiary.`,
+		&refuseAdapter:   `This link is for another integration. Connect GitHub again in Qory Apiary.`,
 		&refuseMethod:    "This address answers GET requests alone.",
 	} {
 		if rf.page != want {
@@ -1856,7 +1856,7 @@ func TestThePagesSayTheUsersWords(t *testing.T) {
 	rig := newConnectRig(t)
 	rec := rig.browser(t).get("/v1/connect/return?installation_id=42&setup_action=install")
 	refused(t, rec, refuseNoSession)
-	if !shows(rec.Body.String(), `Press "Install" in`) {
+	if !shows(rec.Body.String(), refuseNoSession.page) {
 		t.Errorf("the page %q", rec.Body)
 	}
 	rec = httptest.NewRecorder()
