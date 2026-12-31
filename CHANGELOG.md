@@ -226,7 +226,8 @@ change what the program does, and notes it under Upgrading.
 
 ### Changed
 
-- The pages of a failed connection name no button: "Connect GitHub again in Qory Apiary."
+- The pages of a failed connection no longer name a button of Qory Apiary: "Connect GitHub
+  again in Qory Apiary."
 - The pull request of a `change_request` entry is only one that the App's bot opened. A
   person's pull request from the entry's branch is never read as the entry's and never
   written to. When one is open into the entry's base branch, GitHub refuses the new pull
